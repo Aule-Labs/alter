@@ -1,6 +1,6 @@
 # Vercel deployment
 
-Alter is hosted as static files under `https://rangan.xyz/alter-ai/`. The production site is owned by the separate personal website repository `TaxCollector23/ranganbalaji`, branch `main`, and Vercel project `ranganbalaji`. The source repository `Aule-Labs/alter` remains private.
+Alter is hosted as static files under `https://rangan.xyz/alter-ai/`. The production site is owned by the separate personal website repository `TaxCollector23/ranganbalaji`, branch `main`, and Vercel project `ranganbalaji`. The source repository `Aule-Labs/alter` is public.
 
 ## Static route build
 

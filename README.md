@@ -15,11 +15,11 @@ Alter is a local-first workbench for inspecting model weights and measuring how 
 
 The native engine is exercised by synthetic GPT-2 tests and bounded CPU runs on a public, commit-pinned OpenAI GPT-2 checkpoint. A real pretrained weight-masking/logit-difference experiment passed through the MCP SDK, local bridge, Python engine, and artifact verifier. The CLI uses local files and does not download weights automatically. CUDA inference has not been verified; see [execution status](docs/execution/STATUS.md) for remaining release checks.
 
-The final local matrix passed `npm test` 70/70 (contracts 12, CLI 4, browser/WebGPU 35, MCP 19), native pytest 54/54, build, and lint; audit reported zero vulnerabilities. The six shared-contract edge cases and both browser races have test coverage. Private source commit `1df9843808284d2f58c963b0f915ce813f5982a8` is pushed. GitHub CI run `50222350473` passed both JavaScript and native jobs, including Ruff and all 54 native tests. An earlier run exposed a Linux test-isolation issue; the fix is included in this commit.
+The final local matrix passed `npm test` 70/70 (contracts 12, CLI 4, browser/WebGPU 35, MCP 19), native pytest 54/54, build, and lint; audit reported zero vulnerabilities. The six shared-contract edge cases and both browser races have test coverage. Source commit `1df9843808284d2f58c963b0f915ce813f5982a8` is pushed to the public repository. GitHub CI run `50222350473` passed both JavaScript and native jobs, including Ruff and all 54 native tests. An earlier run exposed a Linux test-isolation issue; the fix is included in this commit.
 
 ## Repository and deployment
 
-- The GitHub repository is **private**: `https://github.com/Aule-Labs/alter`.
+- The GitHub repository is public: `https://github.com/Aule-Labs/alter`.
 - The redesigned landing page and bundled-fixture workbench are deployed at [rangan.xyz/alter-ai](https://rangan.xyz/alter-ai/), personal-site commit `ab2d75e2526d8c7df44f0416776c2d1690a29e9c`. Both Vercel deployments succeeded; live landing, workbench, documentation, `llms.txt`, and all seven assets returned HTTP 200. The deployed bundle is 323,443 bytes across 11 files.
 - The workbench is at [rangan.xyz/alter-ai/workbench](https://rangan.xyz/alter-ai/workbench).
 - Public browser documentation is indexed at [rangan.xyz/alter-ai/llms.txt](https://rangan.xyz/alter-ai/llms.txt), with the [Dense Safetensors format guide](https://rangan.xyz/alter-ai/dense-safetensors-v1.md).
@@ -48,9 +48,9 @@ See [architecture](docs/architecture/overview.md), the [engine](docs/architectur
 - PyTorch, Transformers 4.x, and Safetensors for native model execution. The CLI does not install these large dependencies automatically.
 - A WebGPU-capable browser for the browser experiment runner. Local Safetensors inspection does not require WebGPU.
 
-## Install from a private source checkout
+## Install from the source repository
 
-Clone the repository using an account with access, then from the repository root:
+Clone the repository, then from the repository root:
 
 ```sh
 npm ci
@@ -127,4 +127,4 @@ The full verification record is in [docs/testing/verification.md](docs/testing/v
 
 ## License and contribution
 
-Alter is licensed under the MIT License. The repository is currently private, so contributions require repository access. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+Alter is licensed under the MIT License. Contributions and security reports are welcome through the public repository. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). 

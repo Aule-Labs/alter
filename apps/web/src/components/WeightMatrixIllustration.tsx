@@ -14,7 +14,7 @@ export function WeightMatrixIllustration() {
   return (
     <figure className="weight-figure">
       <figcaption className="weight-figure-heading">
-        <span>Dense weight matrix · schematic</span>
+        <span>HOW A MODEL CONNECTS</span>
       </figcaption>
       <svg className="weight-diagram" viewBox="0 0 560 305" role="img" aria-labelledby="weight-diagram-title weight-diagram-description">
         <title id="weight-diagram-title">Illustration of a dense model weight matrix</title>
@@ -48,8 +48,8 @@ export function WeightMatrixIllustration() {
       </svg>
       <div className="weight-diagram-labels">
         <span>Input</span>
-        <span>Weights</span>
-        <span>Output</span>
+        <span>Layers</span>
+        <span>Answer</span>
       </div>
     </figure>
   );

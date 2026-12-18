@@ -20,7 +20,7 @@ export function InstallCommand() {
       <button className="copy-button" type="button" onClick={copy} aria-label="Copy repository clone command">
         {copied ? "Copied" : "Copy"}
       </button>
-      <span className="install-status">Private repo</span>
+      <span className="install-status">GitHub source</span>
     </div>
   );
 }

@@ -277,6 +277,64 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   .history-list li > div:last-child { flex-direction: column; align-items: end; gap: 1px; }
 }
 
+/* Final palette pass: keep the rendered surface on one visual system. */
+.site-shell,
+.site-shell .site-header,
+.site-shell .site-footer { background: #f4f1e9 !important; color: #17211d !important; }
+.site-shell .landing-hero { background: #17211d !important; color: #f7f4eb !important; }
+.site-shell .hero-copy h1 { color: #f7f4eb !important; }
+.site-shell .hero-copy h1 span { color: #d9f28b !important; }
+.site-shell .hero-description { color: #c1d2c6 !important; }
+.site-shell .button-primary,
+.site-shell .nav-workbench { color: #17211d !important; border-color: #d9f28b !important; background: #d9f28b !important; }
+.site-shell .button-primary:hover:not(:disabled),
+.site-shell .nav-workbench:hover { color: #17211d !important; border-color: #efffc1 !important; background: #efffc1 !important; }
+.site-shell .button-secondary { color: #f7f4eb !important; border-color: #718a7b !important; background: transparent !important; }
+.site-shell .button-secondary:hover { color: #d9f28b !important; border-color: #d9f28b !important; background: transparent !important; }
+.site-shell .field-label { color: #136b55 !important; }
+.site-shell .capability-item h3,
+.site-shell .section-heading h2 { color: #17211d !important; }
+.site-shell .capability-item p { color: #40504a !important; }
+.site-shell .weight-figure { color: #f7f4eb !important; border-color: #3c5b4c !important; background: #203129 !important; box-shadow: 18px 18px 0 #d9f28b !important; }
+.site-shell .weight-figure-heading { color: #f7f4eb !important; }
+.site-shell .weight-diagram-labels { color: #c8dbca !important; }
+.site-shell .site-footer .wordmark { color: #17211d !important; }
+
+.workbench-shell { color: #17211d !important; background: #eef0e8 !important; }
+.workbench-header { background: #f4f1e9 !important; border-color: #ccd2c8 !important; }
+.model-rail { background: #e2e7dc !important; border-color: #ccd2c8 !important; }
+.workbench-header h1,
+.rail-heading strong,
+.workbench-content-head h2,
+.empty-workspace h3,
+.section-title-row h3 { color: #17211d !important; }
+.workbench-local, .workbench-docs, .workbench-github, .field-label, .text-button { color: #136b55 !important; }
+.rail-select { color: #f4f1e9 !important; border-color: #136b55 !important; background: #136b55 !important; }
+.rail-select:hover { border-color: #0d503f !important; background: #0d503f !important; }
+.empty-workspace { background: #f4f1e9 !important; border-color: #cbd2c8 !important; border-left-color: #136b55 !important; }
+.empty-workspace > p, .muted-copy, .rail-limit, .rail-empty, .estimate-line, .limitation-line, .history-notice { color: #40504a !important; }
+.experiment-section { background: #f4f1e9 !important; border-color: #cbd2c8 !important; }
+.experiment-section .button-secondary { color: #f4f1e9 !important; border-color: #136b55 !important; background: #136b55 !important; }
+.experiment-section .button-secondary:hover { color: #fff !important; background: #0d503f !important; }
+.empty-workspace-mark { border-color: #136b55 !important; background: #d9f28b !important; }
+.empty-workspace-mark span { background: #136b55 !important; }
+.empty-workspace .button-primary:disabled { color: #17211d !important; border-color: #d9f28b !important; background: #d9f28b !important; opacity: .58; }
+.site-shell .nav-github { display: inline-flex; align-items: center; gap: 8px; color: #17211d; font-family: "Space Grotesk", sans-serif; font-size: 14px; font-weight: 600; }
+.site-shell .nav-github:hover { color: #136b55; }
+.github-mark { width: 21px; height: 21px; display: block; fill: currentColor; }
+.github-label { line-height: 1; }
+.workbench-github.github-link { display: inline-flex; align-items: center; color: #17211d !important; }
+.workbench-github.github-link:hover { color: #e26c45 !important; }
+@media (max-width: 700px) { .github-label { display: none; } .site-shell .nav-github { margin-left: auto; } }
+.install-strip { width: min(1240px, calc(100% - 80px)); margin: 0 auto; padding: 96px 0 104px; display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); align-items: end; gap: 64px; border-top: 1px solid #cbd0c7; }
+.install-copy h2 { margin: 10px 0 0; color: #17211d; font-family: "Space Grotesk", sans-serif; font-size: clamp(40px, 5vw, 64px); line-height: .96; letter-spacing: -.075em; }
+.install-copy p:last-child { max-width: 360px; margin: 22px 0 0; color: #40504a; font-size: 16px; line-height: 1.55; }
+.install-panel { min-height: 158px; display: flex; align-items: end; justify-content: space-between; gap: 24px; padding: 25px; border-radius: 4px; color: #f7f4eb; background: #17211d; box-shadow: 10px 10px 0 #d9f28b; }
+.install-panel code { color: #d9f28b; font-size: 14px; line-height: 1.8; }
+.install-panel .button-primary { flex: 0 0 auto; }
+@media (max-width: 700px) { .install-strip { width: calc(100% - 36px); padding: 70px 0 78px; grid-template-columns: 1fr; gap: 32px; } .install-panel { align-items: start; flex-direction: column; } }
+.empty-workspace .button-primary:disabled { color: #17211d !important; border-color: #d9f28b !important; background: #d9f28b !important; opacity: .58; }
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
@@ -533,3 +591,44 @@ code, .tensor-tree-item, .stats-numbers b, .result-column code { font-family: "D
   .empty-supported > div + div { padding-left: 0; border-left: 0; }
   .experiment-section { padding: 18px; }
 }
+
+/* Final palette pass: keep the rendered surface on one visual system. */
+.site-shell,
+.site-shell .site-header,
+.site-shell .site-footer { background: #f4f1e9 !important; color: #17211d !important; }
+.site-shell .landing-hero { background: #17211d !important; color: #f7f4eb !important; }
+.site-shell .hero-copy h1 { color: #f7f4eb !important; }
+.site-shell .hero-copy h1 span { color: #d9f28b !important; }
+.site-shell .hero-description { color: #c1d2c6 !important; }
+.site-shell .button-primary,
+.site-shell .nav-workbench { color: #17211d !important; border-color: #d9f28b !important; background: #d9f28b !important; }
+.site-shell .button-primary:hover:not(:disabled),
+.site-shell .nav-workbench:hover { color: #17211d !important; border-color: #efffc1 !important; background: #efffc1 !important; }
+.site-shell .button-secondary { color: #f7f4eb !important; border-color: #718a7b !important; background: transparent !important; }
+.site-shell .button-secondary:hover { color: #d9f28b !important; border-color: #d9f28b !important; background: transparent !important; }
+.site-shell .field-label { color: #136b55 !important; }
+.site-shell .capability-item h3,
+.site-shell .section-heading h2 { color: #17211d !important; }
+.site-shell .capability-item p { color: #40504a !important; }
+.site-shell .weight-figure { color: #f7f4eb !important; border-color: #3c5b4c !important; background: #203129 !important; box-shadow: 18px 18px 0 #d9f28b !important; }
+.site-shell .weight-figure-heading { color: #f7f4eb !important; }
+.site-shell .weight-diagram-labels { color: #c8dbca !important; }
+.site-shell .site-footer .wordmark { color: #17211d !important; }
+.workbench-shell { color: #17211d !important; background: #eef0e8 !important; }
+.workbench-header { background: #f4f1e9 !important; border-color: #ccd2c8 !important; }
+.model-rail { background: #e2e7dc !important; border-color: #ccd2c8 !important; }
+.workbench-header h1,
+.rail-heading strong,
+.workbench-content-head h2,
+.empty-workspace h3,
+.section-title-row h3 { color: #17211d !important; }
+.workbench-local, .workbench-docs, .workbench-github, .field-label, .text-button { color: #136b55 !important; }
+.rail-select { color: #f4f1e9 !important; border-color: #136b55 !important; background: #136b55 !important; }
+.rail-select:hover { border-color: #0d503f !important; background: #0d503f !important; }
+.empty-workspace { background: #f4f1e9 !important; border-color: #cbd2c8 !important; border-left-color: #136b55 !important; }
+.empty-workspace > p, .muted-copy, .rail-limit, .rail-empty, .estimate-line, .limitation-line, .history-notice { color: #40504a !important; }
+.experiment-section { background: #f4f1e9 !important; border-color: #cbd2c8 !important; }
+.experiment-section .button-secondary { color: #f4f1e9 !important; border-color: #136b55 !important; background: #136b55 !important; }
+.experiment-section .button-secondary:hover { color: #fff !important; background: #0d503f !important; }
+.empty-workspace-mark { border-color: #136b55 !important; background: #d9f28b !important; }
+.empty-workspace-mark span { background: #136b55 !important; }

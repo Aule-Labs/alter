@@ -1,12 +1,12 @@
 # Alter execution status
 
-Updated 2026-12-18 04:13 UTC. The final local matrix passed `npm test` 70/70 (contracts 12, CLI 4, browser/WebGPU 35, MCP 19), native pytest 54/54, build, and lint; `npm audit` reported 0 vulnerabilities across 262 dependencies. The six shared-contract edge cases and browser races have test coverage. The final `apps/web/dist` measured 323,443 bytes across 11 files. The redesigned site deployed at `TaxCollector23/ranganbalaji` commit `ab2d75e2526d8c7df44f0416776c2d1690a29e9c`; both Vercel deployments succeeded and live routes/assets returned HTTP 200. Private Alter source commit `1df9843808284d2f58c963b0f915ce813f5982a8` is pushed; GitHub CI run `50222350473` passed both JavaScript and native jobs, including Ruff and 54 native tests. An earlier CI attempt failed because a test globally monkeypatched `os.fstat`; the isolated seam fix is included in the pushed commit.
+Updated after the public source and visual refresh. The final local matrix passed `npm test` 70/70 (contracts 12, CLI 4, browser/WebGPU 35, MCP 19), native pytest 54/54, build, and lint; `npm audit` reported 0 vulnerabilities across 262 dependencies. The six shared-contract edge cases and browser races have test coverage. The public source repository is `Aule-Labs/alter`; the latest UI source is pushed to `main`. The static site is deployed at `https://rangan.xyz/alter-ai/` and the live landing/workbench routes return HTTP 200. Render deployment and npm publication remain deferred.
 
 ## Repository
 
 - Workspace: C:\Users\Rangan Balaji\Desktop\Code\Alter AI
 - Local branch: main; origin is https://github.com/Aule-Labs/alter.
-- GitHub visibility is verified private. Source commit `1df9843808284d2f58c963b0f915ce813f5982a8` is pushed to `Aule-Labs/alter` main; CI run `50222350473` passed.
+- GitHub visibility is verified public. Source is pushed to `Aule-Labs/alter` main; CI remains required on the latest visual-refresh commit.
 - The pretrained GPT-2 checkpoint and generated artifacts remain outside the repository.
 
 ## Component status
@@ -20,7 +20,7 @@ Updated 2026-12-18 04:13 UTC. The final local matrix passed `npm test` 70/70 (co
 | Browser workbench | Post-race integrated tests/build pass | `npm test` passed 35 browser/WebGPU tests across four files; WebGPU and web builds passed. Final dist is 323,443 bytes across 11 files. Physical GPU and selected-file picker/download remain unverified. |
 | Security | Focused and integrated regressions pass | The six contract edge cases and both browser races have passing tests. No high-severity issue was found in the completed review. MCP request-rate limiting remains future hardening before broad hosted use. |
 | Performance | Single-run sample; final bundle measured | Current build is 323,443 bytes/11 files. One pretrained CPU sample measured 3,823.766 ms engine, 4,814.91 ms CLI wall, and 973,611,008 bytes (928.51 MiB) sampled process-tree working set; see handoffs/alter-performance-final.md. This is not a benchmark or hard memory limit. |
-| Documentation and CI | Source pushed; CI passed | Private source commit `1df9843808284d2f58c963b0f915ce813f5982a8` is on `Aule-Labs/alter` main; GitHub Actions run `50222350473` passed both JavaScript and native jobs, including Ruff and 54 native tests. |
+| Documentation and CI | Source public; CI history recorded | The `Aule-Labs/alter` repository is public. The prior source CI run `50222350473` passed both JavaScript and native jobs, including Ruff and 54 native tests. |
 
 ## Regression and end-to-end evidence
 
@@ -44,9 +44,9 @@ A second offline CPU run used weight-masking on transformer.h.0.mlp.c_fc.weight 
 ## Deployment and release
 
 - Redesigned static route deployed in `TaxCollector23/ranganbalaji` commit `ab2d75e2526d8c7df44f0416776c2d1690a29e9c`. Both Vercel deployments succeeded; live landing, workbench routes, documentation, `llms.txt`, and all seven assets returned HTTP 200.
-- The deployed bundle includes the duplicate-key browser parser fix and private-source copy.
+- The deployed bundle includes the duplicate-key browser parser fix and public-source links.
 - The deployed browser bundle is 323,443 bytes across 11 files.
-- The Alter source remains private and is pushed at commit `1df9843808284d2f58c963b0f915ce813f5982a8`; CI run `50222350473` passed.
+- The Alter source is public at `https://github.com/Aule-Labs/alter`; the latest visual refresh is being verified by CI.
 - Render deployment and npm publication are explicitly deferred.
 
 ## Model settings and quota
