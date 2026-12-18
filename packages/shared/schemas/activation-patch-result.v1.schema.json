@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alter.aulelabs.dev/schemas/activation-patch-result.v1.schema.json",
+  "title": "Alter ActivationPatchResult v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "operation", "experimentId", "status", "modelId", "metric", "reference", "comparison", "patched", "patch", "metrics", "warnings", "limitations", "elapsedMs"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "operation": { "const": "activation-patching" },
+    "experimentId": { "type": "string", "minLength": 1 },
+    "status": { "const": "completed" },
+    "modelId": { "type": "string", "minLength": 1 },
+    "metric": { "enum": ["target-token-probability", "logit-difference", "cross-entropy", "perplexity"] },
+    "reference": { "$ref": "experiment-artifact.v1.schema.json#/$defs/prediction" },
+    "comparison": { "$ref": "experiment-artifact.v1.schema.json#/$defs/prediction" },
+    "patched": { "$ref": "experiment-artifact.v1.schema.json#/$defs/prediction" },
+    "patch": {
+      "type": "object", "additionalProperties": false,
+      "required": ["layer", "location", "sourcePositions", "destinationPositions"],
+      "properties": {
+        "layer": { "type": "integer", "minimum": 0 },
+        "location": { "enum": ["resid_pre", "resid_post", "attn_out", "mlp_out", "mlp_intermediate"] },
+        "sourcePositions": { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 0 } },
+        "destinationPositions": { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 0 } }
+      }
+    },
+    "metrics": { "type": "object", "additionalProperties": { "type": "number" } },
+    "warnings": { "type": "array", "items": { "type": "string" } },
+    "limitations": { "type": "array", "items": { "type": "string" } },
+    "elapsedMs": { "type": "number", "minimum": 0 }
+  }
+}

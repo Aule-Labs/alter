@@ -178,6 +178,40 @@ def test_scan_relative_change_uses_absolute_baseline_for_negative_objective(monk
     assert result["rankedCandidates"][0]["relativeChange"] == 0.5
 
 
+def test_dataset_experiment_retains_failures_and_computes_deterministic_aggregates(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_run(spec: dict, **_kwargs: object) -> dict:
+        prompt = spec["evaluation"]["examples"][0]["inputText"]
+        if prompt == "bad":
+            raise EngineError("INVALID_REQUEST", "invalid target")
+        baseline = 1.0 if prompt == "one" else 3.0
+        return {"baseline": {"value": baseline}, "modified": {"value": baseline + 0.5}, "elapsedMs": 2.0}
+
+    monkeypatch.setattr(experiments, "run_experiment", fake_run)
+    request = {
+        "schemaVersion": "1.0",
+        "experimentId": "dataset-1",
+        "modelId": "fixture",
+        "evaluation": {"metric": "logit-difference", "bootstrapSamples": 25, "seed": 17},
+        "intervention": {"kind": "attention-head-ablation", "layer": 0, "head": 0},
+        "dataset": [
+            {"id": "a", "prompt": "one", "target": " Alice", "alternative": " Bob"},
+            {"id": "bad-row", "prompt": "bad", "target": " Alice", "alternative": " Bob"},
+            {"id": "b", "prompt": "three", "target": " Alice", "alternative": " Bob"},
+        ],
+        "resourceBudget": DEFAULT_BUDGET.copy(),
+    }
+
+    result = experiments.run_dataset_experiment(request, model_path="unused-local-model")
+
+    assert result["status"] == "partial"
+    assert result["completedCount"] == 2
+    assert result["failedCount"] == 1
+    assert result["failedExamples"][0]["id"] == "bad-row"
+    assert result["aggregate"]["deltaMean"] == 0.5
+    assert result["aggregate"]["deltaMedian"] == 0.5
+    assert result["aggregate"]["bootstrap95Ci"]["samples"] == 25
+
+
 def test_artifact_uses_shared_contract_shape(tmp_path: Path) -> None:
     model = create_gpt2_model(tmp_path / "model")
     spec = basic_spec()
@@ -304,6 +338,73 @@ def test_component_scaling_applies_only_to_selected_token_positions() -> None:
             hook.remove()
 
     assert torch.equal(altered, torch.tensor([[[1.0, 1.0, 1.0], [2.0, 2.0, 2.0]]]))
+
+
+def test_activation_scaling_by_one_is_a_noop_for_a_real_checkpoint(tmp_path: Path) -> None:
+    pytest.importorskip("torch")
+    model_path = tmp_path / "tiny-gpt2"
+    create_tiny_gpt2_with_tokenizer(model_path)
+    spec = basic_spec("tiny-gpt2")
+    spec["interventions"] = [{"kind": "activation-scaling", "layer": 0, "component": "mlp", "scale": 1}]
+    spec["evaluation"]["examples"] = [{"inputText": "hello", "targetText": "world"}]
+
+    result = run_experiment(spec, model_path=str(model_path), device_name="cpu")
+
+    assert math.isclose(result["baseline"]["value"], result["modified"]["value"], rel_tol=0, abs_tol=1e-12)
+    assert math.isclose(result["metrics"]["deltaMean"], 0.0, rel_tol=0, abs_tol=1e-12)
+    assert math.isclose(result["metrics"]["meanProbabilityDelta"], 0.0, rel_tol=0, abs_tol=1e-12)
+
+
+def test_attention_head_rejects_an_out_of_range_component() -> None:
+    torch = pytest.importorskip("torch")
+    mlp = torch.nn.Identity()
+    mlp.c_fc = torch.nn.Identity()
+    attn = torch.nn.Identity()
+    attn.c_attn = torch.nn.Identity()
+    model = SimpleNamespace(
+        transformer=SimpleNamespace(h=[SimpleNamespace(mlp=mlp, attn=attn)]),
+        config=SimpleNamespace(n_embd=4, n_head=2),
+    )
+
+    with pytest.raises(EngineError, match="outside the model configuration"):
+        _install_intervention(model, {"kind": "attention-head-ablation", "layer": 0, "head": 2}, torch)
+
+
+def test_native_metrics_match_an_independent_huggingface_forward(tmp_path: Path) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    model_path = tmp_path / "tiny-gpt2"
+    create_tiny_gpt2_with_tokenizer(model_path)
+
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(model_path, local_files_only=True)
+    model = AutoModelForCausalLM.from_pretrained(model_path, local_files_only=True)
+    model.eval()
+    text = "hello"
+    target_id = int(tokenizer.encode("world", add_special_tokens=False)[0])
+    negative_id = int(tokenizer.encode("tiny", add_special_tokens=False)[0])
+    encoded = tokenizer(text, return_tensors="pt", add_special_tokens=False)
+    with torch.inference_mode():
+        logits = model(**encoded).logits[0, -1].float()
+        probabilities = torch.softmax(logits, dim=-1)
+        log_probabilities = torch.log_softmax(logits, dim=-1)
+
+    spec = basic_spec("tiny-gpt2")
+    spec["interventions"] = [{"kind": "activation-scaling", "layer": 0, "component": "mlp", "scale": 1}]
+    spec["evaluation"] = {
+        "metric": "logit-difference",
+        "negativeTokenId": negative_id,
+        "examples": [{"inputText": text, "targetTokenId": target_id}],
+    }
+    result = run_experiment(spec, model_path=str(model_path), device_name="cpu")
+    example = result["baseline"]["examples"][0]
+
+    assert math.isclose(example["targetLogit"], float(logits[target_id]), rel_tol=1e-6, abs_tol=1e-7)
+    assert math.isclose(example["probability"], float(probabilities[target_id]), rel_tol=1e-6, abs_tol=1e-7)
+    assert math.isclose(example["crossEntropy"], float(-log_probabilities[target_id]), rel_tol=1e-6, abs_tol=1e-7)
+    assert math.isclose(example["negativeLogit"], float(logits[negative_id]), rel_tol=1e-6, abs_tol=1e-7)
+    assert math.isclose(example["logitDifference"], float(logits[target_id] - logits[negative_id]), rel_tol=1e-6, abs_tol=1e-7)
 
 
 def test_tiny_local_gpt2_runs_all_supported_interventions_and_captures(tmp_path: Path) -> None:

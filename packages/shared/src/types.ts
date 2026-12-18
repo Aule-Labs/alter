@@ -174,6 +174,33 @@ export interface CapturedActivation {
   modified: ActivationSummary[];
 }
 
+export type ActivationLocation = "resid_pre" | "resid_post" | "attn_out" | "mlp_out" | "mlp_intermediate";
+
+export interface ActivationPatchSpec {
+  layer: number;
+  location: ActivationLocation;
+  sourcePositions: number[];
+  destinationPositions: number[];
+}
+
+/** Versioned result emitted by `experiment patch`; separate from v1 baseline/modified artifacts. */
+export interface ActivationPatchResult {
+  schemaVersion: SchemaVersion;
+  operation: "activation-patching";
+  experimentId: string;
+  status: "completed";
+  modelId: string;
+  metric: EvaluationMetric;
+  reference: ExamplePrediction;
+  comparison: ExamplePrediction;
+  patched: ExamplePrediction;
+  patch: ActivationPatchSpec;
+  metrics: Record<string, number>;
+  warnings: string[];
+  limitations: string[];
+  elapsedMs: number;
+}
+
 export interface ExperimentResult {
   schemaVersion: SchemaVersion;
   experimentId: string;

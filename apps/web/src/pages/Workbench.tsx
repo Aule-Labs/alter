@@ -138,22 +138,27 @@ function DownloadLink({ artifact }: { artifact: DenseArtifact }) {
   return <button type="button" className="text-button" onClick={download}>Export JSON</button>;
 }
 
-function ArchitectureTree({ manifest, selectedTensor, onSelect }: {
+function ArchitectureTree({ manifest, selectedTensor, onSelect, query = "" }: {
   manifest: ModelManifest;
   selectedTensor?: string;
   onSelect: (tensor: TensorDescriptor) => void;
+  query?: string;
 }) {
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleTensors = useMemo(() => normalizedQuery
+    ? manifest.tensors.filter((tensor) => tensor.name.toLowerCase().includes(normalizedQuery))
+    : manifest.tensors, [manifest.tensors, normalizedQuery]);
   const byLayer = useMemo(() => {
     const layers = new Map<number, TensorDescriptor[]>();
-    for (const tensor of manifest.tensors) {
+    for (const tensor of visibleTensors) {
       if (tensor.layer === undefined) continue;
       const list = layers.get(tensor.layer) ?? [];
       list.push(tensor);
       layers.set(tensor.layer, list);
     }
     return [...layers.entries()].sort(([left], [right]) => left - right);
-  }, [manifest]);
-  const general = manifest.tensors.filter((tensor) => tensor.layer === undefined);
+  }, [visibleTensors]);
+  const general = visibleTensors.filter((tensor) => tensor.layer === undefined);
 
   return (
     <div className="architecture-tree">
@@ -167,9 +172,10 @@ function ArchitectureTree({ manifest, selectedTensor, onSelect }: {
           </div>
         </details>
       ))}
-      {manifest.architectureDetails?.layers && byLayer.length === 0 && (
+      {manifest.architectureDetails?.layers && byLayer.length === 0 && !normalizedQuery && (
         <p className="tree-note">Configuration reports {manifest.architectureDetails.layers} layers. Tensor names did not identify layer indices.</p>
       )}
+      {normalizedQuery && visibleTensors.length === 0 && <p className="tree-note">No tensor names match “{query}”.</p>}
     </div>
   );
 }
@@ -205,6 +211,7 @@ export function Workbench() {
   const [denseExecution, setDenseExecution] = useState<DenseExecutionInfo | null>(null);
   const [denseExecutionReason, setDenseExecutionReason] = useState<string | null>(null);
   const [selectedTensor, setSelectedTensor] = useState<TensorDescriptor | null>(null);
+  const [tensorQuery, setTensorQuery] = useState("");
   const [statistics, setStatistics] = useState<Extract<BrowserWorkerResponse, { type: "TENSOR_STATS" }>["statistics"] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -254,6 +261,7 @@ export function Workbench() {
     setDenseExecution(null);
     setDenseExecutionReason(null);
     setSelectedTensor(null);
+    setTensorQuery("");
     setModelFiles(files);
 
     // Reject combined files before reading any headers or allocating content buffers.
@@ -396,6 +404,15 @@ export function Workbench() {
   };
 
   const cancelButtonVisible = busy === "Running model";
+  const capabilityLabel = !capabilities
+    ? "Inspection only"
+    : capabilities.available
+      ? denseExecution
+        ? "Browser execution ready"
+        : manifest
+          ? "Inspection only · this model cannot run here"
+          : "Browser runtime ready"
+      : "Inspection only · WebGPU unavailable";
   return (
     <div className="workbench-shell">
       <header className="workbench-header">
@@ -427,7 +444,18 @@ export function Workbench() {
                 <span>{manifest.architecture}</span>
                 <span>{formatBytes(manifest.totalFileBytes)}</span>
               </div>
-              <ArchitectureTree manifest={manifest} {...(selectedTensor ? { selectedTensor: selectedTensor.name } : {})} onSelect={(tensor) => void inspectStats(tensor)} />
+              <label className="tensor-search" htmlFor="tensor-search-input">
+                <span className="field-label">FIND A TENSOR</span>
+                <input
+                  id="tensor-search-input"
+                  type="search"
+                  value={tensorQuery}
+                  onChange={(event) => setTensorQuery(event.target.value)}
+                  placeholder="e.g. attn.c_attn.weight"
+                  autoComplete="off"
+                />
+              </label>
+              <ArchitectureTree manifest={manifest} query={tensorQuery} {...(selectedTensor ? { selectedTensor: selectedTensor.name } : {})} onSelect={(tensor) => void inspectStats(tensor)} />
             </div>
           ) : (
             <div className="rail-empty">Choose a model file to see its parts.</div>
@@ -447,8 +475,8 @@ export function Workbench() {
         <main className="workbench-content">
           <div className="workbench-content-head">
             <div><p className="field-label">MODEL MAP</p><h2>{manifest ? "The parts inside this model" : "Choose an AI model file"}</h2></div>
-            <span className={`capability-label${capabilities?.available ? " is-available" : capabilities ? " is-unavailable" : ""}`}>
-              {executionEnabled ? capabilities?.available ? "Browser testing ready" : "Browser testing unavailable" : "View only"}
+            <span className={`capability-label${capabilities?.available && (!manifest || denseExecution) ? " is-available" : capabilities ? " is-unavailable" : ""}`}>
+              {capabilityLabel}
             </span>
           </div>
 
@@ -520,15 +548,15 @@ export function Workbench() {
             ) : <>
               <div className="section-title-row execution-model-title"><div><h4>{denseExecution?.displayName ?? "Sample model"}</h4></div><span className="fixture-tag">{denseExecution ? `Your model · ${denseExecution.layerCount} layers` : "Sample · 2 layers"}</span></div>
               <p className="muted-copy">{denseExecution
-                ? `Only ${denseExecution.weightBytes.toLocaleString()} validated weight bytes are loaded for this experiment.`
+                ? `This is the selected file. Alter will load ${denseExecution.weightBytes.toLocaleString()} validated weight bytes for this browser experiment.`
                 : manifest
-                  ? `This file can be viewed, but it cannot be run here: ${denseExecutionReason ?? "it is not in the supported format."}`
-                  : "This small sample shows how a model responds when you change one layer."}</p>
+                  ? `The selected file remains inspection-only in this browser. ${denseExecutionReason ?? "Its architecture is not mapped to the supported browser execution format."} The sample below is separate and does not run this file.`
+                  : "This deterministic fixture is separate from any model file. It shows the experiment flow without downloading or loading a checkpoint."}</p>
               <div className="experiment-controls">
                 <label htmlFor="intervention-scale">Layer 0 activation scale <output htmlFor="intervention-scale">{scale.toFixed(2)}</output></label>
                 <input id="intervention-scale" type="range" min="-1" max="2" step="0.05" value={scale} onChange={(event) => setScale(Number(event.target.value))} />
                 <button className="button button-primary" type="button" disabled={!capabilities?.available || cancelButtonVisible} onClick={() => void runExperiment()}>
-                  {busy === "Running model" ? "Running…" : denseExecution ? "Run this model" : "Run sample model"}
+                  {busy === "Running model" ? "Running…" : denseExecution ? "Run this model" : "Run sample fixture"}
                 </button>
               </div>
             </>}

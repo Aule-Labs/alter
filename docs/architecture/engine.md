@@ -33,6 +33,20 @@ The engine implements:
 
 An importance scan evaluates a bounded candidate list one candidate at a time, measures the difference on the supplied examples, and ranks candidates by absolute effect. It is an ablation ranking, not ACDC or another full automated circuit-discovery method.
 
+Activation patching is exposed as `experiment patch`. It captures one explicit
+location from a reference prompt and replaces selected destination positions in
+a comparison prompt. Supported GPT-2 locations are `resid_pre`, `resid_post`,
+`attn_out`, `mlp_out`, and `mlp_intermediate`. Source and destination position
+lists must have equal lengths; there is no implicit alignment. The command
+emits a separate versioned patch result with reference, comparison, patched,
+and normalized-recovery measurements.
+
+`experiment dataset` reads local JSONL rows with `id`, `prompt`, `target`, and
+optional `alternative`/`metadata` fields. It runs rows independently, retains
+failures, and reports completed/failed counts, mean/median paired effects,
+dispersion, and an optional deterministic bootstrap interval. Aggregate values
+use completed rows only and are explicitly labeled exploratory.
+
 ## Resource boundaries
 
 Defaults from `DEFAULT_BUDGET`:

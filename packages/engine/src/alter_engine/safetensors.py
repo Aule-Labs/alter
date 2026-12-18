@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .adapters import supported_operations
 from .errors import EngineError
 
 _fstat = os.fstat
@@ -373,9 +374,7 @@ def inspect_model(path: str | os.PathLike[str], *, max_model_bytes: int = 10 * 1
         raise _error("INVALID_REQUEST", "max_model_bytes must be positive.")
     files, tensors = _get_files(path, max_model_bytes)
     model_type = files.config.get("model_type")
-    supported = ["safetensors-inspection", "tensor-statistics"]
-    if model_type == "gpt2":
-        supported.extend(["next-token-evaluation", "mlp-channel-ablation", "attention-head-ablation", "layer-contribution-ablation", "activation-scaling", "weight-masking", "component-importance-scan"])
+    supported = supported_operations(model_type)
     layer_count = files.config.get("n_layer", files.config.get("num_hidden_layers"))
     head_count = files.config.get("n_head", files.config.get("num_attention_heads"))
     hidden = files.config.get("n_embd", files.config.get("hidden_size"))

@@ -1,6 +1,23 @@
 # Alter execution status
 
-Updated after the public source and visual refresh. The final local matrix passed `npm test` 70/70 (contracts 12, CLI 4, browser/WebGPU 35, MCP 19), native pytest 54/54, build, and lint; `npm audit` reported 0 vulnerabilities across 262 dependencies. The six shared-contract edge cases and browser races have test coverage. The public source repository is `Aule-Labs/alter`; the latest UI source is pushed to `main`. The static site is deployed at `https://rangan.xyz/alter-ai/` and the live landing/workbench routes return HTTP 200. Render deployment and npm publication remain deferred.
+Updated after the engineering, interpretability, adapter, research, and workbench integration pass. The current local matrix passed `npm test` 71/71 (contracts 13, CLI 4, browser/WebGPU 35, MCP 19), native pytest 67/67, build, lint, and `git diff --check`. The public source repository is `Aule-Labs/alter`; this working tree contains an additional unpushed local checkpoint. The static site remains deployed at `https://rangan.xyz/alter-ai/`; no new deployment or package publication was performed in this task.
+
+## Current checkpoint
+
+- Added persistent engineering standards, verification policy, implementation
+  status, and multi-agent development progress documents.
+- Added explicit GPT-2 adapter capability reporting; GPT-NeoX/Pythia and Llama
+  remain inspection-only/unsupported.
+- Added bounded activation capture/patching, JSONL dataset experiments, and
+  versioned shared result schemas/validation.
+- Ran a real GPT-2 CPU attention-head scan (8 cells), activation patch with
+  normalized recovery, two-row dataset smoke run, independent HF parity check,
+  and generated a signed SVG from actual scan data.
+- Python `build` module is unavailable in the selected interpreter; equivalent
+  local `pip wheel --no-build-isolation` succeeded. Nothing was published.
+
+The sections below retain historical evidence from earlier checkpoints; the
+counts and status in this section are authoritative for the current tree.
 
 ## Repository
 
@@ -13,8 +30,8 @@ Updated after the public source and visual refresh. The final local matrix passe
 
 | Component | State | Current verified evidence / limits |
 | --- | --- | --- |
-| Native engine | Integrated tests pass | `py -3 -m pytest -q tests/native` passed 54 tests in 3.80 seconds, including the negative statistics-seed rejection. The pinned pretrained GPT-2 CPU weight-mask/logit-difference artifact verified and model SHA-256 was unchanged. CUDA remains unverified. |
-| Shared contracts and SDK | Integrated tests pass | Root `npm test` reported 12 contract tests passing. The six security-recheck edge cases (candidate shape/required metrics, tensor-name length, CE subnormal parity, strict dates, root extras, nested extras/model-ID binding) were fixed and covered. |
+| Native engine | Integrated tests pass | `py -3 -m pytest -q tests/native` passed 67 tests. This includes metric/reference parity, activation capture/patching sessions, dataset aggregation, adapter reporting, and the pinned GPT-2 CPU runs. CUDA remains unverified. |
+| Shared contracts and SDK | Integrated tests pass | Root `npm test` reported 13 contract tests passing, including activation-patch alignment and the existing strict-shape/security cases. |
 | CLI and package | Integrated tests pass | Root `npm test` reported 4 CLI tests passing. Windows disposable installation, wheel, and npm pack dry run passed; nothing was published. |
 | MCP service and bridge | Integrated tests and pretrained E2E pass | Root `npm test` reported 19 MCP tests passing. `node scripts/verify-mcp-engine-e2e.mjs` passed the pretrained GPT-2 weight-mask/logit-difference run through MCP SDK, Streamable HTTP, local bridge, Python engine, export, and CLI artifact verification. |
 | Browser workbench | Post-race integrated tests/build pass | `npm test` passed 35 browser/WebGPU tests across four files; WebGPU and web builds passed. Final dist is 323,443 bytes across 11 files. Physical GPU and selected-file picker/download remain unverified. |
@@ -24,7 +41,7 @@ Updated after the public source and visual refresh. The final local matrix passe
 
 ## Regression and end-to-end evidence
 
-After the two browser race fixes, root's latest integrated `npm test` passed 70/70 with no skips: contracts 12, CLI 4, browser/WebGPU 35, and MCP 19. Native pytest passed 54/54. `npm run build` passed; `npm run lint` passed without warnings. `npm audit --json` reported 0 vulnerabilities across 262 dependencies. Ruff's Python module and executable were unavailable locally; CI run `50222350473` passed Ruff and both workflow jobs. Final web distribution is 323,443 bytes across 11 files.
+The current integrated `npm test` passed 71/71 with no skips: contracts 13, CLI 4, browser/WebGPU 35, and MCP 19. Native pytest passed 67/67. `npm run build`, `npm run lint`, and `git diff --check` passed. Ruff and the Python `build` module are not installed in the selected local interpreter; no claim is made for those local tools beyond the recorded equivalent wheel build.
 
 The real pretrained run used `openai-community/gpt2` commit `607a30d783dfa663caf39e06633721c8d4cfcd7e`, with reversible masking of `transformer.h.0.mlp.c_fc.weight` at flat index 0 and logit difference for `Paris` vs `London`. Experiment `5e451e3a-6555-4e61-b959-f488aa93dab0` exported artifact `5e451e3a-6555-4e61-b959-f488aa93dab0.alter`; CLI verification returned valid with matching experiment/artifact IDs. Baseline 2.7228546142578125, modified 2.7230606079101562, delta +0.00020599365234375. The exact script is `node scripts/verify-mcp-engine-e2e.mjs` from the repo root (after building shared and MCP).
 

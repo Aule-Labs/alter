@@ -1,6 +1,7 @@
 import {
   ALTER_SCHEMA_VERSION,
   type EngineErrorCode,
+  type ActivationPatchResult,
   type EvaluationSpec,
   type ExperimentArtifact,
   type ExperimentResult,
@@ -83,6 +84,10 @@ function integerAt(obj: Record<string, unknown>, key: string, path: string, erro
 
 function finiteAt(obj: Record<string, unknown>, key: string, path: string, errors: ValidationIssue[], min = 0): void {
   if (typeof obj[key] !== "number" || !Number.isFinite(obj[key]) || (obj[key] as number) < min) add(errors, `${path}.${key}`, `must be a finite number >= ${min}`);
+}
+
+function finiteNumberAt(obj: Record<string, unknown>, key: string, path: string, errors: ValidationIssue[]): void {
+  if (typeof obj[key] !== "number" || !Number.isFinite(obj[key])) add(errors, `${path}.${key}`, "must be a finite number");
 }
 
 function schemaVersionAt(obj: Record<string, unknown>, path: string, errors: ValidationIssue[]): void {
@@ -333,6 +338,55 @@ function validateCapturedActivation(value: unknown, path: string, errors: Valida
     if (!Array.isArray(summaries) || summaries.length === 0) add(errors, `${path}.${phase}`, "must contain at least one activation summary");
     else summaries.forEach((summary, index) => validateActivationSummary(summary, `${path}.${phase}[${index}]`, errors));
   }
+}
+
+function validatePatchPrediction(value: unknown, path: string, errors: ValidationIssue[]): void {
+  if (!isRecord(value)) { add(errors, path, "must be an object"); return; }
+  propertiesAt(value, path, errors, ["inputText", "targetTokenId", "targetTokenText", "probability", "targetLogit", "negativeTokenId", "negativeTokenText", "negativeLogit", "logitDifference", "crossEntropy", "topTokenId", "topTokenText"]);
+  stringAt(value, "inputText", path, errors, 0);
+  integerAt(value, "targetTokenId", path, errors, 0);
+  finiteAt(value, "probability", path, errors, 0);
+  if (typeof value.probability === "number" && value.probability > 1) add(errors, `${path}.probability`, "must be at most 1");
+  integerAt(value, "topTokenId", path, errors, 0);
+  for (const key of ["targetLogit", "negativeLogit", "logitDifference"]) if (value[key] !== undefined) finiteNumberAt(value, key, path, errors);
+  if (value.crossEntropy !== undefined) finiteAt(value, "crossEntropy", path, errors, 0);
+  for (const key of ["targetTokenText", "negativeTokenText", "topTokenText"]) if (value[key] !== undefined) stringAt(value, key, path, errors, 0);
+  for (const key of ["negativeTokenId"]) if (value[key] !== undefined) integerAt(value, key, path, errors, 0);
+}
+
+export function validateActivationPatchResult(input: unknown): ValidationResult<ActivationPatchResult> {
+  const errors: ValidationIssue[] = [];
+  if (!isRecord(input)) return { valid: false, errors: [{ path: "$", message: "must be an object" }] };
+  propertiesAt(input, "$", errors, ["schemaVersion", "operation", "experimentId", "status", "modelId", "metric", "reference", "comparison", "patched", "patch", "metrics", "warnings", "limitations", "elapsedMs"]);
+  schemaVersionAt(input, "$", errors);
+  if (input.operation !== "activation-patching") add(errors, "$.operation", "must equal activation-patching");
+  stringAt(input, "experimentId", "$", errors);
+  if (input.status !== "completed") add(errors, "$.status", "must equal completed");
+  stringAt(input, "modelId", "$", errors);
+  if (!["target-token-probability", "logit-difference", "cross-entropy", "perplexity"].includes(String(input.metric))) add(errors, "$.metric", "must be a supported evaluation metric");
+  validatePatchPrediction(input.reference, "$.reference", errors);
+  validatePatchPrediction(input.comparison, "$.comparison", errors);
+  validatePatchPrediction(input.patched, "$.patched", errors);
+  if (!isRecord(input.patch)) add(errors, "$.patch", "must be an object");
+  else {
+    propertiesAt(input.patch, "$.patch", errors, ["layer", "location", "sourcePositions", "destinationPositions"]);
+    integerAt(input.patch, "layer", "$.patch", errors, 0);
+    if (!["resid_pre", "resid_post", "attn_out", "mlp_out", "mlp_intermediate"].includes(String(input.patch.location))) add(errors, "$.patch.location", "must be a supported activation location");
+    for (const key of ["sourcePositions", "destinationPositions"] as const) {
+      const positions = input.patch[key];
+      if (!Array.isArray(positions) || positions.length === 0 || positions.some((position) => !Number.isSafeInteger(position) || position < 0)) add(errors, `$.patch.${key}`, "must contain non-negative safe integers");
+    }
+    if (Array.isArray(input.patch.sourcePositions) && Array.isArray(input.patch.destinationPositions) && input.patch.sourcePositions.length !== input.patch.destinationPositions.length) add(errors, "$.patch", "source and destination positions must have equal lengths");
+  }
+  if (!isRecord(input.metrics) || Object.values(input.metrics).some((value) => typeof value !== "number" || !Number.isFinite(value))) add(errors, "$.metrics", "must be a record of finite numbers");
+  stringArrayAt(input.warnings, "$.warnings", errors);
+  stringArrayAt(input.limitations, "$.limitations", errors);
+  finiteAt(input, "elapsedMs", "$", errors, 0);
+  if (isRecord(input.reference) && isRecord(input.comparison) && isRecord(input.patched)) {
+    if (input.comparison.targetTokenId !== input.reference.targetTokenId || input.patched.targetTokenId !== input.reference.targetTokenId) add(errors, "$.patched.targetTokenId", "must match the reference target token");
+    if (input.patched.inputText !== input.comparison.inputText) add(errors, "$.patched.inputText", "must match the comparison input");
+  }
+  return errors.length ? { valid: false, errors } : { valid: true, value: input as unknown as ActivationPatchResult, errors };
 }
 
 export function validateExperimentResult(input: unknown): ValidationResult<ExperimentResult> {

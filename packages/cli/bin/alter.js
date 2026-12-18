@@ -23,6 +23,8 @@ Commands:
   model tensors <path>           List bounded tensor metadata
   model stats <path>             Calculate statistics for one tensor
   experiment run <path>          Compare a baseline with one intervention
+  experiment patch <path>        Patch an aligned activation between prompts
+  experiment dataset <path>      Run one intervention across local JSONL rows
   experiment scan <path>         Rank a bounded set of component ablations
   experiment compare <a> <b>     Compare saved experiment measurements
   experiment verify <artifact>   Validate a saved experiment artifact
@@ -43,11 +45,13 @@ From a source checkout, install the native backend separately so Alter does not 
 
 function printCommandHelp(command) {
   const helps = {
-    doctor: "Usage: alter doctor [--json]\nCheck Python, PyTorch, Transformers, Safetensors, and CUDA availability.",
+    doctor: "Usage: alter doctor [--json]\nCheck Python, PyTorch, Transformers, Safetensors, CUDA, and explicit architecture adapter capabilities.",
     "model inspect": "Usage: alter model inspect <path> [--json] [--max-model-bytes <n>]\nValidate local Safetensors headers and report model metadata.",
     "model tensors": "Usage: alter model tensors <path> [--name <text>] [--layer <n>] [--component attn|mlp] [--dtype <dtype>] [--limit <n>] [--json]\nList bounded tensor metadata without dumping weight values.",
     "model stats": "Usage: alter model stats <path> --tensor <name> [--max-elements <n>] [--json]\nCalculate actual statistics, using a deterministic stride when sampling large tensors.",
     "experiment run": "Usage: alter experiment run <path> --intervention <kind> [--layer <n> | --tensor <name> --flat-index <n>] [--evaluation <file> | --prompt <text> --target-token <text>] [--metric <kind>] [options]\nInterventions: mlp-channel-ablation, attention-head-ablation, layer-contribution-ablation, activation-scaling, weight-masking.\nMetrics: target-token-probability, logit-difference, cross-entropy, perplexity. Logit-difference needs --negative-token <text> or an evaluation file negative token. Perplexity is next-token perplexity over one-token targets. Weight masks are temporary, set one flattened weight to --mask-value (default 0), and are restored after the run.\nResource flags include --max-model-bytes, --max-memory, --max-gpu-memory, --max-context, --max-examples, --max-forward-passes, and --timeout.",
+    "experiment patch": "Usage: alter experiment patch <path> --reference-prompt <text> --comparison-prompt <text> --target-token <text> --layer <n> --location <location> --source-positions <n> [<n> ...] --destination-positions <n> [<n> ...] [options]\nLocations: resid_pre, resid_post, attn_out, mlp_out, mlp_intermediate. Patches explicit source positions from the reference prompt into destination positions in the comparison prompt and reports baseline/patched metrics. No implicit token alignment is performed.",
+    "experiment dataset": "Usage: alter experiment dataset <path> --dataset <jsonl> --intervention <kind> [options]\nEach row contains id, prompt, target, optional alternative, and optional metadata. Rows run independently; failures remain in failedExamples. Reports mean/median/dispersion and optional deterministic bootstrap intervals. No row is silently dropped.",
     "experiment scan": "Usage: alter experiment scan <path> --evaluation <file> --component <kind> [options]\nRanks a bounded set of MLP-channel, attention-head, or layer-contribution ablations.\nResource flags include --max-components, --max-model-bytes, --max-memory, --max-gpu-memory, --max-context, --max-examples, --max-forward-passes, and --timeout.",
     "experiment compare": "Usage: alter experiment compare <baseline-artifact> <modified-artifact> [--json]\nCompare the recorded modified objective values for the same model identifier.",
     "experiment verify": "Usage: alter experiment verify <artifact> [--json]\nValidate a saved Alter experiment artifact.",

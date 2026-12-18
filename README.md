@@ -8,14 +8,15 @@ Alter is a local-first workbench for inspecting model weights and measuring how 
 
 - Inspect local Safetensors files and Hugging Face model directories; validate tensor metadata and calculate bounded tensor statistics.
 - Run one-token target probability, positive-versus-negative logit difference, cross-entropy, or token-level perplexity experiments on local GPT-2-compatible checkpoints. Supported interventions include MLP-channel ablation, attention-head ablation, layer-contribution ablation, activation scaling, and reversible one-element weight masking.
-- Run bounded component scans and export and verify portable experiment artifacts.
+- Capture explicit GPT-2 residual, attention, and MLP activations; patch reference activations into comparison prompts at explicit token positions; and export versioned patch results.
+- Run bounded component scans and independent JSONL dataset experiments with retained failures, paired aggregates, and deterministic bootstrap summaries. Export and verify portable experiment artifacts.
 - Inspect local Safetensors files in the browser under a combined 3,000,000,000-byte cap. The browser workbench executes the included deterministic fixture or selected local F32 weights that match the documented `alter-dense-safetensors-v1` config; other architectures remain inspection-only.
 - Discover MCP tools and submit bounded local-engine jobs through the MCP bridge.
 - Validate versioned experiment artifacts through `@alter/sdk`.
 
-The native engine is exercised by synthetic GPT-2 tests and bounded CPU runs on a public, commit-pinned OpenAI GPT-2 checkpoint. A real pretrained weight-masking/logit-difference experiment passed through the MCP SDK, local bridge, Python engine, and artifact verifier. The CLI uses local files and does not download weights automatically. CUDA inference has not been verified; see [execution status](docs/execution/STATUS.md) for remaining release checks.
+The native engine is exercised by deterministic GPT-2 tests and bounded CPU runs on an explicitly supplied, commit-pinned public GPT-2 checkpoint. The CLI uses local files and never downloads weights automatically. CUDA inference, browser transformer interventions, GPT-NeoX/Pythia execution, and Llama execution remain unverified or unsupported. See the [verification matrix](docs/testing/verification-matrix.md) for evidence levels.
 
-The final local matrix passed `npm test` 70/70 (contracts 12, CLI 4, browser/WebGPU 35, MCP 19), native pytest 54/54, build, and lint; audit reported zero vulnerabilities. The six shared-contract edge cases and both browser races have test coverage. The public repository is current through source commit `14d6f40de9fb731902b70bbe7e41789d058fd6f7`; GitHub CI run `50372408107` passed both JavaScript and native jobs, including Ruff and all 54 native tests.
+The current local verification run passed `npm test` 71/71 (contracts 13, CLI 4, browser/WebGPU 35, MCP 19), native pytest 67/67, build, lint, and `git diff --check`.
 
 ## Repository and deployment
 
@@ -84,6 +85,8 @@ node packages/cli/bin/alter.js model inspect ./local-gpt2 --json
 node packages/cli/bin/alter.js model tensors ./local-gpt2 --layer 0 --limit 50
 node packages/cli/bin/alter.js model stats ./local-gpt2 --tensor transformer.h.0.mlp.c_fc.weight --json
 node packages/cli/bin/alter.js experiment run ./local-gpt2 --prompt "hello" --target-token "world" --intervention mlp-channel-ablation --layer 0 --channel 0 --output run.alter.json
+node packages/cli/bin/alter.js experiment patch ./local-gpt2 --reference-prompt "The capital of France is" --comparison-prompt "The capital of Germany is" --target-token " Paris" --layer 0 --location resid_pre --source-positions 3 --destination-positions 3 --output patch.json
+node packages/cli/bin/alter.js experiment dataset ./local-gpt2 --dataset examples.jsonl --intervention attention-head-ablation --layer 0 --head 0 --output dataset-result.json
 node packages/cli/bin/alter.js experiment verify run.alter.json
 ```
 

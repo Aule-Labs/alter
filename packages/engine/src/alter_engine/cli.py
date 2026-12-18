@@ -12,14 +12,18 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .adapters import capability_report
 from .errors import EngineError
 from .experiments import (
     DEFAULT_BUDGET,
     create_artifact,
+    run_activation_patch,
+    run_dataset_experiment,
     run_experiment,
     scan_components,
     validate_artifact,
 )
+from .interpretability import SUPPORTED_LOCATIONS
 from .safetensors import inspect_model, list_tensors, tensor_stats
 
 
@@ -159,7 +163,8 @@ def _doctor(*, as_json: bool) -> int:
         "cudaRuntimeVersion": cuda_version,
         "modelFormats": ["safetensors", "Hugging Face model directory with Safetensors weights"],
         "architectures": ["GPT-2 compatible causal language models"],
-        "operations": ["safetensors-inspection", "tensor-statistics", "next-token-evaluation", "mlp-channel-ablation", "attention-head-ablation", "layer-contribution-ablation", "activation-scaling", "weight-masking", "component-importance-scan"],
+        "adapterCapabilities": capability_report(),
+        "operations": ["safetensors-inspection", "tensor-statistics", "next-token-evaluation", "mlp-channel-ablation", "attention-head-ablation", "layer-contribution-ablation", "activation-scaling", "weight-masking", "component-importance-scan", "activation-capture", "activation-patching"],
         "nativeSetup": f"{_native_setup_command()} (from the repository root)",
     }
     if as_json:
@@ -173,6 +178,10 @@ def _doctor(*, as_json: bool) -> int:
         print(f"Transformers: {transformers_version or 'not installed'}")
         print(f"Safetensors: {safetensors_version or 'not installed'}")
         print(f"CUDA usable by PyTorch: {'yes' if cuda_available else 'no'}")
+        print("Adapters:")
+        for adapter in info["adapterCapabilities"]:
+            status = "native execution" if adapter["baselineInference"] else "inspection only"
+            print(f"  {adapter['architecture']}: {status}; interventions={len(adapter['interventions'])}")
         if not available:
             print(f"Setup from the repository root: {_native_setup_command()}")
     return 0 if available else 1
@@ -283,6 +292,151 @@ def _experiment_run(args: argparse.Namespace) -> int:
         for limitation in result["limitations"]:
             print(f"Limitation: {limitation}")
     return 0
+
+
+def _experiment_patch(args: argparse.Namespace) -> int:
+    model_path = str(Path(args.path).expanduser().resolve())
+    manifest = inspect_model(model_path, max_model_bytes=args.max_model_bytes)
+    evaluation: dict[str, Any] = {"metric": args.metric, "targetText": args.target_token}
+    if args.negative_token is not None:
+        if args.metric != "logit-difference":
+            raise EngineError("INVALID_REQUEST", "--negative-token is only valid with --metric logit-difference.")
+        evaluation["negativeTokenText"] = args.negative_token
+    if args.metric == "logit-difference" and args.negative_token is None:
+        raise EngineError("INVALID_REQUEST", "--negative-token is required with --metric logit-difference.")
+    budget = DEFAULT_BUDGET | {
+        "maxModelBytes": args.max_model_bytes,
+        "maxCpuBytes": args.max_memory,
+        "maxGpuBytes": args.max_gpu_memory,
+        "maxContextTokens": args.max_context,
+        "maxForwardPasses": args.max_forward_passes,
+        "maxOperationMs": args.timeout * 1000,
+    }
+    spec = {
+        "schemaVersion": "1.0",
+        "experimentId": str(uuid.uuid4()),
+        "modelId": manifest["modelId"],
+        "backend": "pytorch-cuda" if args.device == "cuda" else "pytorch-cpu",
+        "reference": {"inputText": args.reference_prompt},
+        "comparison": {"inputText": args.comparison_prompt},
+        "evaluation": evaluation,
+        "patch": {
+            "layer": args.layer,
+            "location": args.location,
+            "sourcePositions": args.source_positions,
+            "destinationPositions": args.destination_positions,
+        },
+        "resourceBudget": budget,
+    }
+    result = run_activation_patch(spec, model_path=model_path, device_name=args.device)
+    if args.output:
+        _write_output(args.output, result)
+    if args.json:
+        _emit({"result": result, "outputPath": str(Path(args.output).expanduser().resolve()) if args.output else None}, as_json=True)
+    else:
+        print(f"Activation patch: {result['experimentId']}")
+        print(f"Reference {args.metric}: {result['metrics']['referenceValue']:.8f}")
+        print(f"Comparison {args.metric}: {result['metrics']['comparisonValue']:.8f}")
+        print(f"Patched {args.metric}: {result['metrics']['patchedValue']:.8f}")
+        if "normalizedRecovery" in result["metrics"]:
+            print(f"Normalized recovery: {result['metrics']['normalizedRecovery']:+.8f}")
+        print(f"Elapsed: {result['elapsedMs']:.1f} ms")
+        if args.output:
+            print(f"Result: {Path(args.output).expanduser().resolve()}")
+        for limitation in result["limitations"]:
+            print(f"Limitation: {limitation}")
+    return 0
+
+
+def _read_jsonl_dataset(path: str) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    try:
+        with Path(path).expanduser().open("r", encoding="utf-8") as handle:
+            for line_number, line in enumerate(handle, start=1):
+                if not line.strip():
+                    continue
+                try:
+                    value = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise EngineError("INVALID_REQUEST", "Dataset JSONL contains invalid JSON.", {"line": line_number, "reason": str(exc)}) from exc
+                if not isinstance(value, dict):
+                    raise EngineError("INVALID_REQUEST", "Each dataset JSONL row must be an object.", {"line": line_number})
+                rows.append(value)
+    except OSError as exc:
+        raise EngineError("INVALID_REQUEST", "Could not read dataset JSONL.", {"reason": str(exc)}) from exc
+    return rows
+
+
+def _experiment_dataset(args: argparse.Namespace) -> int:
+    model_path = str(Path(args.path).expanduser().resolve())
+    manifest = inspect_model(model_path, max_model_bytes=args.max_model_bytes)
+    dataset = _read_jsonl_dataset(args.dataset)
+    if not dataset:
+        raise EngineError("INVALID_REQUEST", "Dataset JSONL is empty.")
+    intervention: dict[str, Any] = {"kind": args.intervention}
+    if args.intervention == "weight-masking":
+        if args.tensor is None or args.flat_index is None:
+            raise EngineError("INVALID_REQUEST", "weight-masking requires --tensor and --flat-index.")
+        intervention.update({"tensorName": args.tensor, "flatIndex": args.flat_index})
+        if args.mask_value is not None:
+            intervention["maskValue"] = args.mask_value
+    else:
+        if args.layer is None:
+            raise EngineError("INVALID_REQUEST", "This intervention requires --layer.")
+        intervention["layer"] = args.layer
+        if args.intervention == "mlp-channel-ablation":
+            if args.channel is None:
+                raise EngineError("INVALID_REQUEST", "mlp-channel-ablation requires --channel.")
+            intervention["neuron"] = args.channel
+        elif args.intervention == "attention-head-ablation":
+            if args.head is None:
+                raise EngineError("INVALID_REQUEST", "attention-head-ablation requires --head.")
+            intervention["head"] = args.head
+        elif args.intervention in ("layer-contribution-ablation", "activation-scaling"):
+            if args.component is None:
+                raise EngineError("INVALID_REQUEST", f"{args.intervention} requires --component.")
+            intervention["component"] = args.component
+            if args.intervention == "activation-scaling":
+                if args.scale is None:
+                    raise EngineError("INVALID_REQUEST", "activation-scaling requires --scale.")
+                intervention["scale"] = args.scale
+    if args.token_positions:
+        intervention["tokenPositions"] = args.token_positions
+    evaluation: dict[str, Any] = {"metric": args.metric, "seed": args.seed, "bootstrapSamples": args.bootstrap_samples}
+    if args.negative_token:
+        evaluation["negativeTokenText"] = args.negative_token
+    budget = DEFAULT_BUDGET | {
+        "maxModelBytes": args.max_model_bytes,
+        "maxCpuBytes": args.max_memory,
+        "maxGpuBytes": args.max_gpu_memory,
+        "maxContextTokens": args.max_context,
+        "maxEvaluationExamples": args.max_examples,
+        "maxForwardPasses": args.max_forward_passes,
+        "maxOperationMs": args.timeout * 1000,
+    }
+    request = {
+        "schemaVersion": "1.0",
+        "experimentId": str(uuid.uuid4()),
+        "modelId": manifest["modelId"],
+        "backend": "pytorch-cuda" if args.device == "cuda" else "pytorch-cpu",
+        "dataset": dataset,
+        "evaluation": evaluation,
+        "intervention": intervention,
+        "resourceBudget": budget,
+    }
+    result = run_dataset_experiment(request, model_path=model_path, device_name=args.device)
+    if args.output:
+        _write_output(args.output, result)
+    if args.json:
+        _emit({"result": result, "outputPath": str(Path(args.output).expanduser().resolve()) if args.output else None}, as_json=True)
+    else:
+        print(f"Dataset experiment: {result['experimentId']}")
+        print(f"Status: {result['status']} ({result['completedCount']}/{result['exampleCount']} completed)")
+        print(f"Mean delta: {result['aggregate']['deltaMean']}")
+        print(f"Median delta: {result['aggregate']['deltaMedian']}")
+        if args.output:
+            print(f"Result: {Path(args.output).expanduser().resolve()}")
+    return 0 if result["status"] != "failed" else 1
 
 
 def _scan_candidates(manifest: dict[str, Any], component_type: str, layer_filter: int | None, limit: int) -> list[dict[str, Any]]:
@@ -479,6 +633,57 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--timeout", type=int, default=DEFAULT_BUDGET["maxOperationMs"] // 1000)
     run.add_argument("--json", action="store_true")
     run.set_defaults(handler=_experiment_run)
+
+    patch = experiment_commands.add_parser("patch", help="Patch an explicitly aligned activation from one prompt into another.")
+    patch.add_argument("path")
+    patch.add_argument("--reference-prompt", required=True)
+    patch.add_argument("--comparison-prompt", required=True)
+    patch.add_argument("--target-token", required=True)
+    patch.add_argument("--metric", choices=("target-token-probability", "logit-difference", "cross-entropy", "perplexity"), default="target-token-probability")
+    patch.add_argument("--negative-token", help="Negative token for logit-difference.")
+    patch.add_argument("--layer", type=int, required=True)
+    patch.add_argument("--location", choices=SUPPORTED_LOCATIONS, required=True)
+    patch.add_argument("--source-positions", type=int, nargs="+", required=True)
+    patch.add_argument("--destination-positions", type=int, nargs="+", required=True)
+    patch.add_argument("--output", help="Write a versioned activation-patch result to a new file.")
+    patch.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    patch.add_argument("--max-model-bytes", type=int, default=DEFAULT_BUDGET["maxModelBytes"])
+    patch.add_argument("--max-memory", type=int, default=DEFAULT_BUDGET["maxCpuBytes"])
+    patch.add_argument("--max-gpu-memory", type=int, default=DEFAULT_BUDGET["maxGpuBytes"])
+    patch.add_argument("--max-context", type=int, default=DEFAULT_BUDGET["maxContextTokens"])
+    patch.add_argument("--max-forward-passes", type=int, default=DEFAULT_BUDGET["maxForwardPasses"])
+    patch.add_argument("--timeout", type=int, default=DEFAULT_BUDGET["maxOperationMs"] // 1000)
+    patch.add_argument("--json", action="store_true")
+    patch.set_defaults(handler=_experiment_patch)
+
+    dataset = experiment_commands.add_parser("dataset", help="Run one bounded intervention over a local JSONL dataset.")
+    dataset.add_argument("path")
+    dataset.add_argument("--dataset", required=True, help="JSONL rows with id, prompt, target, and optional alternative/metadata.")
+    dataset.add_argument("--intervention", choices=("mlp-channel-ablation", "attention-head-ablation", "layer-contribution-ablation", "activation-scaling", "weight-masking"), required=True)
+    dataset.add_argument("--metric", choices=("target-token-probability", "logit-difference", "cross-entropy", "perplexity"), default="target-token-probability")
+    dataset.add_argument("--negative-token", help="Fallback negative token when rows omit alternative.")
+    dataset.add_argument("--layer", type=int)
+    dataset.add_argument("--channel", type=int)
+    dataset.add_argument("--head", type=int)
+    dataset.add_argument("--component", choices=("attn", "mlp"))
+    dataset.add_argument("--scale", type=float)
+    dataset.add_argument("--tensor")
+    dataset.add_argument("--flat-index", type=int)
+    dataset.add_argument("--mask-value", type=float)
+    dataset.add_argument("--token-positions", type=int, nargs="+")
+    dataset.add_argument("--bootstrap-samples", type=int, default=0)
+    dataset.add_argument("--seed", type=int, default=0)
+    dataset.add_argument("--output")
+    dataset.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    dataset.add_argument("--max-model-bytes", type=int, default=DEFAULT_BUDGET["maxModelBytes"])
+    dataset.add_argument("--max-memory", type=int, default=DEFAULT_BUDGET["maxCpuBytes"])
+    dataset.add_argument("--max-gpu-memory", type=int, default=DEFAULT_BUDGET["maxGpuBytes"])
+    dataset.add_argument("--max-context", type=int, default=DEFAULT_BUDGET["maxContextTokens"])
+    dataset.add_argument("--max-examples", type=int, default=DEFAULT_BUDGET["maxEvaluationExamples"])
+    dataset.add_argument("--max-forward-passes", type=int, default=DEFAULT_BUDGET["maxForwardPasses"])
+    dataset.add_argument("--timeout", type=int, default=DEFAULT_BUDGET["maxOperationMs"] // 1000)
+    dataset.add_argument("--json", action="store_true")
+    dataset.set_defaults(handler=_experiment_dataset)
 
     scan = experiment_commands.add_parser("scan", help="Run a bounded ablation-based component importance scan.")
     scan.add_argument("path")

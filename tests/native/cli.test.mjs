@@ -21,6 +21,8 @@ test("CLI top-level help documents available command groups", () => {
   const output = run(["--help"]);
   assert.match(output, /model inspect/);
   assert.match(output, /experiment run/);
+  assert.match(output, /experiment patch/);
+  assert.match(output, /experiment dataset/);
   assert.match(output, /experiment scan/);
   assert.match(output, /packages\/engine\[native\]/);
 });
@@ -34,6 +36,11 @@ test("CLI subcommand help does not load the native engine", () => {
   assert.match(experimentHelp, /logit-difference/);
   assert.match(experimentHelp, /--flat-index/);
   assert.match(experimentHelp, /--negative-token/);
+  const patchHelp = run(["experiment", "patch", "--help"]);
+  assert.match(patchHelp, /resid_pre/);
+  assert.match(patchHelp, /--source-positions/);
+  const datasetHelp = run(["experiment", "dataset", "--help"]);
+  assert.match(datasetHelp, /failedExamples/);
 });
 
 test("CLI adapter returns numerically correct Safetensors statistics", () => {

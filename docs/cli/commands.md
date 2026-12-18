@@ -16,6 +16,11 @@ node packages/cli/bin/alter.js --version
 node packages/cli/bin/alter.js doctor --json
 ```
 
+`doctor --json` includes `adapterCapabilities`. This is the explicit native
+compatibility matrix: GPT-2 currently has the tested execution/intervention
+surface; GPT-NeoX/Pythia, Llama, and unknown architectures are inspection-only
+until their adapters are independently verified.
+
 ## Inspect models
 
 ```sh
@@ -67,6 +72,27 @@ node packages/cli/bin/alter.js experiment run <model-path> \
 
 Use `--token-positions <n> [<n> ...]` to restrict an intervention to input positions. The CLI writes artifacts to a new path and refuses to overwrite an existing output.
 
+## Activation patching
+
+```sh
+node packages/cli/bin/alter.js experiment patch <model-path> \
+  --reference-prompt "The capital of France is" \
+  --comparison-prompt "The capital of Germany is" \
+  --target-token " Paris" --metric logit-difference --negative-token " London" \
+  --layer 0 --location resid_pre \
+  --source-positions 3 --destination-positions 3 \
+  --output activation-patch.json --json
+```
+
+Supported locations are `resid_pre`, `resid_post`, `attn_out`, `mlp_out`, and
+`mlp_intermediate`. The command captures the reference activation, evaluates
+the comparison prompt, patches only the explicitly aligned destination
+positions, and evaluates the patched prompt. It reports raw values and
+normalized recovery when the reference/comparison denominator is non-zero.
+There is no implicit token alignment and no model-file mutation. The result is
+a versioned JSON measurement; it is not an `experiment.alter` artifact and is
+not accepted by `experiment verify`.
+
 ## Bounded component scan
 
 ```sh
@@ -76,6 +102,23 @@ node packages/cli/bin/alter.js experiment scan <model-path> \
 ```
 
 `--component` accepts `mlp-channel`, `attention-head`, or `layer-contribution`. A scan ranks the supplied candidate ablations by their measured effect on the supplied examples. It is not a full circuit-discovery algorithm.
+
+## Dataset experiments
+
+```sh
+node packages/cli/bin/alter.js experiment dataset <model-path> \
+  --dataset examples.jsonl \
+  --intervention attention-head-ablation --layer 0 --head 0 \
+  --metric logit-difference --bootstrap-samples 1000 --seed 17 \
+  --output dataset-result.json --json
+```
+
+Each JSONL row contains `id`, `prompt`, and `target`, with optional
+`alternative`, `referencePrompt`, and `metadata`. Rows run as independent
+bounded experiments. The result retains completed rows, failed rows, counts,
+mean/median effects, dispersion, and an optional deterministic bootstrap
+interval. Aggregate values use completed rows only and state that limitation;
+failed rows are never silently discarded.
 
 ## Verify and compare artifacts
 

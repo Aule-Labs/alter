@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alter.aulelabs.dev/schemas/dataset-experiment-result.v1.schema.json",
+  "title": "Alter DatasetExperimentResult v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "operation", "experimentId", "status", "modelId", "metric", "intervention", "exampleCount", "completedCount", "failedCount", "examples", "failedExamples", "aggregate", "warnings", "limitations", "elapsedMs"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "operation": { "const": "dataset-experiment" },
+    "experimentId": { "type": "string", "minLength": 1 },
+    "status": { "enum": ["completed", "partial", "failed"] },
+    "modelId": { "type": "string" },
+    "metric": { "enum": ["target-token-probability", "logit-difference", "cross-entropy", "perplexity"] },
+    "intervention": { "type": "object", "minProperties": 1 },
+    "exampleCount": { "type": "integer", "minimum": 0 },
+    "completedCount": { "type": "integer", "minimum": 0 },
+    "failedCount": { "type": "integer", "minimum": 0 },
+    "examples": { "type": "array", "items": { "$ref": "#/$defs/example" } },
+    "failedExamples": { "type": "array", "items": { "$ref": "#/$defs/failure" } },
+    "aggregate": { "type": "object", "additionalProperties": true },
+    "warnings": { "type": "array", "items": { "type": "string" } },
+    "limitations": { "type": "array", "items": { "type": "string" } },
+    "elapsedMs": { "type": "number", "minimum": 0 }
+  },
+  "$defs": {
+    "example": {
+      "type": "object", "additionalProperties": true,
+      "required": ["id", "baseline", "modified", "delta", "executionTimeMs", "metric"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "baseline": { "type": "number" },
+        "modified": { "type": "number" },
+        "delta": { "type": "number" },
+        "executionTimeMs": { "type": "number", "minimum": 0 },
+        "metric": { "type": "string" },
+        "metadata": { "type": "object" }
+      }
+    },
+    "failure": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "code", "message"],
+      "properties": { "id": { "type": "string" }, "code": { "type": "string" }, "message": { "type": "string" } }
+    }
+  }
+}

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+import random
+import statistics
 import threading
 import time
 import uuid
@@ -10,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import EngineError
+from .interpretability import ActivationCaptureSession, ActivationPatchSession
 from .safetensors import inspect_model
 
 
@@ -587,6 +590,145 @@ def run_experiment(
     return result
 
 
+def run_activation_patch(
+    spec: dict[str, Any],
+    *,
+    model_path: str | None = None,
+    device_name: str = "cpu",
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any]:
+    """Patch one explicitly aligned GPT-2 activation and measure the result.
+
+    The reference activation is captured from a separate prompt, then inserted
+    at explicit destination positions in the comparison prompt. No implicit
+    token alignment or model-file mutation is performed.
+    """
+    started = time.monotonic()
+    if not isinstance(spec, dict):
+        raise _fail("INVALID_REQUEST", "Activation patch specification must be an object.")
+    budget = _budget(spec)
+    if budget["maxForwardPasses"] < 3:
+        raise _fail("MEMORY_BUDGET_EXCEEDED", "Activation patching requires three forward passes.", requiredForwardPasses=3, maxForwardPasses=budget["maxForwardPasses"])
+    model_path = model_path or spec.get("modelPath")
+    if not isinstance(model_path, str) or not model_path:
+        raise _fail("INVALID_REQUEST", "modelPath is required by the native engine.")
+    manifest = inspect_model(model_path, max_model_bytes=budget["maxModelBytes"])
+    if manifest.get("architecture") != "gpt2":
+        raise _fail("MODEL_ARCHITECTURE_UNSUPPORTED", "Activation patching currently supports GPT-2 compatible models only.", architecture=manifest["architecture"])
+    estimated_cpu = manifest["totalFileBytes"] * 3
+    if estimated_cpu > budget["maxCpuBytes"]:
+        raise _fail("MEMORY_BUDGET_EXCEEDED", "Estimated native model memory exceeds maxCpuBytes.", estimatedCpuBytes=estimated_cpu, maxCpuBytes=budget["maxCpuBytes"])
+    reference = spec.get("reference")
+    comparison = spec.get("comparison")
+    evaluation = spec.get("evaluation")
+    patch = spec.get("patch")
+    if not isinstance(reference, dict) or not isinstance(reference.get("inputText"), str) or not reference["inputText"]:
+        raise _fail("INVALID_REQUEST", "reference.inputText is required.")
+    if not isinstance(comparison, dict) or not isinstance(comparison.get("inputText"), str) or not comparison["inputText"]:
+        raise _fail("INVALID_REQUEST", "comparison.inputText is required.")
+    if not isinstance(evaluation, dict):
+        raise _fail("INVALID_REQUEST", "evaluation must be an object.")
+    metric = evaluation.get("metric", "target-token-probability")
+    if metric not in {"target-token-probability", "logit-difference", "cross-entropy", "perplexity"}:
+        raise _fail("OPERATION_UNSUPPORTED", "The native backend does not support the requested evaluation metric.", metric=metric)
+    target_spec = {key: evaluation[key] for key in ("targetTokenId", "targetText") if key in evaluation}
+    if len(target_spec) != 1:
+        raise _fail("INVALID_REQUEST", "Activation patch evaluation requires exactly one targetTokenId or targetText.")
+    has_negative_id = "negativeTokenId" in evaluation
+    has_negative_text = "negativeTokenText" in evaluation
+    if metric == "logit-difference" and has_negative_id == has_negative_text:
+        raise _fail("INVALID_REQUEST", "logit-difference requires exactly one of negativeTokenId or negativeTokenText.")
+    if metric != "logit-difference" and (has_negative_id or has_negative_text):
+        raise _fail("INVALID_REQUEST", "negative token fields are only valid for logit-difference.")
+    if not isinstance(patch, dict):
+        raise _fail("INVALID_REQUEST", "patch must be an object with layer, location, sourcePositions, and destinationPositions.")
+    patch_spec = {
+        "layer": patch.get("layer"),
+        "location": patch.get("location"),
+        "sourcePositions": patch.get("sourcePositions"),
+        "destinationPositions": patch.get("destinationPositions"),
+    }
+    from .interpretability import coerce_patch_spec
+    coerce_patch_spec(patch_spec)
+    try:
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+    except ImportError as exc:
+        raise _fail("BACKEND_UNAVAILABLE", "Native execution needs the `alter-engine[native]` dependencies (PyTorch, Transformers, and Safetensors).") from exc
+    if device_name == "cuda":
+        if not torch.cuda.is_available():
+            raise _fail("BACKEND_UNAVAILABLE", "CUDA was requested, but PyTorch cannot use a CUDA device.")
+        available_bytes, _ = torch.cuda.mem_get_info()
+        if budget["maxGpuBytes"] <= 0 or estimated_cpu > budget["maxGpuBytes"] or estimated_cpu > available_bytes:
+            raise _fail("MEMORY_BUDGET_EXCEEDED", "Estimated model memory exceeds the CUDA memory budget or available device memory.", estimatedGpuBytes=estimated_cpu, maxGpuBytes=budget["maxGpuBytes"], availableGpuBytes=available_bytes)
+    elif device_name != "cpu":
+        raise _fail("INVALID_REQUEST", "device must be `cpu` or `cuda`.")
+    device = torch.device(device_name)
+    model_dir = str(Path(model_path).expanduser())
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(model_dir, local_files_only=True, trust_remote_code=False)
+        model = AutoModelForCausalLM.from_pretrained(model_dir, local_files_only=True, trust_remote_code=False, use_safetensors=True, attn_implementation="eager")
+    except Exception as exc:
+        raise _fail("MODEL_INVALID", "Could not load this local GPT-2 model and tokenizer with remote code disabled.", reason=str(exc)) from exc
+    model.to(device)
+    model.eval()
+    target_id, _ = _resolve_target(target_spec, tokenizer, model.config.vocab_size)
+    negative_id = None
+    if metric == "logit-difference":
+        negative_spec = {"targetTokenId": evaluation["negativeTokenId"]} if has_negative_id else {"targetText": evaluation["negativeTokenText"]}
+        negative_id, _ = _resolve_target(negative_spec, tokenizer, model.config.vocab_size)
+    reference_encoded = _tokenize_example(tokenizer, reference["inputText"], budget, model)
+    comparison_encoded = _tokenize_example(tokenizer, comparison["inputText"], budget, model)
+    capture_spec = {"layer": patch_spec["layer"], "location": patch_spec["location"]}
+    _check_cancel(cancel_event)
+    with ActivationCaptureSession(model, [capture_spec], torch, max_elements=1_000_000, max_sequence_tokens=budget["maxContextTokens"]) as capture:
+        reference_row = _evaluate_example(model, tokenizer, reference["inputText"], target_id, device, torch, reference_encoded, metric=metric, negative_token_id=negative_id)
+    if not capture.values[0]:
+        raise _fail("INTERNAL_ERROR", "Reference activation capture produced no value.")
+    reference_activation = capture.values[0][0]
+    _check_cancel(cancel_event)
+    comparison_row = _evaluate_example(model, tokenizer, comparison["inputText"], target_id, device, torch, comparison_encoded, metric=metric, negative_token_id=negative_id)
+    _check_cancel(cancel_event)
+    with ActivationPatchSession(model, patch_spec, reference_activation, torch):
+        patched_row = _evaluate_example(model, tokenizer, comparison["inputText"], target_id, device, torch, comparison_encoded, metric=metric, negative_token_id=negative_id)
+    reference_value = _metric_row_value(reference_row, metric)
+    comparison_value = _metric_row_value(comparison_row, metric)
+    patched_value = _metric_row_value(patched_row, metric)
+    denominator = reference_value - comparison_value
+    metrics: dict[str, float] = {
+        "referenceValue": reference_value,
+        "comparisonValue": comparison_value,
+        "patchedValue": patched_value,
+        "patchedChangeFromComparison": patched_value - comparison_value,
+    }
+    warnings: list[str] = []
+    if abs(denominator) > 1e-12:
+        metrics["normalizedRecovery"] = (patched_value - comparison_value) / denominator
+    else:
+        warnings.append("normalizedRecovery was omitted because the reference/comparison metric difference is at or below 1e-12.")
+    elapsed_ms = round((time.monotonic() - started) * 1000, 3)
+    return {
+        "schemaVersion": str(spec.get("schemaVersion", "1.0")),
+        "operation": "activation-patching",
+        "experimentId": spec.get("experimentId") or str(uuid.uuid4()),
+        "status": "completed",
+        "modelId": spec.get("modelId") or manifest["modelId"],
+        "metric": metric,
+        "reference": reference_row,
+        "comparison": comparison_row,
+        "patched": patched_row,
+        "patch": patch_spec,
+        "metrics": metrics,
+        "warnings": warnings,
+        "limitations": [
+            "Patching replaces one explicitly aligned activation location and token mapping; it does not prove a complete mechanism.",
+            "Reference and comparison prompts are evaluated on one target metric and must be interpreted with their tokenization and positional alignment.",
+            "The native activation patching path currently supports GPT-2-compatible models only.",
+        ],
+        "elapsedMs": elapsed_ms,
+    }
+
+
 def _make_limit_check(started: float, budget: dict[str, int], cancel_event: threading.Event | None) -> Callable[[], None]:
     def check() -> None:
         _check_cancel(cancel_event)
@@ -730,6 +872,139 @@ def scan_components(
     check_limits()
     result["elapsedMs"] = round((time.monotonic() - started) * 1000, 3)
     return result
+
+
+def run_dataset_experiment(
+    request: dict[str, Any],
+    *,
+    model_path: str,
+    device_name: str = "cpu",
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any]:
+    """Run one bounded intervention independently for every JSONL example.
+
+    A failed example is retained in ``failedExamples`` rather than silently
+    dropped. Each row is isolated in its own native run so a tokenizer or
+    target-token error cannot contaminate the remaining measurements.
+    """
+    started = time.monotonic()
+    if not isinstance(request, dict):
+        raise _fail("INVALID_REQUEST", "Dataset experiment request must be an object.")
+    budget = _budget(request)
+    dataset = request.get("dataset")
+    evaluation_config = request.get("evaluation")
+    intervention = request.get("intervention")
+    if not isinstance(dataset, list) or not dataset:
+        raise _fail("INVALID_REQUEST", "Dataset experiment requires a non-empty dataset array.")
+    if len(dataset) > budget["maxEvaluationExamples"]:
+        raise _fail("MEMORY_BUDGET_EXCEEDED", "Dataset exceeds maxEvaluationExamples.", exampleCount=len(dataset), maxEvaluationExamples=budget["maxEvaluationExamples"])
+    if not isinstance(evaluation_config, dict) or evaluation_config.get("metric") not in {"target-token-probability", "logit-difference", "cross-entropy", "perplexity"}:
+        raise _fail("INVALID_REQUEST", "Dataset evaluation requires a supported metric.")
+    if not isinstance(intervention, dict):
+        raise _fail("INVALID_REQUEST", "Dataset experiment requires one intervention object.")
+    metric = evaluation_config["metric"]
+    bootstrap_samples = evaluation_config.get("bootstrapSamples", 0)
+    seed = evaluation_config.get("seed", 0)
+    if type(bootstrap_samples) is not int or bootstrap_samples < 0 or bootstrap_samples > 10_000:
+        raise _fail("INVALID_REQUEST", "bootstrapSamples must be an integer between 0 and 10000.")
+    if type(seed) is not int:
+        raise _fail("INVALID_REQUEST", "seed must be an integer.")
+    if budget["maxForwardPasses"] < len(dataset) * 2:
+        raise _fail("MEMORY_BUDGET_EXCEEDED", "Dataset experiment exceeds maxForwardPasses.", requiredForwardPasses=len(dataset) * 2, maxForwardPasses=budget["maxForwardPasses"])
+    completed: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    for index, row in enumerate(dataset):
+        _check_cancel(cancel_event)
+        if (time.monotonic() - started) * 1000 > budget["maxOperationMs"]:
+            raise _fail("EXPERIMENT_TIMEOUT", "Dataset experiment exceeded maxOperationMs.")
+        row_id = row.get("id", str(index)) if isinstance(row, dict) else str(index)
+        try:
+            if not isinstance(row, dict) or not isinstance(row.get("prompt"), str) or not row["prompt"]:
+                raise _fail("INVALID_REQUEST", "Each dataset row requires a non-empty prompt.", exampleId=str(row_id))
+            target = row.get("target", row.get("targetText"))
+            if not isinstance(target, str) or not target:
+                raise _fail("INVALID_REQUEST", "Each dataset row requires a non-empty target.", exampleId=str(row_id))
+            negative = row.get("alternative", row.get("negativeTokenText", evaluation_config.get("negativeTokenText")))
+            if metric == "logit-difference" and (not isinstance(negative, str) or not negative):
+                raise _fail("INVALID_REQUEST", "Each logit-difference row requires an alternative token.", exampleId=str(row_id))
+            evaluation = {"metric": metric, "examples": [{"inputText": row["prompt"], "targetText": target}]}
+            if metric == "logit-difference":
+                evaluation["negativeTokenText"] = negative
+            child_spec = {
+                "schemaVersion": request.get("schemaVersion", "1.0"),
+                "experimentId": f"{request.get('experimentId', 'dataset')}:{row_id}",
+                "modelId": request.get("modelId", ""),
+                "backend": request.get("backend", "pytorch-cpu"),
+                "evaluation": evaluation,
+                "interventions": [intervention],
+                "resourceBudget": budget | {"maxForwardPasses": 2},
+            }
+            result = run_experiment(child_spec, model_path=model_path, device_name=device_name, cancel_event=cancel_event)
+            baseline_value = float(result["baseline"]["value"])
+            modified_value = float(result["modified"]["value"])
+            completed.append({
+                "id": str(row_id),
+                "baseline": baseline_value,
+                "modified": modified_value,
+                "delta": modified_value - baseline_value,
+                "executionTimeMs": result.get("elapsedMs", 0),
+                "metric": metric,
+                **({"metadata": row["metadata"]} if "metadata" in row and isinstance(row["metadata"], dict) else {}),
+            })
+        except EngineError as exc:
+            if exc.code in {"EXPERIMENT_CANCELLED", "EXPERIMENT_TIMEOUT"}:
+                raise
+            failed.append({"id": str(row_id), "code": exc.code, "message": exc.message})
+    if not completed:
+        status = "failed"
+    elif failed:
+        status = "partial"
+    else:
+        status = "completed"
+    baseline_values = [item["baseline"] for item in completed]
+    modified_values = [item["modified"] for item in completed]
+    deltas = [item["delta"] for item in completed]
+    aggregate: dict[str, Any] = {
+        "baselineMean": statistics.fmean(baseline_values) if baseline_values else None,
+        "modifiedMean": statistics.fmean(modified_values) if modified_values else None,
+        "deltaMean": statistics.fmean(deltas) if deltas else None,
+        "baselineMedian": statistics.median(baseline_values) if baseline_values else None,
+        "modifiedMedian": statistics.median(modified_values) if modified_values else None,
+        "deltaMedian": statistics.median(deltas) if deltas else None,
+        "deltaPopulationStdDev": statistics.pstdev(deltas) if len(deltas) > 1 else 0.0 if deltas else None,
+        "meanAbsoluteDelta": statistics.fmean(abs(value) for value in deltas) if deltas else None,
+    }
+    if bootstrap_samples and deltas:
+        rng = random.Random(seed)
+        means = sorted(statistics.fmean(rng.choice(deltas) for _ in deltas) for _ in range(bootstrap_samples))
+        aggregate["bootstrap95Ci"] = {
+            "samples": bootstrap_samples,
+            "seed": seed,
+            "lower": means[max(0, int(0.025 * bootstrap_samples) - 1)],
+            "upper": means[min(len(means) - 1, int(0.975 * bootstrap_samples))],
+        }
+    return {
+        "schemaVersion": str(request.get("schemaVersion", "1.0")),
+        "operation": "dataset-experiment",
+        "experimentId": request.get("experimentId") or str(uuid.uuid4()),
+        "status": status,
+        "modelId": request.get("modelId", ""),
+        "metric": metric,
+        "intervention": intervention,
+        "exampleCount": len(dataset),
+        "completedCount": len(completed),
+        "failedCount": len(failed),
+        "examples": completed,
+        "failedExamples": failed,
+        "aggregate": aggregate,
+        "warnings": (["Some dataset examples failed and were retained in failedExamples."] if failed else []),
+        "limitations": [
+            "Each example is an independent bounded experiment; aggregate effects are conditional on this dataset.",
+            "Failed examples are never silently dropped, but aggregate values use completed examples only.",
+            "Bootstrap intervals are deterministic exploratory summaries, not population confidence guarantees.",
+        ],
+        "elapsedMs": round((time.monotonic() - started) * 1000, 3),
+    }
 
 
 def _candidate_id(candidate: Any) -> str:

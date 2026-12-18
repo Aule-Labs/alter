@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   validateExperimentArtifact,
+  validateActivationPatchResult,
   validateExperimentResult,
   validateExperimentSpec,
   validateModelManifest,
@@ -42,6 +43,42 @@ test("golden experiment specification validates and enforces a single target", a
   const malformed = structuredClone(spec);
   malformed.evaluation.examples[0].targetTokenId = 1;
   assert.equal(validateExperimentSpec(malformed).valid, false);
+});
+
+test("activation patch result validates its explicit alignment and metric rows", () => {
+  const row = (inputText, value) => ({
+    inputText,
+    targetTokenId: 10,
+    targetTokenText: " target",
+    probability: 0.25,
+    targetLogit: value,
+    negativeTokenId: 11,
+    negativeTokenText: " alternative",
+    negativeLogit: 0,
+    logitDifference: value,
+    crossEntropy: 1.3862943611198906,
+    topTokenId: 10,
+    topTokenText: " target",
+  });
+  const result = {
+    schemaVersion: "1.0",
+    operation: "activation-patching",
+    experimentId: "patch-001",
+    status: "completed",
+    modelId: "fixture",
+    metric: "logit-difference",
+    reference: row("reference", 2),
+    comparison: row("comparison", 0),
+    patched: row("comparison", 1),
+    patch: { layer: 0, location: "resid_pre", sourcePositions: [1], destinationPositions: [2] },
+    metrics: { referenceValue: 2, comparisonValue: 0, patchedValue: 1, normalizedRecovery: 0.5 },
+    warnings: [],
+    limitations: ["fixture"],
+    elapsedMs: 1,
+  };
+  assert.equal(validateActivationPatchResult(result).valid, true);
+  result.patch.destinationPositions = [2, 3];
+  assert.equal(validateActivationPatchResult(result).valid, false);
 });
 
 test("golden result and artifact validate through shared and SDK APIs", async () => {

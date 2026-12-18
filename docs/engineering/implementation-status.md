@@ -1,0 +1,40 @@
+# Implementation status
+
+This document reports repository evidence, not a roadmap promise. See the
+capability matrix in `docs/testing/verification-matrix.md` for the detailed
+status of each operation.
+
+## Current verified surface
+
+- Safetensors inspection and bounded tensor metadata: implemented and covered
+  by native and browser tests.
+- Deterministic tensor statistics: implemented and covered by native tests.
+- Local GPT-2-compatible CPU inference: implemented and exercised on a pinned
+  public GPT-2 checkpoint.
+- Target probability, logit difference, cross-entropy, and one-token
+  perplexity: implemented; independent/reference coverage is maintained by the
+  numerical validation suite.
+- MLP-channel, attention-head, layer-contribution, activation-scaling, and
+  reversible one-element weight masking: implemented for the explicitly
+  supported GPT-2 layout; limitations remain architecture-specific.
+- Explicit GPT-2 activation capture and reference-to-comparison activation
+  patching: implemented and exercised on a real CPU checkpoint; patching uses
+  explicit source/destination positions and reports normalized recovery only
+  when its denominator is non-zero.
+- Bounded JSONL dataset experiments: implemented with per-row isolation,
+  retained failures, mean/median/dispersion, and optional deterministic
+  bootstrap summaries; a two-row real CPU smoke run is recorded.
+- Versioned experiment artifacts and verification: implemented; artifact
+  verification is not the same as scientific reproduction.
+
+## Explicit boundaries
+
+- Browser inspection is broader than browser inference. WebGPU execution is
+  limited to the explicitly mapped dense Safetensors format.
+- Native execution does not execute model-supplied code.
+- GPT-NeoX/Pythia and Llama support remain unverified unless a capability entry
+  is backed by tests and independent numerical evidence.
+- Permanent pruning, quantization, fine-tuning, and system-prompt erasure are
+  not implied by tensor mapping or reversible ablations.
+
+Status is updated only after tests or a documented reason for deferral.
