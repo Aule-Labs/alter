@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alter.aulelabs.dev/schemas/experiment-spec.v1.schema.json",
+  "title": "Alter ExperimentSpec v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "experimentId", "modelId", "backend", "evaluation", "interventions", "resourceBudget"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "experimentId": { "type": "string", "minLength": 1 },
+    "modelId": { "type": "string", "minLength": 1 },
+    "backend": { "type": "string", "minLength": 1 },
+    "evaluation": { "$ref": "#/$defs/evaluation" },
+    "interventions": { "type": "array", "items": { "$ref": "#/$defs/intervention" } },
+    "resourceBudget": { "$ref": "#/$defs/resourceBudget" }
+  },
+  "$defs": {
+    "evaluationExample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inputText"],
+      "properties": {
+        "inputText": { "type": "string" },
+        "targetTokenId": { "type": "integer", "minimum": 0 },
+        "targetText": { "type": "string", "minLength": 1 }
+      },
+      "oneOf": [
+        { "required": ["targetTokenId"], "not": { "required": ["targetText"] } },
+        { "required": ["targetText"], "not": { "required": ["targetTokenId"] } }
+      ]
+    },
+    "evaluation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["examples", "metric"],
+      "properties": {
+        "examples": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/evaluationExample" } },
+        "metric": { "enum": ["target-token-probability", "logit-difference", "cross-entropy", "perplexity"] },
+        "negativeTokenId": { "type": "integer", "minimum": 0 },
+        "negativeTokenText": { "type": "string", "minLength": 1 },
+        "seed": { "type": "integer", "minimum": 0 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "metric": { "const": "logit-difference" } }, "required": ["metric"] },
+          "then": {
+            "oneOf": [
+              { "required": ["negativeTokenId"], "not": { "required": ["negativeTokenText"] } },
+              { "required": ["negativeTokenText"], "not": { "required": ["negativeTokenId"] } }
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "metric": { "enum": ["target-token-probability", "cross-entropy", "perplexity"] } }, "required": ["metric"] },
+          "then": { "not": { "anyOf": [{ "required": ["negativeTokenId"] }, { "required": ["negativeTokenText"] }] } }
+        }
+      ]
+    },
+    "resourceBudget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxModelBytes", "maxCpuBytes", "maxGpuBytes", "maxContextTokens", "maxBatchSize", "maxCandidateComponents", "maxEvaluationExamples", "maxForwardPasses", "maxOperationMs", "maxConcurrentExperiments"],
+      "properties": {
+        "maxModelBytes": { "type": "integer", "minimum": 1 },
+        "maxCpuBytes": { "type": "integer", "minimum": 1 },
+        "maxGpuBytes": { "type": "integer", "minimum": 0 },
+        "maxContextTokens": { "type": "integer", "minimum": 1 },
+        "maxBatchSize": { "type": "integer", "minimum": 1 },
+        "maxCandidateComponents": { "type": "integer", "minimum": 1 },
+        "maxEvaluationExamples": { "type": "integer", "minimum": 1 },
+        "maxForwardPasses": { "type": "integer", "minimum": 1 },
+        "maxOperationMs": { "type": "integer", "minimum": 1 },
+        "maxConcurrentExperiments": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "intervention": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["kind", "layer", "neuron"], "properties": { "kind": { "const": "mlp-channel-ablation" }, "layer": { "type": "integer", "minimum": 0 }, "neuron": { "type": "integer", "minimum": 0 }, "tokenPositions": { "type": "array", "items": { "type": "integer", "minimum": 0 } } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "layer", "head"], "properties": { "kind": { "const": "attention-head-ablation" }, "layer": { "type": "integer", "minimum": 0 }, "head": { "type": "integer", "minimum": 0 }, "tokenPositions": { "type": "array", "items": { "type": "integer", "minimum": 0 } } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "layer", "component"], "properties": { "kind": { "const": "layer-contribution-ablation" }, "layer": { "type": "integer", "minimum": 0 }, "component": { "enum": ["attn", "mlp"] }, "tokenPositions": { "type": "array", "items": { "type": "integer", "minimum": 0 } } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "layer", "component", "scale"], "properties": { "kind": { "const": "activation-scaling" }, "layer": { "type": "integer", "minimum": 0 }, "component": { "enum": ["attn", "mlp"] }, "scale": { "type": "number", "minimum": -100, "maximum": 100 }, "tokenPositions": { "type": "array", "items": { "type": "integer", "minimum": 0 } } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "tensorName", "flatIndex"], "properties": { "kind": { "const": "weight-masking" }, "tensorName": { "type": "string", "minLength": 1, "maxLength": 512 }, "flatIndex": { "type": "integer", "minimum": 0 }, "maskValue": { "type": "number", "minimum": -100, "maximum": 100 } } }
+      ]
+    }
+  }
+}

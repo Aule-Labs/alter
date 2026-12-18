@@ -1,0 +1,48 @@
+model = "gpt-6.2-sol"
+model_reasoning_effort = "low"
+
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 4
+default_subagent_model = "gpt-6-luna"
+default_subagent_reasoning_effort = "max"
+
+[agents.alter-web]
+description = "Implements Alter's landing page, browser workbench, and WebGPU integration."
+config_file = "./agents/alter-web.toml"
+
+[agents.alter-cli]
+description = "Implements Alter's native engine, CLI, and package verification."
+config_file = "./agents/alter-cli.toml"
+
+[agents.alter-mcp]
+description = "Implements Alter's MCP server, session bridge, authentication, and tests."
+config_file = "./agents/alter-mcp.toml"
+
+[agents.alter-sdk]
+description = "Owns Alter's shared schemas, contracts, and SDK foundation."
+config_file = "./agents/alter-sdk.toml"
+
+[agents.alter-reviewer]
+description = "Independently reviews the integrated Alter repository and test evidence."
+config_file = "./agents/alter-reviewer.toml"
+
+[agents.alter-security]
+description = "Reviews Alter's model parsing, local bridge, authentication, sessions, and resource controls."
+config_file = "./agents/alter-security.toml"
+
+[agents.alter-testing]
+description = "Builds and runs Alter's unit, integration, numerical, browser, and protocol verification matrix."
+config_file = "./agents/alter-testing.toml"
+
+[agents.alter-docs]
+description = "Documents Alter's tested interfaces, installation, operations, limitations, and deployment state."
+config_file = "./agents/alter-docs.toml"
+
+[agents.alter-performance]
+description = "Measures bounded Alter operations and reviews resource estimates without inventing benchmarks."
+config_file = "./agents/alter-performance.toml"
+
+[agents.alter-integration]
+description = "Verifies cross-package contracts, builds, artifacts, and release/deployment integration."
+config_file = "./agents/alter-integration.toml"

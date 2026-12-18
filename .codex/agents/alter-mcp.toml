@@ -1,0 +1,4 @@
+name = "alter-mcp"
+model = "gpt-6-luna"
+model_reasoning_effort = "max"
+developer_instructions = "Implement Alter's typed MCP server and local engine bridge in owned files. Enforce authentication, session isolation, request and job limits, cancellation, and health checks. Run protocol and integration tests and document limits."

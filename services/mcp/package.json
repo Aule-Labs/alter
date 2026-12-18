@@ -1,0 +1,32 @@
+{
+  "name": "@alter/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/main.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md", "render.yaml"],
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@alter/shared": "0.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "bridge": "node dist/bridge.js",
+    "test": "npm run build && node --test ../../tests/mcp/*.test.mjs"
+  }
+}

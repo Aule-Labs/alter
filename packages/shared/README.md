@@ -1,0 +1,11 @@
+# @alter/shared
+
+Authoritative TypeScript contracts and runtime validation for Alter's model manifests, experiments, results, artifacts, errors, and MCP session bridge. JSON schemas under `schemas/` use the same `schemaVersion: "1.0"` contract revision.
+
+Use these contracts from browser, CLI, MCP, and SDK packages instead of defining parallel wire types. Runtime limits are enforced by the engine; the shared package validates the shape and arithmetic of requests and artifacts.
+
+Model IDs and manifests must not contain local filesystem paths or credentials. Session descriptors expose only opaque IDs and expiration metadata; session tokens are transport credentials and must never be serialized into an artifact.
+
+Native evaluation metrics are `target-token-probability`, `cross-entropy`, `perplexity`, and `logit-difference`. The existing `targetTokenId`/`targetText` is the target (positive) token; `logit-difference` also requires one global `negativeTokenId` or `negativeTokenText`. Cross-entropy and perplexity use the target-token negative log-likelihood; perplexity is the exponentiated mean over the supplied one-token target examples, not a long-form corpus score.
+
+`weight-masking` temporarily replaces one flat-index value in a named supported weight tensor with `maskValue` (default `0`, constrained to `[-100, 100]`). The engine restores the in-memory weight after the modified evaluation and never writes the model file. The mask is serialized as intervention parameters for reproducibility.

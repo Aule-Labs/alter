@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "alter-engine"
+version = "0.1.0"
+description = "Local model inspection and controlled experiments for Alter"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+native = [
+  "torch>=2.4",
+  "transformers>=4.45,<5",
+  "safetensors>=0.4",
+]
+test = ["pytest>=8", "ruff>=0.14.7"]
+
+[project.scripts]
+alter-engine = "alter_engine.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

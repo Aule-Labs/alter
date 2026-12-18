@@ -1,0 +1,543 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  BrowserWorkerError,
+  BrowserWorkerClient,
+  requestId,
+} from "../lib/browser-worker.js";
+import { downloadBlob } from "../lib/download.js";
+import type { BrowserWorkerResponse, DenseExecutionInfo, DenseExperimentResult, ExperimentModelReference } from "@alter/webgpu";
+import { DENSE_SAFETENSORS_MODEL_TYPE, DETERMINISTIC_DENSE_FIXTURE, DETERMINISTIC_DENSE_INPUT, MAX_CONFIG_JSON_BYTES, MAX_MODEL_BYTES } from "@alter/webgpu";
+import type { ModelManifest, TensorDescriptor } from "@alter/shared";
+
+type Capability = Extract<BrowserWorkerResponse, { type: "CAPABILITIES" }>["capabilities"];
+type DenseArtifact = {
+  schemaVersion: "1.0";
+  format: "alter-browser-dense-experiment";
+  artifactId: string;
+  createdAt: string;
+  backend: "webgpu";
+  model: ExperimentModelReference;
+  evaluation: { input: number[]; targetIndex: number; metric: "target-class-probability" };
+  intervention: { kind: "activation_scale"; layer: number; scale: number };
+  result: DenseExperimentResult;
+};
+
+const HISTORY_KEY = "alter.browser.history.v1";
+const MAX_HISTORY = 12;
+const FORMATTER = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KiB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+  return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
+}
+
+function isDenseArtifact(value: unknown): value is DenseArtifact {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const item = value as Partial<DenseArtifact>;
+  const result = item.result;
+  const model = item.model;
+  const evaluation = item.evaluation;
+  const intervention = item.intervention;
+  if (!model || !evaluation || !intervention || !result) return false;
+  return item.schemaVersion === "1.0"
+    && item.format === "alter-browser-dense-experiment"
+    && typeof item.artifactId === "string"
+    && typeof item.createdAt === "string"
+    && item.backend === "webgpu"
+    && typeof model?.modelId === "string"
+    && typeof model.displayName === "string"
+    && ((model.architecture === DENSE_SAFETENSORS_MODEL_TYPE
+      && model.fixtureRevision === undefined
+      && typeof model.executionFingerprintSha256 === "string"
+      && /^[a-f0-9]{64}$/.test(model.executionFingerprintSha256)
+      && model.denseConfiguration?.model_type === DENSE_SAFETENSORS_MODEL_TYPE
+      && model.denseConfiguration.model_id === model.modelId
+      && model.denseConfiguration.display_name === model.displayName)
+      || (model.architecture === DETERMINISTIC_DENSE_FIXTURE.architecture
+        && model.modelId === DETERMINISTIC_DENSE_FIXTURE.modelId
+        && model.fixtureRevision === "1.0"
+        && model.executionFingerprintSha256 === undefined
+        && model.denseConfiguration === undefined))
+    && Array.isArray(evaluation.input)
+    && evaluation.input.length > 0
+    && evaluation.input.length <= 4096
+    && evaluation.input.every(Number.isFinite)
+    && Number.isSafeInteger(evaluation.targetIndex)
+    && evaluation.metric === "target-class-probability"
+    && model.targetIndex === evaluation.targetIndex
+    && Array.isArray(model?.input)
+    && model.input.length === evaluation.input.length
+    && model.input.every((value, index) => value === evaluation.input[index])
+    && intervention.kind === "activation_scale"
+    && Number.isSafeInteger(intervention.layer)
+    && Number.isFinite(intervention.scale)
+    && Math.abs(intervention.scale) <= 10
+    && result.schemaVersion === "1.0"
+    && result.backend === "webgpu"
+    && result.modelId === model?.modelId
+    && result.targetIndex === evaluation.targetIndex
+    && result.intervention?.kind === intervention.kind
+    && result.intervention.layer === intervention.layer
+    && result.intervention.scale === intervention.scale
+    && Array.isArray(result.baseline?.logits)
+    && result.baseline.logits.length > 0
+    && result.baseline.logits.every(Number.isFinite)
+    && Array.isArray(result.modified?.logits)
+    && result.modified.logits.length === result.baseline.logits.length
+    && result.modified.logits.every(Number.isFinite)
+    && Number.isFinite(result.baseline?.targetProbability)
+    && result.baseline.targetProbability >= 0
+    && result.baseline.targetProbability <= 1
+    && Number.isFinite(result.modified?.targetProbability)
+    && result.modified.targetProbability >= 0
+    && result.modified.targetProbability <= 1
+    && Number.isFinite(result.difference)
+    && Math.abs(result.difference - (result.modified.targetProbability - result.baseline.targetProbability)) < 1e-6
+    && Number.isFinite(result.elapsedMs)
+    && result.elapsedMs >= 0;
+}
+
+function readHistory(): DenseArtifact[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]");
+    return Array.isArray(value) ? value.filter(isDenseArtifact).slice(0, MAX_HISTORY) : [];
+  } catch {
+    return [];
+  }
+}
+
+function makeArtifact(result: DenseExperimentResult, model?: ExperimentModelReference): DenseArtifact {
+  const selectedModel = model ?? {
+    modelId: DETERMINISTIC_DENSE_FIXTURE.modelId,
+    displayName: DETERMINISTIC_DENSE_FIXTURE.displayName,
+    architecture: DETERMINISTIC_DENSE_FIXTURE.architecture,
+    input: [...DETERMINISTIC_DENSE_INPUT],
+    targetIndex: result.targetIndex,
+    fixtureRevision: "1.0" as const,
+  };
+  return {
+    schemaVersion: "1.0",
+    format: "alter-browser-dense-experiment",
+    artifactId: requestId(),
+    createdAt: new Date().toISOString(),
+    backend: "webgpu",
+    model: selectedModel,
+    evaluation: { input: [...selectedModel.input], targetIndex: selectedModel.targetIndex, metric: "target-class-probability" },
+    intervention: result.intervention,
+    result,
+  };
+}
+
+function DownloadLink({ artifact }: { artifact: DenseArtifact }) {
+  const download = () => {
+    const file = new Blob([JSON.stringify(artifact, null, 2)], { type: "application/json" });
+    downloadBlob(file, `alter-${artifact.artifactId}.json`);
+  };
+  return <button type="button" className="text-button" onClick={download}>Export JSON</button>;
+}
+
+function ArchitectureTree({ manifest, selectedTensor, onSelect }: {
+  manifest: ModelManifest;
+  selectedTensor?: string;
+  onSelect: (tensor: TensorDescriptor) => void;
+}) {
+  const byLayer = useMemo(() => {
+    const layers = new Map<number, TensorDescriptor[]>();
+    for (const tensor of manifest.tensors) {
+      if (tensor.layer === undefined) continue;
+      const list = layers.get(tensor.layer) ?? [];
+      list.push(tensor);
+      layers.set(tensor.layer, list);
+    }
+    return [...layers.entries()].sort(([left], [right]) => left - right);
+  }, [manifest]);
+  const general = manifest.tensors.filter((tensor) => tensor.layer === undefined);
+
+  return (
+    <div className="architecture-tree">
+      <p className="tree-group-label">{manifest.architecture === "unknown" ? "TENSORS" : manifest.architecture.toUpperCase()}</p>
+      {general.map((tensor) => <TensorButton key={tensor.name} tensor={tensor} selected={selectedTensor === tensor.name} onSelect={onSelect} />)}
+      {byLayer.map(([layer, tensors]) => (
+        <details className="layer-node" key={layer} open={byLayer.length <= 8}>
+          <summary>Transformer block {layer}</summary>
+          <div className="tensor-children">
+            {tensors.map((tensor) => <TensorButton key={tensor.name} tensor={tensor} selected={selectedTensor === tensor.name} onSelect={onSelect} />)}
+          </div>
+        </details>
+      ))}
+      {manifest.architectureDetails?.layers && byLayer.length === 0 && (
+        <p className="tree-note">Configuration reports {manifest.architectureDetails.layers} layers. Tensor names did not identify layer indices.</p>
+      )}
+    </div>
+  );
+}
+
+function TensorButton({ tensor, selected, onSelect }: { tensor: TensorDescriptor; selected: boolean; onSelect: (tensor: TensorDescriptor) => void }) {
+  return (
+    <button type="button" className={`tensor-tree-item${selected ? " is-selected" : ""}`} onClick={() => onSelect(tensor)} title={tensor.name}>
+      <span>{tensor.name}</span>
+    </button>
+  );
+}
+
+function TensorHistogram({ values }: { values: number[] }) {
+  const maximum = Math.max(1, ...values);
+  return (
+    <div className="histogram" role="img" aria-label="Histogram of sampled tensor values">
+      {values.map((value, index) => <span key={index} title={`${value} sampled values`} style={{ height: `${Math.max(2, (value / maximum) * 100)}%` }} />)}
+    </div>
+  );
+}
+
+export function Workbench() {
+  const filePicker = useRef<HTMLInputElement>(null);
+  const importPicker = useRef<HTMLInputElement>(null);
+  const clientRef = useRef<BrowserWorkerClient | null>(null);
+  const runningRequest = useRef<string | null>(null);
+  const [workerReady, setWorkerReady] = useState(false);
+  const [capabilities, setCapabilities] = useState<Capability | null>(null);
+  const [modelFiles, setModelFiles] = useState<File[]>([]);
+  const [manifest, setManifest] = useState<ModelManifest | null>(null);
+  const [denseExecution, setDenseExecution] = useState<DenseExecutionInfo | null>(null);
+  const [denseExecutionReason, setDenseExecutionReason] = useState<string | null>(null);
+  const [selectedTensor, setSelectedTensor] = useState<TensorDescriptor | null>(null);
+  const [statistics, setStatistics] = useState<Extract<BrowserWorkerResponse, { type: "TENSOR_STATS" }>["statistics"] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [result, setResult] = useState<DenseExperimentResult | null>(null);
+  const [scale, setScale] = useState(0);
+  const [history, setHistory] = useState<DenseArtifact[]>(readHistory);
+  const [historyNotice, setHistoryNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const client = new BrowserWorkerClient();
+    clientRef.current = client;
+    client.onReady = () => {
+      setWorkerReady(true);
+      void client.request({ id: requestId(), type: "GET_CAPABILITIES" }).then((response) => {
+        if (response.type === "CAPABILITIES") setCapabilities(response.capabilities);
+      }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Could not read WebGPU availability."));
+    };
+    return () => {
+      client.dispose();
+      clientRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, MAX_HISTORY)));
+    } catch {
+      setHistoryNotice("History could not be saved in this browser storage.");
+    }
+  }, [history]);
+
+  const combinedBytes = modelFiles.reduce((sum, file) => sum + file.size, 0);
+  const estimate = manifest?.estimatedExecutionBytes;
+  const gpuBudget = capabilities?.available ? capabilities.profileGpuBudgetBytes : null;
+  const canInspect = workerReady && modelFiles.some((file) => file.name.toLowerCase().endsWith(".safetensors"));
+  const setFailure = (reason: unknown) => {
+    setError(reason instanceof BrowserWorkerError ? `${reason.code}: ${reason.message}` : reason instanceof Error ? reason.message : "The operation failed.");
+    setBusy(null);
+    setProgress(null);
+  };
+
+  const selectModelFiles = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (!files.length) return;
+    setError(null);
+    setStatistics(null);
+    setManifest(null);
+    setDenseExecution(null);
+    setDenseExecutionReason(null);
+    setSelectedTensor(null);
+    setModelFiles(files);
+
+    // Reject combined files before reading any headers or allocating content buffers.
+    const bytes = files.reduce((sum, file) => sum + file.size, 0);
+    if (!Number.isSafeInteger(bytes) || bytes > MAX_MODEL_BYTES) {
+      setError("Combined selected files exceed the 3,000,000,000 byte model limit.");
+      return;
+    }
+    const weights = files.filter((file) => file.name.toLowerCase().endsWith(".safetensors"));
+    const configs = files.filter((file) => file.name.toLowerCase() === "config.json");
+    const unsupported = files.filter((file) => !file.name.toLowerCase().endsWith(".safetensors") && file.name.toLowerCase() !== "config.json");
+    if (unsupported.length || configs.length > 1 || weights.length === 0) {
+      setError("Choose one or more .safetensors shards and optionally one config.json file.");
+      return;
+    }
+    if (configs[0]) {
+      if (configs[0].size > MAX_CONFIG_JSON_BYTES) {
+        setError("config.json exceeds the 1 MiB metadata limit.");
+        return;
+      }
+    }
+    const client = clientRef.current;
+    if (!client) return;
+    setBusy("Inspecting Safetensors headers");
+    try {
+      const response = await client.request({
+        id: requestId(),
+        type: "INSPECT_MODEL",
+        files: weights,
+        displayName: weights[0]!.name.replace(/(?:\.safetensors)$/i, ""),
+        ...(configs[0] ? { configurationFile: configs[0] } : {}),
+      });
+      if (response.type !== "MODEL_LOADED") throw new Error("The worker returned an unexpected response while inspecting the model.");
+      setManifest(response.manifest);
+      setDenseExecution(response.denseExecution.available ? response.denseExecution.info : null);
+      setDenseExecutionReason(response.denseExecution.available ? null : response.denseExecution.reason);
+      setError(null);
+      setBusy(null);
+    } catch (reason) {
+      setFailure(reason);
+    }
+  };
+
+  const inspectStats = async (tensor: TensorDescriptor) => {
+    const client = clientRef.current;
+    if (!client) return;
+    setSelectedTensor(tensor);
+    setStatistics(null);
+    setError(null);
+    setBusy("Sampling tensor values");
+    try {
+      const response = await client.request({ id: requestId(), type: "GET_TENSOR_STATS", tensorName: tensor.name, maxElements: 32_768 });
+      if (response.type !== "TENSOR_STATS") throw new Error("The worker returned an unexpected tensor-statistics response.");
+      setStatistics(response.statistics);
+      setBusy(null);
+    } catch (reason) {
+      setFailure(reason);
+    }
+  };
+
+  const runExperiment = async () => {
+    const client = clientRef.current;
+    if (!client || !capabilities?.available) return;
+    const id = requestId();
+    runningRequest.current = id;
+    setResult(null);
+    setError(null);
+    setBusy("Running WebGPU experiment");
+    setProgress("Preparing the device");
+    try {
+      const runRequest = denseExecution
+        ? { id, type: "RUN_INSPECTED_DENSE_MODEL" as const, intervention: { kind: "activation_scale" as const, layer: 0, scale } }
+        : { id, type: "RUN_EXPERIMENT" as const, model: DETERMINISTIC_DENSE_FIXTURE, input: [...DETERMINISTIC_DENSE_INPUT], targetIndex: 1, intervention: { kind: "activation_scale" as const, layer: 0, scale } };
+      const response = await client.request(runRequest, (message) => {
+        setProgress(`${message.phase} · step ${message.completedSteps} of ${message.totalSteps}`);
+      });
+      if (response.type === "CANCELLED") {
+        setProgress("Experiment cancelled");
+        setBusy(null);
+        return;
+      }
+      if (response.type !== "RESULT") throw new Error("The worker returned an unexpected experiment response.");
+      const artifact = makeArtifact(response.result, response.model);
+      setResult(response.result);
+      setHistory((current) => [artifact, ...current.filter((item) => item.artifactId !== artifact.artifactId)].slice(0, MAX_HISTORY));
+      setBusy(null);
+      setProgress(null);
+      setHistoryNotice(null);
+    } catch (reason) {
+      setFailure(reason);
+    } finally {
+      runningRequest.current = null;
+    }
+  };
+
+  const cancelExperiment = async () => {
+    const targetRequestId = runningRequest.current;
+    const client = clientRef.current;
+    if (!targetRequestId || !client) return;
+    try {
+      await client.request({ id: requestId(), type: "CANCEL_EXPERIMENT", targetRequestId });
+    } catch (reason) {
+      setFailure(reason);
+    }
+  };
+
+  const importArtifact = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > 1024 * 1024) {
+      setHistoryNotice("Experiment artifact exceeds the 1 MiB import limit.");
+      return;
+    }
+    try {
+      const value: unknown = JSON.parse(await file.text());
+      if (!isDenseArtifact(value)) throw new Error("This file is not a valid Alter browser experiment artifact.");
+      setHistory((current) => [value, ...current.filter((item) => item.artifactId !== value.artifactId)].slice(0, MAX_HISTORY));
+      setHistoryNotice("Artifact imported locally. Re-running requires the original weights and config (or fixture revision) plus WebGPU; artifacts do not include model weights.");
+    } catch (reason) {
+      setHistoryNotice(reason instanceof Error ? reason.message : "Artifact could not be imported.");
+    }
+  };
+
+  const cancelButtonVisible = busy === "Running WebGPU experiment";
+  return (
+    <div className="workbench-shell">
+      <header className="workbench-header">
+        <a className="wordmark" href="/alter-ai/">Alter<span className="wordmark-period">.</span></a>
+        <span className="workbench-divider" />
+        <h1>Workbench</h1>
+        <span className="workbench-local">Local analysis</span>
+        <a className="workbench-docs" href="/alter-ai/dense-safetensors-v1.md">Dense format guide</a>
+        <a className="workbench-github" href="https://github.com/Aule-Labs/alter" target="_blank" rel="noreferrer">Private repository ↗</a>
+      </header>
+
+      <div className="workbench-main">
+        <aside className="model-rail" aria-label="Model and navigation">
+          <div className="rail-heading">
+            <div><p className="field-label">MODEL</p><strong>{manifest?.displayName ?? "No model loaded"}</strong></div>
+            <button className="icon-button" type="button" disabled={busy !== null} onClick={() => filePicker.current?.click()} aria-label="Select local model files">＋</button>
+          </div>
+          <input ref={filePicker} className="visually-hidden" type="file" multiple accept=".safetensors,.json" onChange={selectModelFiles} aria-label="Select Safetensors model files and optional config" />
+          <button className="rail-select" type="button" disabled={busy !== null} onClick={() => filePicker.current?.click()}>
+            {manifest ? "Replace model files" : "Select local model"}
+          </button>
+          <p className="rail-limit">Safetensors · Combined file limit 3.00 GB</p>
+
+          {manifest ? (
+            <div className="model-tree-wrap">
+              <div className="model-summary">
+                <span>{manifest.architecture}</span>
+                <span>{formatBytes(manifest.totalFileBytes)}</span>
+              </div>
+              <ArchitectureTree manifest={manifest} {...(selectedTensor ? { selectedTensor: selectedTensor.name } : {})} onSelect={(tensor) => void inspectStats(tensor)} />
+            </div>
+          ) : (
+            <div className="rail-empty">Select local Safetensors files to inspect tensor metadata. Model contents stay in this browser.</div>
+          )}
+
+          <div className="rail-resource">
+            <p className="field-label">RESOURCE PROFILE</p>
+            <dl>
+              <div><dt>Model file cap</dt><dd>3.00 GB</dd></div>
+              <div><dt>Dense execution weights</dt><dd>32 MiB</dd></div>
+              <div><dt>Tracked GPU budget</dt><dd>512 MiB</dd></div>
+              <div><dt>Batch size</dt><dd>1</dd></div>
+            </dl>
+          </div>
+        </aside>
+
+        <main className="workbench-content">
+          <div className="workbench-content-head">
+            <div><p className="field-label">MODEL INSPECTION</p><h2>{manifest ? "Architecture and tensors" : "Start with a local model"}</h2></div>
+            <span className={`capability-label${capabilities?.available ? " is-available" : capabilities ? " is-unavailable" : ""}`}>
+              {capabilities === null ? "Checking WebGPU" : capabilities.available ? "WebGPU available" : "WebGPU unavailable"}
+            </span>
+          </div>
+
+          {!manifest ? (
+            <section className="empty-workspace">
+              <div className="empty-workspace-mark" aria-hidden="true">A</div>
+              <h3>Inspect a model on this device.</h3>
+              <p>Choose local Safetensors files and an optional <code>config.json</code>. Alter validates headers before reading tensor samples. No model is uploaded.</p>
+              <button className="button button-primary" type="button" disabled={busy !== null} onClick={() => filePicker.current?.click()}>Select model files</button>
+              <div className="empty-supported">
+                <div><span className="field-label">STATIC INSPECTION</span><strong>Safetensors, single or sharded</strong></div>
+                <div><span className="field-label">BROWSER EXECUTION</span><strong>Deterministic Alter Dense fixture</strong></div>
+              </div>
+            </section>
+          ) : (
+            <section className="model-overview">
+              <div className="overview-line"><span>Architecture</span><strong>{manifest.architecture}</strong></div>
+              <div className="overview-line"><span>Parameters</span><strong>{FORMATTER.format(manifest.parameterCount)}</strong></div>
+              <div className="overview-line"><span>Tensors</span><strong>{FORMATTER.format(manifest.tensorCount)}</strong></div>
+              <div className="overview-line"><span>Selected files</span><strong>{modelFiles.length} · {formatBytes(combinedBytes)}</strong></div>
+              <div className="overview-line"><span>Format</span><strong>{manifest.format}</strong></div>
+              {manifest.architectureDetails && Object.keys(manifest.architectureDetails).length > 0 && (
+                <div className="architecture-facts">
+                  {Object.entries(manifest.architectureDetails).map(([key, value]) => <span key={key}>{key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)} <b>{FORMATTER.format(value)}</b></span>)}
+                </div>
+              )}
+              {estimate !== undefined && <p className={`estimate-line${gpuBudget !== null && estimate > gpuBudget ? " estimate-warning" : ""}`}>
+                Estimated execution memory {formatBytes(estimate)}{gpuBudget !== null ? ` · ${formatBytes(gpuBudget)} tracked GPU budget` : ""}. This estimate includes decoded weights, activations, readback, and conservative runtime overhead.
+              </p>}
+              {manifest.limitations.map((limitation) => <p key={limitation} className="limitation-line">{limitation}</p>)}
+            </section>
+          )}
+
+          <section className="tensor-section">
+            <div className="section-title-row"><div><p className="field-label">TENSOR INSPECTOR</p><h3>{selectedTensor?.name ?? "Select a tensor"}</h3></div>
+              {selectedTensor && <button className="text-button" type="button" onClick={() => void inspectStats(selectedTensor)}>Sample statistics</button>}
+            </div>
+            {selectedTensor ? (
+              <>
+                <div className="tensor-facts">
+                  <span>Shape <b>[{selectedTensor.shape.join(", ")}]</b></span>
+                  <span>Dtype <b>{selectedTensor.dtype}</b></span>
+                  <span>Elements <b>{FORMATTER.format(selectedTensor.elementCount)}</b></span>
+                  <span>Bytes <b>{formatBytes(selectedTensor.byteLength)}</b></span>
+                </div>
+                {statistics ? (
+                  <div className="stats-layout">
+                    <TensorHistogram values={statistics.histogram} />
+                    <div className="stats-numbers">
+                      <span>Min <b>{statistics.minimum.toPrecision(5)}</b></span>
+                      <span>Max <b>{statistics.maximum.toPrecision(5)}</b></span>
+                      <span>Mean <b>{statistics.mean.toPrecision(5)}</b></span>
+                      <span>Std. dev. <b>{statistics.standardDeviation.toPrecision(5)}</b></span>
+                      <p>{statistics.sampled ? `Sampled ${FORMATTER.format(statistics.sampledElements)} of ${FORMATTER.format(statistics.totalElements)} values.` : `Calculated from all ${FORMATTER.format(statistics.totalElements)} values.`}</p>
+                    </div>
+                  </div>
+                ) : <p className="muted-copy">Statistics are calculated on request from at most 32,768 values.</p>}
+              </>
+            ) : <p className="muted-copy">Tensor statistics are sampled only after you select a tensor.</p>}
+          </section>
+
+          <section className="experiment-section">
+            <div className="section-title-row"><div><p className="field-label">WEBGPU EXECUTION</p><h3>{denseExecution?.displayName ?? "Run the deterministic fixture"}</h3></div><span className="fixture-tag">{denseExecution ? `Local F32 weights · ${denseExecution.layerCount} layers` : "Fixture · 2 layers"}</span></div>
+            <p className="muted-copy">{denseExecution
+              ? `Runs the selected local Safetensors weights for ${denseExecution.displayName}. Only the ${denseExecution.weightBytes.toLocaleString()} bytes mapped by the validated Dense config are loaded for execution.`
+              : manifest
+                ? `Selected Safetensors are inspection-only: ${denseExecutionReason ?? "no supported Dense config was found."} The deterministic fixture remains available.`
+                : "This small included model verifies GPU forward execution and hidden-layer scaling. Select an F32 Safetensors model with the supported Dense config to execute your local weights."}</p>
+            <div className="experiment-controls">
+              <label htmlFor="intervention-scale">Layer 0 activation scale <output htmlFor="intervention-scale">{scale.toFixed(2)}</output></label>
+              <input id="intervention-scale" type="range" min="-1" max="2" step="0.05" value={scale} onChange={(event) => setScale(Number(event.target.value))} />
+              <button className="button button-primary" type="button" disabled={!capabilities?.available || cancelButtonVisible} onClick={() => void runExperiment()}>
+                {busy === "Running WebGPU experiment" ? "Running…" : denseExecution ? "Run selected model" : "Run deterministic fixture"}
+              </button>
+              {!capabilities?.available && <span className="control-help">WebGPU is required. Static inspection remains available.</span>}
+            </div>
+            {busy && <div className="operation-status" role="status"><span>{progress ?? busy}</span>{cancelButtonVisible && <button className="text-button" type="button" onClick={() => void cancelExperiment()}>Cancel</button>}</div>}
+            {result && (
+              <div className="result-panel" aria-live="polite">
+                <div className="result-column"><span>BASELINE · target class {result.targetIndex}</span><strong>{result.baseline.targetProbability.toFixed(6)}</strong><code>[{result.baseline.logits.map((value) => value.toFixed(4)).join(", ")}]</code></div>
+                <div className="result-column"><span>MODIFIED · scale {result.intervention.scale.toFixed(2)}</span><strong>{result.modified.targetProbability.toFixed(6)}</strong><code>[{result.modified.logits.map((value) => value.toFixed(4)).join(", ")}]</code></div>
+                <div className="result-difference"><span>PROBABILITY DIFFERENCE</span><strong>{result.difference >= 0 ? "+" : ""}{result.difference.toFixed(6)}</strong><small>{result.elapsedMs.toFixed(1)} ms · WebGPU</small></div>
+                <p>{result.limitations.join(" ")}</p>
+              </div>
+            )}
+          </section>
+
+          <section className="history-section">
+            <div className="section-title-row"><div><p className="field-label">LOCAL HISTORY</p><h3>Recent experiments</h3></div>
+              <div className="history-actions"><button className="text-button" type="button" onClick={() => importPicker.current?.click()}>Import JSON</button><input ref={importPicker} type="file" accept="application/json,.json" className="visually-hidden" onChange={importArtifact} aria-label="Import experiment artifact" />{history.length > 0 && <button className="text-button" type="button" onClick={() => { setHistory([]); setHistoryNotice("Local experiment history cleared."); }}>Clear</button>}</div>
+            </div>
+            {history.length === 0 ? <p className="muted-copy">Completed results are stored in this browser only. Exported artifacts include config and weight fingerprints, not model weights.</p> : (
+              <ul className="history-list">
+                {history.map((artifact) => <li key={artifact.artifactId}>
+                  <div><strong>{artifact.model.displayName}</strong><span>{new Date(artifact.createdAt).toLocaleString()}</span></div>
+                  <div><b>{artifact.result.difference >= 0 ? "+" : ""}{artifact.result.difference.toFixed(6)}</b><DownloadLink artifact={artifact} /></div>
+                </li>)}
+              </ul>
+            )}
+            {historyNotice && <p className="history-notice" role="status">{historyNotice}</p>}
+          </section>
+
+          {busy === "Inspecting Safetensors headers" && <p className="operation-status" role="status">{busy}</p>}
+          {error && <div className="error-message" role="alert"><span>{error}</span><button className="text-button" onClick={() => setError(null)} type="button">Dismiss</button></div>}
+          {modelFiles.length > 0 && !manifest && <p className="selection-summary">{modelFiles.length} selected file{modelFiles.length === 1 ? "" : "s"} · {formatBytes(combinedBytes)}{canInspect ? " · ready to inspect" : ""}</p>}
+        </main>
+      </div>
+    </div>
+  );
+}

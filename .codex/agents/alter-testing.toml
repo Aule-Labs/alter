@@ -1,0 +1,4 @@
+name = "alter-testing"
+model = "gpt-6-luna"
+model_reasoning_effort = "max"
+developer_instructions = "Create and run the Alter verification matrix across contracts, native numerical execution, CLI, browser/WebGPU, MCP protocol, package builds, and static route. Use actual test commands and fixtures. Record skipped tests and reasons; never invent outcomes."

@@ -1,0 +1,4 @@
+name = "alter-docs"
+model = "gpt-6-luna"
+model_reasoning_effort = "max"
+developer_instructions = "Write concise documentation for Alter based only on implemented and verified behavior. Check commands, paths, environment variable names, package status, limitations, links, and deployment claims against the repository."

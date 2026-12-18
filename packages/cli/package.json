@@ -1,0 +1,19 @@
+{
+  "name": "@aule-labs/alter",
+  "version": "0.1.0",
+  "description": "CLI for local neural network inspection and controlled experiments",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "alter": "./bin/alter.js"
+  },
+  "files": ["bin", "README.md", "LICENSE"],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test ../../tests/native/cli.test.mjs",
+    "pack:check": "npm pack --dry-run"
+  }
+}

@@ -1,0 +1,281 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import {
+  validateExperimentArtifact,
+  validateExperimentResult,
+  validateExperimentSpec,
+  validateModelManifest,
+} from "../../packages/shared/dist/index.js";
+import { ArtifactValidationError, parseExperimentArtifact, validateExperimentArtifact as sdkValidate } from "../../packages/sdk/dist/index.js";
+
+const fixture = async (name) => JSON.parse(await readFile(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
+
+function syncResultMetricAggregates(artifact) {
+  const { baseline, modified, metrics } = artifact.result;
+  const metricValue = (row, metric) => {
+    if (metric === "target-token-probability") return row.probability;
+    if (metric === "cross-entropy") return row.crossEntropy;
+    if (metric === "perplexity") return Math.exp(row.crossEntropy);
+    return row.logitDifference;
+  };
+  const metric = baseline.metric;
+  const average = (rows, valueAt) => rows.reduce((sum, row) => sum + valueAt(row) / rows.length, 0);
+  const deltaRows = baseline.examples.map((row, index) => metricValue(modified.examples[index], metric) - metricValue(row, metric));
+  const probabilityDeltas = baseline.examples.map((row, index) => modified.examples[index].probability - row.probability);
+  metrics.baselineMean = baseline.value;
+  metrics.modifiedMean = modified.value;
+  metrics.deltaMean = modified.value - baseline.value;
+  metrics.meanAbsoluteDelta = average(deltaRows, Math.abs);
+  metrics.meanProbabilityDelta = average(probabilityDeltas, (value) => value);
+  metrics.meanAbsoluteProbabilityDelta = average(probabilityDeltas, Math.abs);
+  if (Math.abs(baseline.value) > 1e-12) metrics.relativeChange = metrics.deltaMean / Math.abs(baseline.value);
+  else delete metrics.relativeChange;
+}
+
+test("golden experiment specification validates and enforces a single target", async () => {
+  const spec = await fixture("experiment-spec.v1.json");
+  assert.equal(validateExperimentSpec(spec).valid, true);
+  const unexpectedProperty = structuredClone(spec);
+  unexpectedProperty.debug = true;
+  assert.equal(validateExperimentSpec(unexpectedProperty).valid, false);
+  const malformed = structuredClone(spec);
+  malformed.evaluation.examples[0].targetTokenId = 1;
+  assert.equal(validateExperimentSpec(malformed).valid, false);
+});
+
+test("golden result and artifact validate through shared and SDK APIs", async () => {
+  const artifact = await fixture("experiment-artifact.v1.json");
+  assert.equal(validateExperimentResult(artifact.result).valid, true);
+  assert.equal(validateExperimentArtifact(artifact).valid, true);
+  assert.equal(sdkValidate(artifact).valid, true);
+  assert.deepEqual(parseExperimentArtifact(JSON.stringify(artifact)), artifact);
+});
+
+test("captured activation summaries validate through shared and SDK APIs", async () => {
+  const artifact = await fixture("experiment-artifact.v1.json");
+  const artifactSchema = JSON.parse(await readFile(new URL("../../packages/shared/schemas/experiment-artifact.v1.schema.json", import.meta.url), "utf8"));
+  artifact.result.captures = [{
+    layer: 0,
+    component: "mlp",
+    baseline: [{ shape: [1, 4, 8], dtype: "float32", mean: 0.25, std: 0.5, min: -1, max: 2, l2Norm: 3.25 }],
+    modified: [{ shape: [1, 4, 8], dtype: "float32", mean: 0.2, std: 0.4, min: -0.8, max: 1.8, l2Norm: 2.75 }],
+  }];
+  assert.equal(validateExperimentResult(artifact.result).valid, true);
+  assert.equal(validateExperimentArtifact(artifact).valid, true);
+  assert.equal(sdkValidate(artifact).valid, true);
+  assert.equal(artifactSchema.properties.result.properties.captures.items.$ref, "#/$defs/capturedActivation");
+  assert.deepEqual(Object.keys(artifactSchema.$defs.activationSummary.properties).sort(), ["dtype", "l2Norm", "max", "mean", "min", "shape", "std"]);
+
+  artifact.result.captures[0].baseline[0].l2Norm = -1;
+  assert.equal(validateExperimentResult(artifact.result).valid, false);
+});
+
+test("SDK rejects malformed JSON and inconsistent artifact measurements", async () => {
+  assert.throws(() => parseExperimentArtifact("{"), ArtifactValidationError);
+  const artifact = await fixture("experiment-artifact.v1.json");
+  artifact.result.modified.examples[0].probability = 1.1;
+  const outcome = sdkValidate(artifact);
+  assert.equal(outcome.valid, false);
+  assert.throws(() => parseExperimentArtifact(artifact), ArtifactValidationError);
+});
+
+test("manifest tensor arithmetic rejects mismatched shape and byte length", () => {
+  const manifest = {
+    schemaVersion: "1.0",
+    modelId: "tiny",
+    displayName: "Tiny fixture",
+    architecture: "gpt2",
+    format: "safetensors",
+    parameterCount: 6,
+    tensorCount: 1,
+    totalFileBytes: 32,
+    supportedOperations: ["inspect"],
+    tensors: [{ name: "w", shape: [2, 3], dtype: "F32", elementCount: 6, byteLength: 24 }],
+    limitations: [],
+  };
+  assert.equal(validateModelManifest(manifest).valid, true);
+  manifest.tensors[0].byteLength = 20;
+  assert.equal(validateModelManifest(manifest).valid, false);
+});
+
+test("shared evaluation contracts validate logit comparison and supported scalar metrics", async () => {
+  const spec = await fixture("experiment-spec.v1.json");
+  spec.evaluation.metric = "logit-difference";
+  spec.evaluation.negativeTokenText = " London";
+  assert.equal(validateExperimentSpec(spec).valid, true);
+
+  const missingNegative = structuredClone(spec);
+  delete missingNegative.evaluation.negativeTokenText;
+  assert.equal(validateExperimentSpec(missingNegative).valid, false);
+
+  const ambiguousNegative = structuredClone(spec);
+  ambiguousNegative.evaluation.negativeTokenId = 12;
+  assert.equal(validateExperimentSpec(ambiguousNegative).valid, false);
+
+  for (const metric of ["target-token-probability", "cross-entropy", "perplexity"]) {
+    const scalarSpec = structuredClone(spec);
+    scalarSpec.evaluation.metric = metric;
+    delete scalarSpec.evaluation.negativeTokenText;
+    assert.equal(validateExperimentSpec(scalarSpec).valid, true);
+  }
+
+  const unsupportedNegative = structuredClone(spec);
+  unsupportedNegative.evaluation.metric = "cross-entropy";
+  assert.equal(validateExperimentSpec(unsupportedNegative).valid, false);
+});
+
+test("weight-masking contracts require a named tensor and bounded flat index", async () => {
+  const spec = await fixture("experiment-spec.v1.json");
+  spec.interventions = [{ kind: "weight-masking", tensorName: "transformer.h.0.mlp.c_fc.weight", flatIndex: 0 }];
+  assert.equal(validateExperimentSpec(spec).valid, true);
+
+  spec.interventions[0].maskValue = 100.01;
+  assert.equal(validateExperimentSpec(spec).valid, false);
+  spec.interventions[0].maskValue = -100;
+  assert.equal(validateExperimentSpec(spec).valid, true);
+
+  spec.interventions = [{ kind: "weight-masking", tensorName: "w".repeat(512), flatIndex: 0 }];
+  assert.equal(validateExperimentSpec(spec).valid, true);
+  spec.interventions[0].tensorName += "w";
+  assert.equal(validateExperimentSpec(spec).valid, false);
+
+  spec.interventions = [{ kind: "weight-masking", tensorName: "transformer.h.0.mlp.c_fc.weight", flatIndex: 0 }];
+  delete spec.interventions[0].tensorName;
+  assert.equal(validateExperimentSpec(spec).valid, false);
+});
+
+test("shared artifact validation binds measurement aggregates to per-example evidence", async () => {
+  const probabilityArtifact = await fixture("experiment-artifact.v1.json");
+  probabilityArtifact.result.baseline.value = 0.99;
+  assert.equal(validateExperimentArtifact(probabilityArtifact).valid, false);
+  assert.equal(sdkValidate(probabilityArtifact).valid, false);
+
+  const crossEntropyArtifact = await fixture("experiment-artifact.v1.json");
+  crossEntropyArtifact.evaluation.metric = "cross-entropy";
+  for (const measurement of [crossEntropyArtifact.result.baseline, crossEntropyArtifact.result.modified]) {
+    measurement.metric = "cross-entropy";
+    measurement.examples[0].crossEntropy = -Math.log(measurement.examples[0].probability);
+    measurement.value = measurement.examples[0].crossEntropy;
+  }
+  syncResultMetricAggregates(crossEntropyArtifact);
+  assert.equal(validateExperimentArtifact(crossEntropyArtifact).valid, true);
+  crossEntropyArtifact.result.modified.examples[0].crossEntropy += 0.25;
+  crossEntropyArtifact.result.modified.value += 0.25;
+  assert.equal(validateExperimentArtifact(crossEntropyArtifact).valid, false);
+
+  const perplexityArtifact = await fixture("experiment-artifact.v1.json");
+  perplexityArtifact.evaluation.metric = "perplexity";
+  for (const measurement of [perplexityArtifact.result.baseline, perplexityArtifact.result.modified]) {
+    measurement.metric = "perplexity";
+    measurement.examples[0].crossEntropy = -Math.log(measurement.examples[0].probability);
+    measurement.value = Math.exp(measurement.examples[0].crossEntropy);
+  }
+  syncResultMetricAggregates(perplexityArtifact);
+  assert.equal(validateExperimentArtifact(perplexityArtifact).valid, true);
+  perplexityArtifact.result.baseline.value *= 2;
+  assert.equal(validateExperimentArtifact(perplexityArtifact).valid, false);
+});
+
+test("shared artifact validation tolerates float32 subnormal probabilities with finite cross entropy", async () => {
+  const artifact = await fixture("experiment-artifact.v1.json");
+  artifact.evaluation.metric = "cross-entropy";
+  const probability = Math.fround(Math.exp(-103.5));
+  assert.ok(probability > 0);
+  for (const measurement of [artifact.result.baseline, artifact.result.modified]) {
+    measurement.metric = "cross-entropy";
+    measurement.examples[0].probability = probability;
+    measurement.examples[0].crossEntropy = 103.5;
+    measurement.value = 103.5;
+  }
+  syncResultMetricAggregates(artifact);
+  assert.equal(validateExperimentArtifact(artifact).valid, true);
+  assert.equal(sdkValidate(artifact).valid, true);
+});
+
+test("shared and SDK artifact validation bind IDs, aggregates, examples, and exact object shapes", async () => {
+  const invalidCases = [
+    (artifact) => { artifact.artifactId = "other-experiment.alter"; },
+    (artifact) => { artifact.result.metrics.deltaMean = 42; },
+    (artifact) => { artifact.result.metrics.baselineMean = 42; },
+    (artifact) => { artifact.result.modified.examples[0].inputText = "A different prompt"; },
+    (artifact) => { artifact.result.modified.examples[0].targetTokenId += 1; },
+    (artifact) => { artifact.result.unrecognized = true; },
+    (artifact) => { artifact.result.baseline.examples[0].debug = "untrusted"; },
+    (artifact) => { artifact.evaluation.examples[0].debug = "untrusted"; },
+    (artifact) => { artifact.model.debug = "untrusted"; },
+    (artifact) => { artifact.resourceUsage.debug = "untrusted"; },
+    (artifact) => { artifact.interventions[0].debug = "untrusted"; },
+    (artifact) => { artifact.result.modelId = "a-different-model"; },
+    (artifact) => {
+      artifact.result.captures = [{ layer: 0, component: "mlp", baseline: [{ shape: [1], dtype: "float32", mean: 0, std: 1, min: -1, max: 1, l2Norm: 1 }], modified: [{ shape: [1], dtype: "float32", mean: 0, std: 1, min: -1, max: 1, l2Norm: 1 }], debug: true }];
+    },
+    (artifact) => {
+      artifact.result.captures = [{ layer: 0, component: "mlp", baseline: [{ shape: [1], dtype: "float32", mean: 0, std: 1, min: -1, max: 1, l2Norm: 1, debug: true }], modified: [{ shape: [1], dtype: "float32", mean: 0, std: 1, min: -1, max: 1, l2Norm: 1 }] }];
+    },
+    (artifact) => { artifact.result.status = "failed"; },
+  ];
+  for (const mutate of invalidCases) {
+    const artifact = await fixture("experiment-artifact.v1.json");
+    mutate(artifact);
+    assert.equal(validateExperimentArtifact(artifact).valid, false);
+    assert.equal(sdkValidate(artifact).valid, false);
+  }
+});
+
+test("artifact timestamps reject impossible dates and compare valid offsets", async () => {
+  const impossible = await fixture("experiment-artifact.v1.json");
+  impossible.createdAt = "2026-02-30T00:00:00Z";
+  assert.equal(validateExperimentArtifact(impossible).valid, false);
+
+  const offset = await fixture("experiment-artifact.v1.json");
+  offset.createdAt = "2026-12-17T15:30:00+05:30";
+  offset.completedAt = "2026-12-17T10:00:00Z";
+  assert.equal(validateExperimentArtifact(offset).valid, true);
+
+  offset.completedAt = "2026-12-17T09:59:59.999999Z";
+  assert.equal(validateExperimentArtifact(offset).valid, false);
+});
+
+test("artifact measurements support negative logit differences with consistent evidence", async () => {
+  const artifact = await fixture("experiment-artifact.v1.json");
+  artifact.evaluation.metric = "logit-difference";
+  artifact.evaluation.negativeTokenText = " London";
+  for (const [measurement, targetLogit, negativeLogit] of [
+    [artifact.result.baseline, 3.5, 1.25],
+    [artifact.result.modified, 2.0, 3.0],
+  ]) {
+    measurement.metric = "logit-difference";
+    measurement.value = targetLogit - negativeLogit;
+    Object.assign(measurement.examples[0], {
+      targetLogit,
+      negativeTokenId: 22,
+      negativeTokenText: " London",
+      negativeLogit,
+      logitDifference: targetLogit - negativeLogit,
+    });
+  }
+  syncResultMetricAggregates(artifact);
+  artifact.interventions = [{ kind: "weight-masking", tensorName: "transformer.h.0.mlp.c_fc.weight", flatIndex: 2, maskValue: 0 }];
+  assert.equal(validateExperimentArtifact(artifact).valid, true);
+  assert.equal(sdkValidate(artifact).valid, true);
+
+  artifact.result.modified.examples[0].logitDifference = 999;
+  assert.equal(validateExperimentArtifact(artifact).valid, false);
+
+  const sameToken = await fixture("experiment-artifact.v1.json");
+  sameToken.evaluation.metric = "logit-difference";
+  sameToken.evaluation.negativeTokenText = " Paris";
+  for (const measurement of [sameToken.result.baseline, sameToken.result.modified]) {
+    measurement.metric = "logit-difference";
+    Object.assign(measurement.examples[0], {
+      targetLogit: 3,
+      negativeTokenId: measurement.examples[0].targetTokenId,
+      negativeLogit: 1,
+      logitDifference: 2,
+    });
+    measurement.value = 2;
+  }
+  syncResultMetricAggregates(sameToken);
+  assert.equal(validateExperimentArtifact(sameToken).valid, false);
+});

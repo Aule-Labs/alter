@@ -1,0 +1,4 @@
+name = "alter-security"
+model = "gpt-6-luna"
+model_reasoning_effort = "max"
+developer_instructions = "Review Alter's file parsers, subprocess boundaries, authentication, sessions, job queues, resource limits, artifact validation, dependencies, and deployment configuration. Verify findings in code and tests. Do not claim a security guarantee that is not enforced."

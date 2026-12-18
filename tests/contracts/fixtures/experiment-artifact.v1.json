@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "1.0",
+  "alterVersion": "0.1.0",
+  "artifactId": "exp-fixture-001.alter",
+  "createdAt": "2026-12-17T20:00:00.000Z",
+  "completedAt": "2026-12-17T20:00:00.125Z",
+  "model": {
+    "modelId": "tiny-gpt2-fixture",
+    "architecture": "gpt2",
+    "fingerprint": "sha256:fixture"
+  },
+  "backend": "pytorch-cpu",
+  "evaluation": {
+    "examples": [
+      { "inputText": "The capital of France is", "targetText": " Paris" }
+    ],
+    "metric": "target-token-probability",
+    "seed": 7
+  },
+  "interventions": [
+    { "kind": "attention-head-ablation", "layer": 0, "head": 1 }
+  ],
+  "resourceBudget": {
+    "maxModelBytes": 1073741824,
+    "maxCpuBytes": 2147483648,
+    "maxGpuBytes": 0,
+    "maxContextTokens": 256,
+    "maxBatchSize": 4,
+    "maxCandidateComponents": 32,
+    "maxEvaluationExamples": 16,
+    "maxForwardPasses": 64,
+    "maxOperationMs": 30000,
+    "maxConcurrentExperiments": 1
+  },
+  "result": {
+    "schemaVersion": "1.0",
+    "experimentId": "exp-fixture-001",
+    "status": "completed",
+    "baseline": {
+      "metric": "target-token-probability",
+      "value": 0.64,
+      "examples": [
+        { "inputText": "The capital of France is", "targetTokenId": 10, "targetTokenText": " Paris", "probability": 0.64, "topTokenId": 10, "topTokenText": " Paris" }
+      ]
+    },
+    "modified": {
+      "metric": "target-token-probability",
+      "value": 0.31,
+      "examples": [
+        { "inputText": "The capital of France is", "targetTokenId": 10, "targetTokenText": " Paris", "probability": 0.31, "topTokenId": 22, "topTokenText": " London" }
+      ]
+    },
+    "metrics": {
+      "baselineMean": 0.64,
+      "modifiedMean": 0.31,
+      "deltaMean": -0.33,
+      "meanAbsoluteDelta": 0.33
+    },
+    "evidence": "The intervention reduced the target-token probability for this fixture example.",
+    "warnings": [],
+    "limitations": ["Single-example synthetic fixture result."],
+    "elapsedMs": 125
+  },
+  "resourceUsage": { "elapsedMs": 125, "forwardPasses": 2, "peakCpuBytes": 1048576 },
+  "warnings": [],
+  "limitations": ["Fixture only; not a pretrained model result."]
+}

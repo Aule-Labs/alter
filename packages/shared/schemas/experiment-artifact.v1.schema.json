@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alter.aulelabs.dev/schemas/experiment-artifact.v1.schema.json",
+  "title": "Alter ExperimentArtifact v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "alterVersion", "artifactId", "createdAt", "completedAt", "model", "backend", "evaluation", "interventions", "resourceBudget", "result", "resourceUsage", "warnings", "limitations"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "alterVersion": { "type": "string", "minLength": 1 },
+    "artifactId": { "type": "string", "minLength": 1 },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "completedAt": { "type": "string", "format": "date-time" },
+    "model": {
+      "type": "object", "additionalProperties": false, "required": ["modelId", "architecture"],
+      "properties": { "modelId": { "type": "string", "minLength": 1 }, "architecture": { "type": "string", "minLength": 1 }, "fingerprint": { "type": "string", "minLength": 1 } }
+    },
+    "backend": { "type": "string", "minLength": 1 },
+    "evaluation": { "$ref": "experiment-spec.v1.schema.json#/$defs/evaluation" },
+    "interventions": { "type": "array", "items": { "$ref": "experiment-spec.v1.schema.json#/$defs/intervention" } },
+    "resourceBudget": { "$ref": "experiment-spec.v1.schema.json#/$defs/resourceBudget" },
+    "result": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schemaVersion", "experimentId", "status", "baseline", "modified", "metrics", "evidence", "warnings", "limitations", "elapsedMs"],
+      "properties": {
+        "schemaVersion": { "const": "1.0" },
+        "modelId": { "type": "string", "minLength": 1 },
+        "experimentId": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["completed", "failed", "cancelled"] },
+        "baseline": { "$ref": "#/$defs/measurement" },
+        "modified": { "$ref": "#/$defs/measurement" },
+        "metrics": { "type": "object", "additionalProperties": { "type": "number" } },
+        "evidence": { "type": "string" },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "limitations": { "type": "array", "items": { "type": "string" } },
+        "elapsedMs": { "type": "number", "minimum": 0 },
+        "captures": { "type": "array", "items": { "$ref": "#/$defs/capturedActivation" } }
+      }
+    },
+    "resourceUsage": {
+      "type": "object", "additionalProperties": false, "required": ["elapsedMs", "forwardPasses"],
+      "properties": { "elapsedMs": { "type": "number", "minimum": 0 }, "forwardPasses": { "type": "integer", "minimum": 0 }, "peakCpuBytes": { "type": "integer", "minimum": 0 }, "peakGpuBytes": { "type": "integer", "minimum": 0 } }
+    },
+    "warnings": { "type": "array", "items": { "type": "string" } },
+    "limitations": { "type": "array", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "activationSummary": {
+      "type": "object", "additionalProperties": false,
+      "required": ["shape", "dtype", "mean", "std", "min", "max", "l2Norm"],
+      "properties": {
+        "shape": { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1 } },
+        "dtype": { "type": "string", "minLength": 1 },
+        "mean": { "type": "number" },
+        "std": { "type": "number", "minimum": 0 },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "l2Norm": { "type": "number", "minimum": 0 }
+      }
+    },
+    "capturedActivation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["layer", "component", "baseline", "modified"],
+      "properties": {
+        "layer": { "type": "integer", "minimum": 0 },
+        "component": { "enum": ["attn", "mlp"] },
+        "baseline": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/activationSummary" } },
+        "modified": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/activationSummary" } }
+      }
+    },
+    "measurement": {
+      "type": "object", "additionalProperties": false, "required": ["metric", "value", "examples"],
+      "properties": {
+        "metric": { "enum": ["target-token-probability", "logit-difference", "cross-entropy", "perplexity"] },
+        "value": { "type": "number" },
+        "examples": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/prediction" } }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "metric": { "const": "target-token-probability" } }, "required": ["metric"] },
+          "then": { "properties": { "value": { "minimum": 0, "maximum": 1 } } }
+        },
+        {
+          "if": { "properties": { "metric": { "enum": ["cross-entropy", "perplexity"] } }, "required": ["metric"] },
+          "then": { "properties": { "value": { "minimum": 0 }, "examples": { "items": { "required": ["crossEntropy"] } } } }
+        },
+        {
+          "if": { "properties": { "metric": { "const": "logit-difference" } }, "required": ["metric"] },
+          "then": { "properties": { "examples": { "items": { "required": ["targetLogit", "negativeTokenId", "negativeLogit", "logitDifference"] } } } }
+        }
+      ]
+    },
+    "prediction": {
+      "type": "object", "additionalProperties": false, "required": ["inputText", "targetTokenId", "probability", "topTokenId"],
+      "properties": {
+        "inputText": { "type": "string" },
+        "targetTokenId": { "type": "integer", "minimum": 0 },
+        "targetTokenText": { "type": "string" },
+        "probability": { "type": "number", "minimum": 0, "maximum": 1 },
+        "targetLogit": { "type": "number" },
+        "negativeTokenId": { "type": "integer", "minimum": 0 },
+        "negativeTokenText": { "type": "string" },
+        "negativeLogit": { "type": "number" },
+        "logitDifference": { "type": "number" },
+        "crossEntropy": { "type": "number", "minimum": 0 },
+        "topTokenId": { "type": "integer", "minimum": 0 },
+        "topTokenText": { "type": "string" }
+      }
+    }
+  }
+}

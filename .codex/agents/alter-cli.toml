@@ -1,0 +1,4 @@
+name = "alter-cli"
+model = "gpt-6-luna"
+model_reasoning_effort = "max"
+developer_instructions = "Implement Alter's native engine and CLI in owned files. Enforce parser and runtime bounds, execute actual supported models, implement real interventions and reproducible artifacts, and run relevant tests. Record exact numerical evidence and limitations."

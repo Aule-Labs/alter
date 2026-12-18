@@ -1,0 +1,111 @@
+#!/usr/bin/env node
+
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+
+const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const { version } = JSON.parse(readFileSync(resolve(packageRoot, "package.json"), "utf8"));
+const args = process.argv.slice(2);
+const pythonLauncher = process.platform === "win32" ? "py -3" : "python3";
+const engineInstallCommand = `${pythonLauncher} -m pip install -e "packages/engine[native]"`;
+
+function printHelp() {
+  process.stdout.write(`Alter ${version} — inspect local neural networks and run controlled experiments.
+
+Usage:
+  alter <command>
+
+Commands:
+  doctor                         Check Python engine and supported compute devices
+  model inspect <path>           Inspect a Safetensors model manifest
+  model tensors <path>           List bounded tensor metadata
+  model stats <path>             Calculate statistics for one tensor
+  experiment run <path>          Compare a baseline with one intervention
+  experiment scan <path>         Rank a bounded set of component ablations
+  experiment compare <a> <b>     Compare saved experiment measurements
+  experiment verify <artifact>   Validate a saved experiment artifact
+
+Options:
+  -h, --help                     Show command help
+  -V, --version                  Show CLI version
+
+Example:
+  alter model inspect ./model --json
+  alter experiment run ./model --prompt "The capital of France is" --target-token " Paris" \\
+  --intervention mlp-channel-ablation --layer 0 --channel 12 --output experiment.alter.json
+
+From a source checkout, install the native backend separately so Alter does not download PyTorch automatically:
+  ${engineInstallCommand}
+`);
+}
+
+function printCommandHelp(command) {
+  const helps = {
+    doctor: "Usage: alter doctor [--json]\nCheck Python, PyTorch, Transformers, Safetensors, and CUDA availability.",
+    "model inspect": "Usage: alter model inspect <path> [--json] [--max-model-bytes <n>]\nValidate local Safetensors headers and report model metadata.",
+    "model tensors": "Usage: alter model tensors <path> [--name <text>] [--layer <n>] [--component attn|mlp] [--dtype <dtype>] [--limit <n>] [--json]\nList bounded tensor metadata without dumping weight values.",
+    "model stats": "Usage: alter model stats <path> --tensor <name> [--max-elements <n>] [--json]\nCalculate actual statistics, using a deterministic stride when sampling large tensors.",
+    "experiment run": "Usage: alter experiment run <path> --intervention <kind> [--layer <n> | --tensor <name> --flat-index <n>] [--evaluation <file> | --prompt <text> --target-token <text>] [--metric <kind>] [options]\nInterventions: mlp-channel-ablation, attention-head-ablation, layer-contribution-ablation, activation-scaling, weight-masking.\nMetrics: target-token-probability, logit-difference, cross-entropy, perplexity. Logit-difference needs --negative-token <text> or an evaluation file negative token. Perplexity is next-token perplexity over one-token targets. Weight masks are temporary, set one flattened weight to --mask-value (default 0), and are restored after the run.\nResource flags include --max-model-bytes, --max-memory, --max-gpu-memory, --max-context, --max-examples, --max-forward-passes, and --timeout.",
+    "experiment scan": "Usage: alter experiment scan <path> --evaluation <file> --component <kind> [options]\nRanks a bounded set of MLP-channel, attention-head, or layer-contribution ablations.\nResource flags include --max-components, --max-model-bytes, --max-memory, --max-gpu-memory, --max-context, --max-examples, --max-forward-passes, and --timeout.",
+    "experiment compare": "Usage: alter experiment compare <baseline-artifact> <modified-artifact> [--json]\nCompare the recorded modified objective values for the same model identifier.",
+    "experiment verify": "Usage: alter experiment verify <artifact> [--json]\nValidate a saved Alter experiment artifact.",
+  };
+  process.stdout.write(`${helps[command] ?? `Usage: alter ${command} [options]`}\n`);
+}
+
+if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
+  if (args.length > 0 && args[0] !== "--help" && args[0] !== "-h") {
+    const command = args.slice(0, 2).join(" ");
+    printCommandHelp(command);
+  } else {
+    printHelp();
+  }
+  process.exit(0);
+}
+
+if (args.length === 1 && (args[0] === "--version" || args[0] === "-V")) {
+  process.stdout.write(`${version}\n`);
+  process.exit(0);
+}
+
+const pythonArgs = ["-m", "alter_engine.cli", ...args];
+const env = { ...process.env, ALTER_NODE_VERSION: process.version };
+const configuredPython = process.env.ALTER_PYTHON;
+const candidates = configuredPython
+  ? [{ command: configuredPython, prefix: [] }]
+  : process.platform === "win32"
+    ? [{ command: "py", prefix: ["-3"] }, { command: "python", prefix: [] }]
+    : [{ command: "python3", prefix: [] }, { command: "python", prefix: [] }];
+
+const localEngineSource = resolve(packageRoot, "../engine/src");
+if (existsSync(resolve(localEngineSource, "alter_engine"))) {
+  env.PYTHONPATH = [localEngineSource, env.PYTHONPATH].filter(Boolean).join(process.platform === "win32" ? ";" : ":");
+}
+
+let result;
+for (const candidate of candidates) {
+  const prefix = candidate.prefix;
+  const check = spawnSync(candidate.command, [...prefix, "-c", "import importlib.util,sys; sys.exit(0 if importlib.util.find_spec('alter_engine') else 3)"], { stdio: "ignore", env, windowsHide: true });
+  if (check.error?.code === "ENOENT" && !configuredPython) continue;
+  if (check.error) {
+    result = check;
+    break;
+  }
+  if (check.status === 0) {
+    result = spawnSync(candidate.command, [...prefix, ...pythonArgs], { stdio: "inherit", env, windowsHide: true });
+    break;
+  }
+}
+
+if (result?.error) {
+  process.stderr.write(`alter: Could not start Python (${result.error.message}). Install Python 3.11 or newer and the engine from the repository root:\n  ${engineInstallCommand}\n`);
+  process.exit(1);
+}
+if (!result) {
+  process.stderr.write(`alter: The Python engine package is not installed. From a source checkout, install it with:\n  ${engineInstallCommand}\nThen set ALTER_PYTHON if the CLI should use another Python environment.\n`);
+  process.exit(1);
+}
+if (result?.status === null) process.exit(1);
+process.exit(result?.status ?? 1);

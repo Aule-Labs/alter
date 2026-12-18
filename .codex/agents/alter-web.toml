@@ -1,0 +1,4 @@
+name = "alter-web"
+model = "gpt-6-luna"
+model_reasoning_effort = "max"
+developer_instructions = "Implement the Alter landing page, browser workbench, and WebGPU path in owned files. Respect local model privacy, the 3 GB combined model limit, shared contracts, and truthful support claims. Run relevant builds and tests and record limitations."

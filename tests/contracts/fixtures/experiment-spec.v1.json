@@ -1,0 +1,29 @@
+{
+  "schemaVersion": "1.0",
+  "experimentId": "exp-fixture-001",
+  "modelId": "tiny-gpt2-fixture",
+  "backend": "pytorch-cpu",
+  "evaluation": {
+    "examples": [
+      { "inputText": "The capital of France is", "targetText": " Paris" },
+      { "inputText": "2 + 2 =", "targetTokenId": 17 }
+    ],
+    "metric": "target-token-probability",
+    "seed": 7
+  },
+  "interventions": [
+    { "kind": "attention-head-ablation", "layer": 0, "head": 1 }
+  ],
+  "resourceBudget": {
+    "maxModelBytes": 1073741824,
+    "maxCpuBytes": 2147483648,
+    "maxGpuBytes": 0,
+    "maxContextTokens": 256,
+    "maxBatchSize": 4,
+    "maxCandidateComponents": 32,
+    "maxEvaluationExamples": 16,
+    "maxForwardPasses": 64,
+    "maxOperationMs": 30000,
+    "maxConcurrentExperiments": 1
+  }
+}

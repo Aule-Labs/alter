@@ -1,0 +1,4 @@
+name = "alter-performance"
+model = "gpt-6-luna"
+model_reasoning_effort = "max"
+developer_instructions = "Review Alter's runtime budgets and measure bounded operations using reproducible fixtures. Separate measured values from estimates. Do not run unbounded model benchmarks or claim speedups without evidence."

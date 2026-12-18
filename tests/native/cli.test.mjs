@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { dirname, join, resolve } from "node:path";
+import test from "node:test";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const cli = resolve(root, "packages/cli/bin/alter.js");
+
+function run(args) {
+  return execFileSync(process.execPath, [cli, ...args], { cwd: root, encoding: "utf8" });
+}
+
+test("CLI reports its version without Python", () => {
+  assert.equal(run(["--version"]).trim(), "0.1.0");
+});
+
+test("CLI top-level help documents available command groups", () => {
+  const output = run(["--help"]);
+  assert.match(output, /model inspect/);
+  assert.match(output, /experiment run/);
+  assert.match(output, /experiment scan/);
+  assert.match(output, /packages\/engine\[native\]/);
+});
+
+test("CLI subcommand help does not load the native engine", () => {
+  assert.match(run(["model", "inspect", "--help"]), /Validate local Safetensors headers/);
+  assert.match(run(["experiment", "run", "--help"]), /activation-scaling/);
+  assert.match(run(["experiment", "scan", "--help"]), /max-components/);
+  const experimentHelp = run(["experiment", "run", "--help"]);
+  assert.match(experimentHelp, /weight-masking/);
+  assert.match(experimentHelp, /logit-difference/);
+  assert.match(experimentHelp, /--flat-index/);
+  assert.match(experimentHelp, /--negative-token/);
+});
+
+test("CLI adapter returns numerically correct Safetensors statistics", () => {
+  const directory = mkdtempSync(join(tmpdir(), "alter-cli-"));
+  const model = join(directory, "fixture.safetensors");
+  try {
+    const tensorHeader = Buffer.from(JSON.stringify({
+      values: { dtype: "F32", shape: [4], data_offsets: [0, 16] },
+    }));
+    const paddedHeader = Buffer.concat([
+      tensorHeader,
+      Buffer.alloc((8 - (tensorHeader.length % 8)) % 8, 0x20),
+    ]);
+    const prefix = Buffer.alloc(8);
+    prefix.writeBigUInt64LE(BigInt(paddedHeader.length));
+    const data = Buffer.alloc(16);
+    [1, -2, 0, 3].forEach((value, index) => data.writeFloatLE(value, index * 4));
+    writeFileSync(model, Buffer.concat([prefix, paddedHeader, data]));
+
+    const output = JSON.parse(run([
+      "model", "stats", model, "--tensor", "values", "--json",
+    ]));
+    assert.equal(output.minimum, -2);
+    assert.equal(output.maximum, 3);
+    assert.equal(output.mean, 0.5);
+    assert.ok(Math.abs(output.variance - 3.25) < 1e-12);
+    assert.equal(output.l1Norm, 6);
+    assert.equal(output.zeroCount, 1);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

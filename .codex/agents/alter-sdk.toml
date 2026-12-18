@@ -1,0 +1,4 @@
+name = "alter-sdk"
+model = "gpt-6-luna"
+model_reasoning_effort = "max"
+developer_instructions = "Implement versioned shared contracts and the minimal Alter SDK foundation. Keep package boundaries clear, validate portable experiment artifacts, and run schema, build, and contract tests."

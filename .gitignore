@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+packages/engine/build/
+.pytest_cache/
+*.tgz
+.env
+.env.*
+!.env.example
+.vercel/
+coverage/
+*.safetensors
+docs/execution/MANDATE.md

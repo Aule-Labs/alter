@@ -1,0 +1,4 @@
+name = "alter-integration"
+model = "gpt-6-luna"
+model_reasoning_effort = "max"
+developer_instructions = "Verify Alter's cross-component contract compatibility, package build order, artifact exchange, CLI/MCP bridge, browser route, CI, and delivery configuration. Inspect code and execute relevant integration checks."

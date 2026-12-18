@@ -1,0 +1,26 @@
+# Alter
+
+Reverse-engineer neural networks with local model inspection and controlled experiments.
+
+- Private source repository for collaborators: https://github.com/Aule-Labs/alter
+- Public documentation index: https://rangan.xyz/alter-ai/llms.txt
+- Public Dense format guide: https://rangan.xyz/alter-ai/dense-safetensors-v1.md
+- Landing page: https://rangan.xyz/alter-ai/
+- Browser workbench: https://rangan.xyz/alter-ai/workbench
+- License: MIT
+
+## Browser workbench
+
+The browser accepts local Safetensors shards and one optional `config.json`. It reads each 8-byte prefix before any header JSON and rejects headers above 16 MiB per file or 32 MiB combined, more than 64 shards, or more than 100,000 tensors. It validates tensor shapes, reports architecture metadata when available, and computes bounded tensor statistics after the user selects a tensor. Selected model files are capped at 3,000,000,000 combined bytes. Model files remain in the browser and are not uploaded.
+
+WebGPU can execute the included deterministic fixture or local Safetensors weights described by `alter-dense-safetensors-v1`. This strict format uses F32 row-major dense layers, a JSON evaluation input and target, 2–8 layers, dimensions up to 4,096, and at most 32 MiB of mapped parameter tensors. Other Safetensors architectures remain inspection-only. Static inspection does not require WebGPU. The 512 MiB tracker accounts for Alter-owned GPU buffers; browser and driver allocations remain outside that measurement. Each operation has a 120 second deadline.
+
+## Other interfaces
+
+The local CLI and native engine provide the supported model execution and experiment operations documented in the source repository. The MCP service is a separate, explicitly configured interface. Connecting to it sends requests to that service. The SDK is a small artifact and schema foundation.
+
+The CLI is source-only because its npm package is private and unpublished. Collaborators can clone the repository and follow `packages/cli/README.md` for workspace and Python engine setup.
+
+## Research limits
+
+An ablation measures a behavioral change under a specified evaluation and intervention. It does not by itself identify a complete mechanism or establish broad capability ownership. Zeroing parameters does not imply a latency or memory improvement.

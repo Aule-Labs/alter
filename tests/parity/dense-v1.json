@@ -1,0 +1,59 @@
+{
+  "model_type": "alter-dense-safetensors-v1",
+  "model_id": "alter-dense-parity-v1",
+  "display_name": "Alter Dense parity fixture",
+  "evaluation": {
+    "input": [0.25, -0.5, 0.75],
+    "target_index": 1
+  },
+  "layers": [
+    {
+      "input_size": 3,
+      "output_size": 4,
+      "weight": "dense.0.weight",
+      "bias": "dense.0.bias",
+      "activation": "relu"
+    },
+    {
+      "input_size": 4,
+      "output_size": 2,
+      "weight": "dense.1.weight",
+      "bias": "dense.1.bias",
+      "activation": "none"
+    }
+  ],
+  "tensors": {
+    "dense.0.weight": {
+      "shape": [4, 3],
+      "values": [1, 0, 0, 0, -1, 0, 0, 0, 0.5, 0.5, 0.5, 0.5]
+    },
+    "dense.0.bias": {
+      "shape": [4],
+      "values": [0.1, 0.2, -0.1, 0]
+    },
+    "dense.1.weight": {
+      "shape": [2, 4],
+      "values": [1, -0.3, 0.2, 0.1, -0.2, 0.4, 0.5, -0.1]
+    },
+    "dense.1.bias": {
+      "shape": [2],
+      "values": [0.1, -0.2]
+    }
+  },
+  "intervention": {
+    "kind": "activation_scale",
+    "layer": 0,
+    "scale": 0
+  },
+  "reference": {
+    "backend": "pytorch-cpu",
+    "selected_hidden_activation": [0.35, 0.7, 0.275, 0.25],
+    "baseline_logits": [0.32, 0.1225],
+    "modified_logits": [0.1, -0.2],
+    "baseline_target_probability": 0.4507848918437958,
+    "modified_target_probability": 0.4255574643611908,
+    "probability_delta": -0.02522742748260498,
+    "absolute_tolerance": 0.000001,
+    "relative_tolerance": 0.000001
+  }
+}

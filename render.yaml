@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: alter-mcp
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build --workspace @alter/shared && npm run build --workspace @alter/mcp
+    startCommand: npm --workspace @alter/mcp start
+    healthCheckPath: /ready
+    autoDeployTrigger: off
+    envVars:
+      - key: ALTER_MCP_API_KEY
+        sync: false
