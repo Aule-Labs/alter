@@ -127,4 +127,4 @@ The full verification record is in [docs/testing/verification.md](docs/testing/v
 
 ## License and contribution
 
-Alter is licensed under the MIT License. Contributions and security reports are welcome through the public repository. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). 
+Alter is licensed under the MIT License. Contributions and security reports are welcome through the public repository. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
