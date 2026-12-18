@@ -14,6 +14,8 @@ from typing import Any
 
 from .errors import EngineError
 
+_fstat = os.fstat
+
 MAX_HEADER_BYTES = 16 * 1024 * 1024
 MAX_TOTAL_HEADER_BYTES = 32 * 1024 * 1024
 MAX_SHARDS = 128
@@ -111,11 +113,11 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def _read_json(path: Path, max_bytes: int, label: str) -> dict[str, Any]:
     try:
         with path.open("rb") as handle:
-            size_before = os.fstat(handle.fileno()).st_size
+            size_before = _fstat(handle.fileno()).st_size
             if size_before > max_bytes:
                 raise _error("MODEL_INVALID", f"{label} exceeds the {max_bytes} byte parsing limit.")
             raw = handle.read(max_bytes)
-            size_after = os.fstat(handle.fileno()).st_size
+            size_after = _fstat(handle.fileno()).st_size
         if size_after > max_bytes:
             raise _error("MODEL_INVALID", f"{label} exceeds the {max_bytes} byte parsing limit.")
         if size_before != size_after or len(raw) != size_before:

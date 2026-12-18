@@ -209,7 +209,7 @@ def test_bounded_json_read_rejects_file_growth_after_open(tmp_path: Path, monkey
         return SimpleNamespace(st_size=next(reported_sizes))
 
     monkeypatch.setattr(Path, "open", open_growing_file)
-    monkeypatch.setattr(safetensors.os, "fstat", racing_fstat)
+    monkeypatch.setattr(safetensors, "_fstat", racing_fstat)
 
     with pytest.raises(EngineError, match="exceeds the 16 byte parsing limit") as error:
         safetensors._read_json(path, 16, "model config")
