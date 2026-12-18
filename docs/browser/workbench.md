@@ -1,0 +1,17 @@
+# Browser workbench
+
+Open [`/alter-ai/workbench`](https://rangan.xyz/alter-ai/workbench) to inspect local model files. The workbench requests files through the browser's native picker. Selected files remain local to the page; the application does not upload them.
+
+## Files and execution support
+
+Safetensors files can be inspected for header metadata, tensor names, shapes, data types, byte ranges, and sampled statistics. To run a browser experiment, select Safetensors weights with a `config.json` that declares `model_type: "alter-dense-safetensors-v1"`, an evaluation vector and target index, and a supported dense layer map. Every mapped weight and bias must exist, be F32, have the configured shape, and be referenced exactly once. A model may have two to eight layers, with the final layer producing logits. The executable weights are capped at 32 MiB.
+
+The browser runs the supported dense graph in a Web Worker through WebGPU. A baseline pass is compared with a hidden-layer activation-scaling intervention. The result includes probabilities, difference, execution timing, backend and limitations. If WebGPU is unavailable, the app reports that limitation; it does not claim native inference.
+
+Files outside the execution subset remain available for static inspection where their Safetensors headers are valid. Unsupported layouts, data types, architectures, or configuration fields are rejected for execution with a specific error.
+
+## Export and privacy
+
+An experiment artifact can be downloaded from the result view. The artifact contains model identity/fingerprint, evaluation configuration, intervention, measurements, elapsed time, and limitations. It does not embed the selected weight files. Nothing is sent to the static website host.
+
+See [browser resource limits](resource-limits.md) and [the browser architecture](../architecture/browser.md).

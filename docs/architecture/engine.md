@@ -1,0 +1,75 @@
+# Native engine
+
+`packages/engine` is a Python package that inspects local Safetensors models and runs bounded experiments through PyTorch and Hugging Face Transformers. `packages/cli` is a Node executable that forwards supported commands to the local Python module. Neither package uploads model files.
+
+## Supported checkpoint path
+
+The native execution path accepts local Hugging Face GPT-2-compatible causal language model directories with a usable local tokenizer and Safetensors weights. The loader uses local files only and does not enable model-supplied code. Unknown architectures, unsupported layouts, missing tokenizers, and ambiguous target-token mappings fail explicitly.
+
+Safetensors inspection is broader than model execution: the parser validates headers, tensor shapes, dtypes, byte ranges, shard indexes, duplicate keys, and path boundaries before it reads requested tensor values. Before JSON parsing, it preflights every shard's 8-byte header prefix and enforces a 16 MiB per-header limit, a 32 MiB combined header limit, at most 128 shards, and at most 50,000 tensors. Model manifests report only architecture fields present in metadata. Tensor statistics are sampled deterministically when the requested tensor exceeds the sample budget.
+
+## Experiment flow
+
+1. Validate the request and local model against the selected budgets.
+2. Load the model and tokenizer with remote code disabled.
+3. Tokenize each input and resolve exactly one target token.
+4. Run the baseline forward pass and measure target-token probability.
+5. Install a temporary intervention hook on the selected GPT-2 component.
+6. Run the same evaluation examples and collect modified measurements.
+7. Remove hooks, compare metrics, and optionally summarize selected activations.
+8. Emit a versioned experiment artifact with the model identity, evaluation, interventions, resource budget, measurements, warnings, and limitations.
+
+The native runner supports target-token probability, positive-minus-negative target-token logit difference, next-token cross-entropy, and token-level perplexity. Logit difference requires exactly one negative token per evaluation; cross-entropy is next-token negative log-likelihood, and perplexity is `exp(mean cross-entropy)` over the supplied one-token targets, not corpus or full-sequence perplexity. Every metric describes only the supplied examples.
+
+## Interventions and scans
+
+The engine implements:
+
+- MLP-channel ablation: zero one intermediate MLP channel.
+- Attention-head ablation: zero the selected head's value projection in GPT-2's supported fused QKV layout.
+- Layer contribution ablation: remove the selected attention or MLP module output.
+- Activation scaling: multiply the selected attention or MLP module output by a bounded factor.
+- Weight masking: temporarily replace one flattened value in a supported named GPT-2 weight tensor for the modified pass, then restore it in memory. This does not write model files.
+
+An importance scan evaluates a bounded candidate list one candidate at a time, measures the difference on the supplied examples, and ranks candidates by absolute effect. It is an ablation ranking, not ACDC or another full automated circuit-discovery method.
+
+## Resource boundaries
+
+Defaults from `DEFAULT_BUDGET`:
+
+| Limit | Default |
+| --- | ---: |
+| Model files | 10 GiB combined |
+| Estimated CPU model memory | 32 GiB |
+| CUDA model memory | 0 bytes (CUDA execution requires an explicit positive budget) |
+| Context | 1,024 tokens |
+| Batch size | 1 |
+| Evaluation examples | 128 |
+| Forward passes | 256 |
+| Candidate components | 32 |
+| Operation duration | 30 minutes |
+| Concurrent experiments per native request | 1 |
+
+The CPU estimate is three times the total model-file size; the CUDA path additionally checks reported device availability and free memory. These estimates are admission controls, not measurements of the process's actual peak resident memory. The engine does not promise that all allocations are captured by the estimate.
+
+Cancellation and timeout are checked after each forward pass, after each scan candidate, and before returning completed results. They cannot interrupt a Transformers model/tokenizer load already in progress or a PyTorch forward call already executing; the overrun is reported as soon as that call returns.
+
+## Numerical verification
+
+The initial numerical fixture is a locally initialized random-weight, one-layer GPT-2-compatible checkpoint (seed 17, vocabulary size 4, hidden size 8, two attention heads, MLP size 16), evaluated on CPU with a local WordLevel tokenizer. All four supported interventions produced a measured change; exact probabilities and deltas are in the [native handoff](../execution/handoffs/alter-cli.md#numerical-execution-evidence).
+
+The initial synthetic run verifies loading and execution for the first four intervention types; it does not establish broad model behavior or CUDA compatibility. The later pretrained run below separately exercised weight masking with logit difference.
+
+A separate smoke test used public Hugging Face checkpoint openai-community/gpt2, pinned to commit 607a30d783dfa663caf39e06633721c8d4cfcd7e. The Hugging Face model card identifies the checkpoint as pretrained under the MIT license. The model.safetensors SHA-256 matched the Hub API LFS hash before running (prefix 248dfc, suffix d3a707). Inspection identified GPT-2, 137,022,720 parameters, 160 tensors, and 550,959,737 model bytes. The model was kept under the operating-system temp directory and was not added to the repository.
+
+With TRANSFORMERS_OFFLINE=1 and HF_HUB_OFFLINE=1, a CPU run used one example and two forwards: prompt “The capital of France is”, target token “ Paris”, and layer-0 MLP-channel-0 ablation. Baseline target probability was 0.03224492073059082; modified probability was 0.03393387421965599; delta was +0.0016889534890651703. Elapsed time was 3432.187 ms. Artifact e25d643f-7294-406b-8aa0-db65b421cde7.alter passed experiment verify.
+
+This is one bounded compatibility smoke test on this checkpoint, not a quality or capability benchmark. It does not verify CUDA execution, browser execution, or all GPT-2 variants.
+
+A second offline CPU run on the same pinned checkpoint used reversible weight masking on `transformer.h.0.mlp.c_fc.weight` (flat index 0, replacement value 0) and logit difference for `Paris` versus `London`. The baseline was 2.7228546142578125, the modified value was 2.7230606079101562, and the delta was +0.00020599365234375; artifact `e85133ed-242f-417d-81fb-af510ba7ff97.alter` passed verification. The model file SHA-256 was unchanged before and after. This single CLI run verifies that operation on this checkpoint; it is not a broad performance or model-quality benchmark. The native suite passed 50 tests, but shared artifact consistency and MCP request mapping still have integration defects under review; consult [execution status](../execution/STATUS.md) before relying on MCP support for these new operations.
+
+## Error handling and artifacts
+
+The engine uses stable error codes for invalid requests, unsupported formats/architectures, resource-limit rejection, backend availability, timeout, and cancellation. The Node CLI maps these errors to nonzero exit statuses and prints structured errors when `--json` is set.
+
+Artifacts are validated by the shared TypeScript contract and by the Python engine validator. The Python verifier checks schema version, ISO date-times, required resource-budget fields, finite bounded probabilities and metrics, metric consistency with measured examples, optional activation captures, and `<experiment ID>.alter` identity. The shared TypeScript validator has active regression follow-up for artifact ID, metric aggregate, and modified-example input matching; see [execution status](../execution/STATUS.md). Artifacts omit local filesystem paths and credentials. Capture summaries are optional and contain shape, dtype, mean, standard deviation, min, max, and L2 norm for baseline and modified activations.

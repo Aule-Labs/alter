@@ -1,0 +1,475 @@
+{
+  "session": "01a2867b-fd92-7c82-9406-d02279f8b595",
+  "updatedAt": "2026-12-18T03:49:38Z",
+  "runtime": {
+    "concurrentAgentSlots": 5,
+    "slotsIncludePrimary": true,
+    "requestedSubagentModel": "gpt-6-luna",
+    "requestedReasoningEffort": "max",
+    "supportedLunaReasoningEfforts": [
+      "low",
+      "medium",
+      "high",
+      "max"
+    ],
+    "xhighListedForLuna": false,
+    "highestListedLunaEffort": "max",
+    "effectiveReasoningObservable": false
+  },
+  "agents": [
+    {
+      "id": "alter-sdk-contracts-initial",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "xhigh",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "SDK and contracts engineer",
+      "task": "Define authoritative shared schemas, types, validation, and minimal SDK foundation.",
+      "ownedFiles": [
+        "packages/shared",
+        "packages/sdk",
+        "tests/contracts"
+      ],
+      "dependencies": [],
+      "startedAt": null,
+      "completedAt": null,
+      "status": "completed",
+      "tests": "Shared and SDK builds passed; 5/5 contract tests passed; Draft 2020-12 schema fixtures validated.",
+      "handoff": "docs/execution/handoffs/alter-sdk.md",
+      "nextAssignment": "None yet"
+    },
+    {
+      "id": "alter-cli",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "CLI and native engine engineer",
+      "task": "Implement safe local inspection, controlled native experiments, CLI, tests, and package verification.",
+      "ownedFiles": [
+        "packages/engine",
+        "packages/cli",
+        "tests/native"
+      ],
+      "dependencies": [
+        "packages/shared"
+      ],
+      "startedAt": null,
+      "completedAt": null,
+      "status": "completed",
+      "tests": "Final direct native rerun 35/35 and CLI suite 4/4 passed; local tiny GPT-2 CPU execution, four interventions, capture, bounded scan, strict artifact validation, timeout and Safetensors adversarial regressions. Separately ran pinned pretrained openai-community/gpt2 on CPU offline and verified the output artifact. Wheel build and npm pack dry run passed.",
+      "handoff": "docs/execution/handoffs/alter-cli.md",
+      "nextAssignment": "Read-only MCP security and load review completed; handoff and Notion synchronized"
+    },
+    {
+      "id": "alter-web",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Landing page and browser workbench engineer",
+      "task": "Implement the landing-page redesign; retain the verified browser workbench behavior, then rebuild and verify production deployment.",
+      "ownedFiles": [
+        "apps/web",
+        "packages/webgpu",
+        "tests/browser"
+      ],
+      "dependencies": [
+        "packages/shared"
+      ],
+      "startedAt": null,
+      "completedAt": null,
+      "status": "component_verified_new_race_followup_pending",
+      "tests": "WebGPU suite 30/30 across four files, WebGPU/web builds, and focused oxlint passed before later audit found two races: overlapping inspections can install stale models; tensor-stat reads can complete after unload. Root is fixing; rerun and redeploy pending.",
+      "handoff": "docs/execution/handoffs/alter-web.md",
+      "nextAssignment": "Root owns the new browser race fixes and final matrix."
+    },
+    {
+      "id": "alter-mcp",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "MCP engineer",
+      "task": "Finish MCP hardening and bridge integration; address independent review findings and verify bounded sessions/jobs.",
+      "ownedFiles": [
+        "services/mcp",
+        "tests/mcp"
+      ],
+      "dependencies": [
+        "packages/shared",
+        "packages/engine"
+      ],
+      "startedAt": null,
+      "completedAt": null,
+      "status": "completed",
+      "tests": "MCP suite 12/12 passed after artifact schema, signed delta, stats, bounded progress, expiry cancellation, child shutdown, aggregate running-job cap, session cleanup and invalidated-bridge exit regressions.",
+      "handoff": "docs/execution/handoffs/alter-mcp.md",
+      "nextAssignment": "None; Render deployment remains deferred"
+    },
+    {
+      "id": "alter-cli-mcp-security-review",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Independent MCP security and load reviewer",
+      "task": "Read-only review of MCP authentication, session ownership, bounded payloads, artifacts, process lifecycle, cancellation, queue limits, and load behavior.",
+      "ownedFiles": [
+        "services/mcp",
+        "tests/mcp"
+      ],
+      "dependencies": [
+        "packages/shared",
+        "packages/engine"
+      ],
+      "startedAt": null,
+      "completedAt": null,
+      "status": "completed",
+      "tests": "Independent final re-audit rebuilt and passed MCP 12/12. No remaining high-severity security or load issue in reviewed scope; residual service limitations are documented.",
+      "handoff": "docs/execution/handoffs/alter-security.md",
+      "nextAssignment": "None"
+    },
+    {
+      "id": "alter-web-browser-execution-followup",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Browser engine and WebGPU reliability follow-up",
+      "task": "Implement bounded local selected-weight execution for a narrow Dense Safetensors graph; correct public links/copy for the private source repository.",
+      "ownedFiles": [
+        "apps/web",
+        "packages/webgpu",
+        "tests/browser"
+      ],
+      "dependencies": [
+        "packages/shared"
+      ],
+      "startedAt": null,
+      "completedAt": null,
+      "status": "completed",
+      "tests": "21 browser tests pass, including parser preflight/count bounds, numerical CPU-reference parity with mocked WebGPU, cancellation, and delayed object-URL cleanup. Selected-file and browser-download UI not manually verified.",
+      "handoff": "docs/execution/handoffs/alter-web-browser-execution.md",
+      "nextAssignment": "None; release deployment verification is tracked separately."
+    },
+    {
+      "id": "alter-final-audit",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Independent integrated implementation auditor",
+      "task": "Review the integrated product against the full prompt acceptance criteria; identify fixable correctness, security, resource, scientific, docs, CI and deployment defects.",
+      "ownedFiles": [],
+      "dependencies": [
+        "all implementation components"
+      ],
+      "startedAt": null,
+      "completedAt": null,
+      "status": "completed",
+      "tests": "Release audit reported stale historical TEST-RESULTS and CONTINUATION wording; docs now label the 02:18, 02:38, 03:11, 03:32, and 03:39 checkpoints by timestamp. A later audit found two browser races after the 03:47 matrix; root owns fixes and rerun.",
+      "handoff": "docs/execution/handoffs/alter-final-audit.md",
+      "nextAssignment": "Security follow-up to close six new contract edge cases; root to complete full matrix."
+    },
+    {
+      "id": "alter-package-install-audit",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "xhigh",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Disposable CLI installation verification",
+      "task": "Pack and locally install the CLI in a disposable project, then verify installed help/version/error behavior without global install or publication.",
+      "ownedFiles": [],
+      "dependencies": [
+        "packages/cli",
+        "packages/engine"
+      ],
+      "startedAt": null,
+      "completedAt": null,
+      "status": "completed",
+      "tests": "Windows local CLI tarball installation passed without global install or publication; help/version and structured invalid-model error verified.",
+      "handoff": "docs/execution/handoffs/alter-package-install-audit.md",
+      "nextAssignment": "None; no package was published."
+    },
+    {
+      "id": "alter-web-initial",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "xhigh",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Landing page and browser workbench engineer",
+      "task": "Initial browser and landing page implementation; successor continues workspace files.",
+      "ownedFiles": [
+        "apps/web",
+        "packages/webgpu",
+        "tests/browser"
+      ],
+      "dependencies": [
+        "packages/shared"
+      ],
+      "status": "interrupted_for_model_update",
+      "tests": "Reported early TS/build failures and no Vitest tests; successor is addressing them.",
+      "handoff": "Agent message relayed to successor.",
+      "nextAssignment": "Replaced by alter-web at requested max effort"
+    },
+    {
+      "id": "alter-cli-initial",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "xhigh",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "CLI and native engine engineer",
+      "task": "Initial native engine and CLI implementation; successor continues workspace files.",
+      "ownedFiles": [
+        "packages/engine",
+        "packages/cli",
+        "tests/native"
+      ],
+      "dependencies": [
+        "packages/shared"
+      ],
+      "status": "interrupted_for_model_update",
+      "tests": "No final test handoff captured before model update.",
+      "handoff": "Existing source state inspected by successor.",
+      "nextAssignment": "Replaced by alter-cli at requested max effort"
+    },
+    {
+      "id": "alter-docs-sync",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Execution docs and Notion synchronization",
+      "task": "Reconcile project status, task board, test results, agent registry, continuation guidance, and existing Notion Alter page to verified implementation state.",
+      "ownedFiles": [
+        "README.md",
+        "docs/architecture/engine.md",
+        "docs/mcp/tools.md",
+        "docs/research/implementation-references.md",
+        "docs/execution/STATUS.md",
+        "docs/execution/TASKS.md",
+        "docs/execution/TEST-RESULTS.md",
+        "docs/execution/agent-status.md",
+        "docs/execution/CONTINUATION.md",
+        "docs/execution/BLOCKERS.md",
+        "docs/execution/agents.json",
+        "docs/execution/handoffs/alter-cli.md",
+        "docs/execution/handoffs/final-audit.md"
+      ],
+      "dependencies": [
+        "integrated test and deployment evidence"
+      ],
+      "startedAt": "2026-12-18T02:11:00Z",
+      "completedAt": null,
+      "status": "in_progress",
+      "tests": "Synced docs and existing Notion checkpoint with the 03:47 integrated matrix and new post-matrix browser race findings. Final consistency and deployment follow-up remain.",
+      "handoff": "",
+      "nextAssignment": "Finish docs and Notion consistency check after root resolves races and reruns."
+    },
+    {
+      "id": "alter-release-audit",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Release acceptance audit",
+      "task": "Check integrated repository release acceptance, secret hygiene, final test evidence, and handoff consistency before source push.",
+      "ownedFiles": [],
+      "dependencies": [
+        "full local integration"
+      ],
+      "startedAt": "2026-12-18T02:11:00Z",
+      "completedAt": null,
+      "status": "completed",
+      "tests": "Release audit completed; identified stale historical test-result/continuation wording. Updated documentation now marks earlier counts and in-progress findings as timestamped historical checkpoints. Source push/CI and redesigned deployment remain open.",
+      "handoff": "",
+      "nextAssignment": "None; root to complete release delivery."
+    },
+    {
+      "id": "alter-static-deploy",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Static-site production refresh",
+      "task": "Copy the final verified static bundle into the production site repo, deploy through the existing Git integration, and verify production routes and assets.",
+      "ownedFiles": [],
+      "dependencies": [
+        "final web build"
+      ],
+      "startedAt": "2026-12-18T02:11:00Z",
+      "completedAt": null,
+      "status": "in_progress",
+      "tests": "Static refresh assigned after final bundle; currently deployed route remains commit a5d3436d2069aa0073e919e30eb178051f80a7e0. New browser races require root fixes, fresh build, and regression matrix before deployment.",
+      "handoff": "",
+      "nextAssignment": "Deploy only after root confirms the post-race build and test matrix, then verify production routes/assets."
+    },
+    {
+      "id": "alter-native-metrics",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Native reversible masking and metric implementation",
+      "task": "Implement reversible weight masking and native logit-difference, cross-entropy, and perplexity outputs with tests.",
+      "ownedFiles": [
+        "packages/engine",
+        "packages/cli",
+        "tests/native"
+      ],
+      "dependencies": [
+        "shared metric contracts"
+      ],
+      "startedAt": "2026-12-18T02:20:00Z",
+      "completedAt": null,
+      "status": "component_verified_integration_pending",
+      "tests": "Native pytest 54/54 passed in 3.80 seconds, including negative tensor-statistics seed regression. Full root checkpoint passed; post-matrix browser-race fixes may require rerun.",
+      "handoff": "",
+      "nextAssignment": "Root to include native and CLI checks in the final integrated matrix."
+    },
+    {
+      "id": "alter-contract-metrics",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Shared experiment metric contracts",
+      "task": "Extend shared types, schemas, validation, and tests for logit-difference, cross-entropy, and perplexity.",
+      "ownedFiles": [
+        "packages/shared",
+        "packages/sdk",
+        "tests/contracts"
+      ],
+      "dependencies": [],
+      "startedAt": "2026-12-18T02:20:00Z",
+      "completedAt": "2026-12-18T02:32:00Z",
+      "status": "completed",
+      "tests": "Contract suite 12/12 passed, including all six additional security edge cases: candidate intervention shape/required metrics, tensor-name length, CE subnormal parity, strict dates, root extras, and nested extras/modelId binding.",
+      "handoff": "",
+      "nextAssignment": "None; contract security cases closed."
+    },
+    {
+      "id": "alter-security-final",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Independent final security review",
+      "task": "Review native/browser parsing, MCP isolation, authentication, and deployment boundaries.",
+      "ownedFiles": [],
+      "dependencies": [
+        "integrated code"
+      ],
+      "startedAt": "2026-12-18T02:20:00Z",
+      "completedAt": "2026-12-18T02:37:00Z",
+      "status": "completed",
+      "tests": "Fixed native bounded config/index reads and browser duplicate-key rejection for headers/config. Targeted native Safetensors 25/25, WebGPU/browser 23/23, WebGPU/web builds, Ruff passed. No high-severity issue. Request-rate limiting remains future hardening before broad hosted MCP use.",
+      "handoff": "docs/execution/handoffs/alter-security-final.md",
+      "nextAssignment": "None; request-rate limiting remains operational follow-up."
+    },
+    {
+      "id": "alter-performance-final",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Bounded performance and resource audit",
+      "task": "Measure bundle size, configured limits, and one pinned pretrained CPU run.",
+      "ownedFiles": [],
+      "dependencies": [
+        "pinned GPT-2 checkpoint"
+      ],
+      "startedAt": "2026-12-18T02:20:00Z",
+      "completedAt": "2026-12-18T02:27:00Z",
+      "status": "completed",
+      "tests": "Pre-redesign apps/web/dist was 320,782 bytes across 11 files. Final redesigned bundle size awaits the clean root verification build. One CPU run sampled 3,823.766 ms engine, 4,814.91 ms CLI wall, and 973,611,008-byte combined working-set peak at 25 ms polling; single-run caveat applies.",
+      "handoff": "docs/execution/handoffs/alter-performance-final.md",
+      "nextAssignment": "None."
+    },
+    {
+      "id": "alter-mcp-metrics",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "MCP metric and weight-masking integration",
+      "task": "Integrate shared/native experiment metric and reversible masking support into MCP schemas, bridge mapping, service behavior, and tests.",
+      "ownedFiles": [
+        "services/mcp",
+        "tests/mcp"
+      ],
+      "dependencies": [
+        "shared metric contracts",
+        "native metrics engine"
+      ],
+      "startedAt": "2026-12-18T02:29:00Z",
+      "completedAt": null,
+      "status": "completed",
+      "tests": "MCP suite 19/19 passed; real pretrained GPT-2 MCP-to-engine E2E exported and CLI verification passed. Full 03:47 matrix passed before the subsequently found browser races.",
+      "handoff": "",
+      "nextAssignment": "None; root to rerun integrated verification after browser fixes as needed."
+    },
+    {
+      "id": "alter_metrics_security_review",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Metrics and MCP completion-binding security follow-up",
+      "task": "Fix and add regression tests for scan negative-token validation, TypeScript artifact aggregate consistency, weight-masking capability reporting, and queued-request/result metric binding.",
+      "ownedFiles": [],
+      "dependencies": [
+        "integrated metric contracts",
+        "MCP bridge implementation"
+      ],
+      "startedAt": null,
+      "completedAt": null,
+      "status": "regressions_and_e2e_passed_followup_open",
+      "tests": "Earlier findings have passing contracts 9/9 and MCP 17/17 regression suites; real pretrained MCP-to-engine E2E passed. A later review identified additional shared artifact-validator and MCP scan-output consistency gaps now assigned to root.",
+      "handoff": "",
+      "nextAssignment": "Root owns the newly identified artifact and scan-output follow-up."
+    },
+    {
+      "id": "alter-testing",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Final verification matrix",
+      "task": "Run root npm tests/build/lint/audit, native pytest, Ruff availability, MCP E2E as needed, and final web bundle-size verification.",
+      "ownedFiles": [],
+      "dependencies": [
+        "final shared/MCP/web patches"
+      ],
+      "startedAt": null,
+      "completedAt": null,
+      "status": "completed_matrix_requires_rerun_after_new_findings",
+      "tests": "03:47 integrated matrix passed: npm test 65/65 (contracts 12, CLI 4, browser 30, MCP 19), build passed, lint exit 0 with one warning, npm audit 0/262, native 54/54, E2E passed, bundle 323,040 bytes/11 files. Two browser races were found afterward; full rerun and new bundle size are pending.",
+      "handoff": "",
+      "nextAssignment": "Root to reassign verification after browser race fixes."
+    },
+    {
+      "id": "alter-security-recheck",
+      "requestedModel": "gpt-6-luna",
+      "requestedReasoningEffort": "max",
+      "effectiveModel": null,
+      "effectiveReasoningEffort": null,
+      "role": "Post-fix contract and security recheck",
+      "task": "Add regression tests for six additional shared-contract edge cases found after the focused artifact validator fixes.",
+      "ownedFiles": [
+        "packages/shared",
+        "tests/contracts"
+      ],
+      "dependencies": [
+        "root artifact validator fixes"
+      ],
+      "startedAt": null,
+      "completedAt": null,
+      "status": "in_progress",
+      "tests": "All six shared-contract edge cases passed in contract 12/12 and MCP 19/19. Root then found two new browser races after the 03:47 matrix: overlapping inspections may install stale models; tensor-stat reads may complete after unload. Security/browser recheck remains active pending fixes and regression run.",
+      "handoff": "",
+      "nextAssignment": "Recheck security/resource implications of both browser race fixes and report disposition to root."
+    }
+  ]
+}

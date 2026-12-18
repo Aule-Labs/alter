@@ -1,0 +1,23 @@
+# Browser resource limits
+
+The browser applies separate caps to selected file size, metadata parsing, executable parameters, host memory estimates, GPU buffers, and work.
+
+| Resource | Default limit | Behavior |
+| --- | ---: | --- |
+| Combined selected model bytes | 3,000,000,000 bytes | Rejects selections above the cap before model data is loaded. |
+| Safetensors headers | 16 MiB per file and 32 MiB combined | Reads each 8-byte prefix first and rejects oversize headers before reading header JSON. |
+| Safetensors shards | 64 files | Rejects larger selections before reading prefixes. |
+| Safetensors tensors | 100,000 entries combined | Rejects larger tensor sets before descriptor expansion for each header. |
+| Dense execution weight and bias tensors | 32 MiB | Larger or unsupported tensor sets remain inspection-only or are rejected for execution. |
+| Estimated browser CPU memory | 1 GiB | Used as a guard estimate; it is not a promise about actual available memory. |
+| Alter-owned GPU allocations | 512 MiB | Allocation tracker rejects requests above the budget and releases buffers after each pass. |
+| Evaluation examples / batch | 8 / 1 | Keeps browser evaluations bounded. |
+| Context length | 128 | Default profile ceiling. |
+| Component scan candidates | 8 | Default profile ceiling. |
+| Forward passes | 16 | Default profile ceiling. |
+| Concurrent experiments | 1 | A second run is rejected while one is active. |
+| Operation duration | 120 seconds | Worker operation is cancelled on timeout. |
+
+Memory estimates account conservatively for weight copies and activation storage, but browsers cannot report all available RAM or VRAM and drivers may allocate opaque internal buffers. The 3 GB file cap is a hard selection limit; CPU/GPU estimates are separate safeguards, not guarantees that a device can execute every file below the cap.
+
+Cancellation stops worker-side loops and releases Alter-owned resources. Already submitted GPU commands may finish before the browser releases their resources.
