@@ -15,7 +15,7 @@ Alter is a local-first workbench for inspecting model weights and measuring how 
 
 The native engine is exercised by synthetic GPT-2 tests and bounded CPU runs on a public, commit-pinned OpenAI GPT-2 checkpoint. A real pretrained weight-masking/logit-difference experiment passed through the MCP SDK, local bridge, Python engine, and artifact verifier. The CLI uses local files and does not download weights automatically. CUDA inference has not been verified; see [execution status](docs/execution/STATUS.md) for remaining release checks.
 
-The final local matrix passed `npm test` 70/70 (contracts 12, CLI 4, browser/WebGPU 35, MCP 19), native pytest 54/54, build, and lint; audit reported zero vulnerabilities. The six shared-contract edge cases and both browser races have test coverage. Source commit `1df9843808284d2f58c963b0f915ce813f5982a8` is pushed to the public repository. GitHub CI run `50222350473` passed both JavaScript and native jobs, including Ruff and all 54 native tests. An earlier run exposed a Linux test-isolation issue; the fix is included in this commit.
+The final local matrix passed `npm test` 70/70 (contracts 12, CLI 4, browser/WebGPU 35, MCP 19), native pytest 54/54, build, and lint; audit reported zero vulnerabilities. The six shared-contract edge cases and both browser races have test coverage. The public repository is current through source commit `14d6f40de9fb731902b70bbe7e41789d058fd6f7`; GitHub CI run `50372408107` passed both JavaScript and native jobs, including Ruff and all 54 native tests.
 
 ## Repository and deployment
 

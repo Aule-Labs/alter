@@ -6,7 +6,7 @@ Updated after the public source and visual refresh. The final local matrix passe
 
 - Workspace: C:\Users\Rangan Balaji\Desktop\Code\Alter AI
 - Local branch: main; origin is https://github.com/Aule-Labs/alter.
-- GitHub visibility is verified public. Source is pushed to `Aule-Labs/alter` main; CI remains required on the latest visual-refresh commit.
+- GitHub visibility is verified public. Source commit `14d6f40de9fb731902b70bbe7e41789d058fd6f7` is pushed to `Aule-Labs/alter` main; CI run `50372408107` passed both jobs.
 - The pretrained GPT-2 checkpoint and generated artifacts remain outside the repository.
 
 ## Component status
@@ -46,7 +46,7 @@ A second offline CPU run used weight-masking on transformer.h.0.mlp.c_fc.weight 
 - Redesigned static route deployed in `TaxCollector23/ranganbalaji` commit `ab2d75e2526d8c7df44f0416776c2d1690a29e9c`. Both Vercel deployments succeeded; live landing, workbench routes, documentation, `llms.txt`, and all seven assets returned HTTP 200.
 - The deployed bundle includes the duplicate-key browser parser fix and public-source links.
 - The deployed browser bundle is 323,443 bytes across 11 files.
-- The Alter source is public at `https://github.com/Aule-Labs/alter`; the latest visual refresh is being verified by CI.
+- The Alter source is public at `https://github.com/Aule-Labs/alter`; the latest visual refresh passed CI run `50372408107`.
 - Render deployment and npm publication are explicitly deferred.
 
 ## Model settings and quota
