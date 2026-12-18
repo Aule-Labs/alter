@@ -46,7 +46,7 @@ export function Landing() {
             Alter<span className="wordmark-period">.</span>
           </a>
           <div className="nav-links">
-            <a href={docsHref}>Docs</a>
+            <a href={docsHref}>Format guide</a>
             <a className="nav-private" href={githubHref} target="_blank" rel="noreferrer">
               Private source
             </a>
@@ -59,13 +59,13 @@ export function Landing() {
         <section className="landing-hero">
           <div className="hero-content">
             <div className="hero-copy">
-              <h1>See what weights do.</h1>
+              <h1>Map the model.<br /><span>Before you run it.</span></h1>
               <p className="hero-description">
-                Inspect local Safetensors or run a configured Dense F32 model with a controlled WebGPU intervention.
+                Read the structure of local weights first. Run only when you choose.
               </p>
               <div className="hero-actions">
-                <a className="button button-primary" href={workbenchHref}>Open workbench</a>
-                <a className="button button-secondary" href={docsHref}>Read the Dense format guide</a>
+                <a className="button button-primary" href={workbenchHref}>Open inspector</a>
+                <a className="button button-secondary" href={docsHref}>View the format</a>
               </div>
               <div className="hero-command">
                 <p className="command-label">Planned CLI install</p>
@@ -80,55 +80,24 @@ export function Landing() {
 
         <section className="landing-capabilities" aria-labelledby="capabilities-title">
           <div className="section-heading">
-            <h2 id="capabilities-title">Inspect, run, compare.</h2>
+            <p className="field-label">THE INSPECTOR</p>
+            <h2 id="capabilities-title">A calmer way to look at weights.</h2>
           </div>
           <div className="capabilities-grid">
             <article className="capability-item">
-              <h3>Inspect local files</h3>
-              <p>Read Safetensors metadata and request bounded statistics for a tensor.</p>
+              <h3>Read the file</h3>
+              <p>Headers, shapes, dtypes, and byte ranges appear immediately.</p>
             </article>
             <article className="capability-item">
-              <h3>Run Dense F32 weights</h3>
-              <p>Load a supported local model from its explicit config and execute it with WebGPU.</p>
+              <h3>Trace the structure</h3>
+              <p>Browse blocks and sample a tensor without loading a graph.</p>
             </article>
             <article className="capability-item">
-              <h3>Compare an intervention</h3>
-              <p>Measure baseline and activation-scaled outputs, then export a JSON record.</p>
+              <h3>Choose to run</h3>
+              <p>WebGPU stays asleep until you turn it on.</p>
             </article>
           </div>
-          <p className="tool-purpose-line">CLI runs supported model experiments locally; Claude MCP sends jobs through a local model bridge.</p>
         </section>
-
-        <section className="landing-how" aria-labelledby="how-title">
-          <div className="section-heading">
-            <h2 id="how-title">How a local run works.</h2>
-          </div>
-          <ol className="landing-steps">
-            <li>
-              <span className="step-number">01</span>
-              <div>
-                <h3>Select local files</h3>
-                <p>Select Safetensors files and a Dense config.</p>
-              </div>
-            </li>
-            <li>
-              <span className="step-number">02</span>
-              <div>
-                <h3>Check the model</h3>
-                <p>Review tensors. Other architectures stay inspection-only.</p>
-              </div>
-            </li>
-            <li>
-              <span className="step-number">03</span>
-              <div>
-                <h3>Run and export</h3>
-                <p>Compare outputs and export a record.</p>
-              </div>
-            </li>
-          </ol>
-          <p className="privacy-boundary">Browser model files stay on your device; MCP sends experiment inputs and results to the service you configure.</p>
-        </section>
-
       </main>
 
       <footer className="site-footer">
@@ -137,10 +106,10 @@ export function Landing() {
         </a>
         <span className="footer-byline">Aule Labs</span>
         <nav className="footer-links" aria-label="Resources">
-          <a href={docsHref}>Dense format guide</a>
-          <a href={cliReadmeHref} target="_blank" rel="noreferrer">CLI setup · collaborators</a>
-          <a href={mcpReadmeHref} target="_blank" rel="noreferrer">Claude MCP setup · collaborators</a>
-          <a href={githubHref} target="_blank" rel="noreferrer">Private repository</a>
+          <a href={docsHref}>Format guide</a>
+          <a href={cliReadmeHref} target="_blank" rel="noreferrer">CLI</a>
+          <a href={mcpReadmeHref} target="_blank" rel="noreferrer">MCP</a>
+          <a href={githubHref} target="_blank" rel="noreferrer">Source</a>
           <a href={`${githubHref}/blob/main/LICENSE`} target="_blank" rel="noreferrer">License</a>
         </nav>
       </footer>

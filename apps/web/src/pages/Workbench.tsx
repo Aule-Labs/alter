@@ -198,6 +198,8 @@ export function Workbench() {
   const runningRequest = useRef<string | null>(null);
   const [workerReady, setWorkerReady] = useState(false);
   const [capabilities, setCapabilities] = useState<Capability | null>(null);
+  const [executionEnabled, setExecutionEnabled] = useState(false);
+  const [checkingGpu, setCheckingGpu] = useState(false);
   const [modelFiles, setModelFiles] = useState<File[]>([]);
   const [manifest, setManifest] = useState<ModelManifest | null>(null);
   const [denseExecution, setDenseExecution] = useState<DenseExecutionInfo | null>(null);
@@ -217,9 +219,6 @@ export function Workbench() {
     clientRef.current = client;
     client.onReady = () => {
       setWorkerReady(true);
-      void client.request({ id: requestId(), type: "GET_CAPABILITIES" }).then((response) => {
-        if (response.type === "CAPABILITIES") setCapabilities(response.capabilities);
-      }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Could not read WebGPU availability."));
     };
     return () => {
       client.dispose();
@@ -350,6 +349,23 @@ export function Workbench() {
     }
   };
 
+  const enableExecution = async () => {
+    if (!clientRef.current || checkingGpu) return;
+    setCheckingGpu(true);
+    setError(null);
+    try {
+      const response = await clientRef.current.request({ id: requestId(), type: "GET_CAPABILITIES" });
+      if (response.type !== "CAPABILITIES") throw new Error("The browser returned an unexpected WebGPU response.");
+      setCapabilities(response.capabilities);
+      setExecutionEnabled(response.capabilities.available);
+      if (!response.capabilities.available) setError(response.capabilities.reason ?? "WebGPU is unavailable.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not check WebGPU availability.");
+    } finally {
+      setCheckingGpu(false);
+    }
+  };
+
   const cancelExperiment = async () => {
     const targetRequestId = runningRequest.current;
     const client = clientRef.current;
@@ -385,23 +401,23 @@ export function Workbench() {
       <header className="workbench-header">
         <a className="wordmark" href="/alter-ai/">Alter<span className="wordmark-period">.</span></a>
         <span className="workbench-divider" />
-        <h1>Workbench</h1>
-        <span className="workbench-local">Local analysis</span>
-        <a className="workbench-docs" href="/alter-ai/dense-safetensors-v1.md">Dense format guide</a>
-        <a className="workbench-github" href="https://github.com/Aule-Labs/alter" target="_blank" rel="noreferrer">Private repository ↗</a>
+        <h1>Model inspector</h1>
+        <span className="workbench-local">Read only</span>
+        <a className="workbench-docs" href="/alter-ai/dense-safetensors-v1.md">Format guide</a>
+        <a className="workbench-github" href="https://github.com/Aule-Labs/alter" target="_blank" rel="noreferrer">Source ↗</a>
       </header>
 
       <div className="workbench-main">
         <aside className="model-rail" aria-label="Model and navigation">
           <div className="rail-heading">
-            <div><p className="field-label">MODEL</p><strong>{manifest?.displayName ?? "No model loaded"}</strong></div>
+            <div><p className="field-label">CURRENT MODEL</p><strong>{manifest?.displayName ?? "Nothing selected"}</strong></div>
             <button className="icon-button" type="button" disabled={busy !== null} onClick={() => filePicker.current?.click()} aria-label="Select local model files">＋</button>
           </div>
           <input ref={filePicker} className="visually-hidden" type="file" multiple accept=".safetensors,.json" onChange={selectModelFiles} aria-label="Select Safetensors model files and optional config" />
           <button className="rail-select" type="button" disabled={busy !== null} onClick={() => filePicker.current?.click()}>
-            {manifest ? "Replace model files" : "Select local model"}
+            {manifest ? "Choose another model" : "Choose model files"}
           </button>
-          <p className="rail-limit">Safetensors · Combined file limit 3.00 GB</p>
+          <p className="rail-limit">Local files · no uploads</p>
 
           {manifest ? (
             <div className="model-tree-wrap">
@@ -412,37 +428,37 @@ export function Workbench() {
               <ArchitectureTree manifest={manifest} {...(selectedTensor ? { selectedTensor: selectedTensor.name } : {})} onSelect={(tensor) => void inspectStats(tensor)} />
             </div>
           ) : (
-            <div className="rail-empty">Select local Safetensors files to inspect tensor metadata. Model contents stay in this browser.</div>
+            <div className="rail-empty">Your model map will appear here.</div>
           )}
 
           <div className="rail-resource">
-            <p className="field-label">RESOURCE PROFILE</p>
+            <p className="field-label">GUARDRAILS</p>
             <dl>
-              <div><dt>Model file cap</dt><dd>3.00 GB</dd></div>
-              <div><dt>Dense execution weights</dt><dd>32 MiB</dd></div>
-              <div><dt>Tracked GPU budget</dt><dd>512 MiB</dd></div>
-              <div><dt>Batch size</dt><dd>1</dd></div>
+              <div><dt>Model files</dt><dd>3.00 GB</dd></div>
+              <div><dt>Execution weights</dt><dd>32 MiB</dd></div>
+              <div><dt>GPU budget</dt><dd>512 MiB</dd></div>
+              <div><dt>Batch</dt><dd>1</dd></div>
             </dl>
           </div>
         </aside>
 
         <main className="workbench-content">
           <div className="workbench-content-head">
-            <div><p className="field-label">MODEL INSPECTION</p><h2>{manifest ? "Architecture and tensors" : "Start with a local model"}</h2></div>
+            <div><p className="field-label">INSPECTION</p><h2>{manifest ? "Architecture and tensors" : "Start with a model"}</h2></div>
             <span className={`capability-label${capabilities?.available ? " is-available" : capabilities ? " is-unavailable" : ""}`}>
-              {capabilities === null ? "Checking WebGPU" : capabilities.available ? "WebGPU available" : "WebGPU unavailable"}
+              {executionEnabled ? capabilities?.available ? "WebGPU ready" : "WebGPU unavailable" : "Inspection mode"}
             </span>
           </div>
 
           {!manifest ? (
             <section className="empty-workspace">
-              <div className="empty-workspace-mark" aria-hidden="true">A</div>
-              <h3>Inspect a model on this device.</h3>
-              <p>Choose local Safetensors files and an optional <code>config.json</code>. Alter validates headers before reading tensor samples. No model is uploaded.</p>
-              <button className="button button-primary" type="button" disabled={busy !== null} onClick={() => filePicker.current?.click()}>Select model files</button>
+              <div className="empty-workspace-mark" aria-hidden="true"><span /><span /><span /></div>
+              <h3>Drop into the structure.</h3>
+              <p>Choose local Safetensors files and an optional <code>config.json</code>. Alter maps the weights in place. Nothing is uploaded or executed.</p>
+              <button className="button button-primary" type="button" disabled={busy !== null} onClick={() => filePicker.current?.click()}>Choose model files</button>
               <div className="empty-supported">
-                <div><span className="field-label">STATIC INSPECTION</span><strong>Safetensors, single or sharded</strong></div>
-                <div><span className="field-label">BROWSER EXECUTION</span><strong>Deterministic Alter Dense fixture</strong></div>
+                <div><span className="field-label">INPUT</span><strong>Safetensors, single or sharded</strong></div>
+                <div><span className="field-label">DEFAULT</span><strong>Read-only inspection</strong></div>
               </div>
             </section>
           ) : (
@@ -465,7 +481,7 @@ export function Workbench() {
           )}
 
           <section className="tensor-section">
-            <div className="section-title-row"><div><p className="field-label">TENSOR INSPECTOR</p><h3>{selectedTensor?.name ?? "Select a tensor"}</h3></div>
+            <div className="section-title-row"><div><p className="field-label">WEIGHT SAMPLE</p><h3>{selectedTensor?.name ?? "Choose a tensor"}</h3></div>
               {selectedTensor && <button className="text-button" type="button" onClick={() => void inspectStats(selectedTensor)}>Sample statistics</button>}
             </div>
             {selectedTensor ? (
@@ -489,24 +505,31 @@ export function Workbench() {
                   </div>
                 ) : <p className="muted-copy">Statistics are calculated on request from at most 32,768 values.</p>}
               </>
-            ) : <p className="muted-copy">Tensor statistics are sampled only after you select a tensor.</p>}
+            ) : <p className="muted-copy">Choose a tensor in the left rail to see its shape and values.</p>}
           </section>
 
           <section className="experiment-section">
-            <div className="section-title-row"><div><p className="field-label">WEBGPU EXECUTION</p><h3>{denseExecution?.displayName ?? "Run the deterministic fixture"}</h3></div><span className="fixture-tag">{denseExecution ? `Local F32 weights · ${denseExecution.layerCount} layers` : "Fixture · 2 layers"}</span></div>
-            <p className="muted-copy">{denseExecution
-              ? `Runs the selected local Safetensors weights for ${denseExecution.displayName}. Only the ${denseExecution.weightBytes.toLocaleString()} bytes mapped by the validated Dense config are loaded for execution.`
-              : manifest
-                ? `Selected Safetensors are inspection-only: ${denseExecutionReason ?? "no supported Dense config was found."} The deterministic fixture remains available.`
-                : "This small included model verifies GPU forward execution and hidden-layer scaling. Select an F32 Safetensors model with the supported Dense config to execute your local weights."}</p>
-            <div className="experiment-controls">
-              <label htmlFor="intervention-scale">Layer 0 activation scale <output htmlFor="intervention-scale">{scale.toFixed(2)}</output></label>
-              <input id="intervention-scale" type="range" min="-1" max="2" step="0.05" value={scale} onChange={(event) => setScale(Number(event.target.value))} />
-              <button className="button button-primary" type="button" disabled={!capabilities?.available || cancelButtonVisible} onClick={() => void runExperiment()}>
-                {busy === "Running WebGPU experiment" ? "Running…" : denseExecution ? "Run selected model" : "Run deterministic fixture"}
+            <div className="section-title-row"><div><p className="field-label">WHEN YOU ARE READY</p><h3>Run an experiment</h3></div></div>
+            <p className="muted-copy">The inspector is idle by default. Turn on WebGPU only when you want to measure an intervention.</p>
+            {!executionEnabled ? (
+              <button className="button button-secondary" type="button" disabled={!workerReady || checkingGpu} onClick={() => void enableExecution()}>
+                {checkingGpu ? "Checking GPU…" : "Turn on WebGPU"}
               </button>
-              {!capabilities?.available && <span className="control-help">WebGPU is required. Static inspection remains available.</span>}
-            </div>
+            ) : <>
+              <div className="section-title-row execution-model-title"><div><h4>{denseExecution?.displayName ?? "Deterministic fixture"}</h4></div><span className="fixture-tag">{denseExecution ? `Local F32 weights · ${denseExecution.layerCount} layers` : "Fixture · 2 layers"}</span></div>
+              <p className="muted-copy">{denseExecution
+                ? `Only ${denseExecution.weightBytes.toLocaleString()} validated weight bytes are loaded for this experiment.`
+                : manifest
+                  ? `Selected files are inspection-only: ${denseExecutionReason ?? "no supported Dense config was found."}`
+                  : "The included fixture is a small model for checking GPU execution and activation scaling."}</p>
+              <div className="experiment-controls">
+                <label htmlFor="intervention-scale">Layer 0 activation scale <output htmlFor="intervention-scale">{scale.toFixed(2)}</output></label>
+                <input id="intervention-scale" type="range" min="-1" max="2" step="0.05" value={scale} onChange={(event) => setScale(Number(event.target.value))} />
+                <button className="button button-primary" type="button" disabled={!capabilities?.available || cancelButtonVisible} onClick={() => void runExperiment()}>
+                  {busy === "Running WebGPU experiment" ? "Running…" : denseExecution ? "Run selected model" : "Run deterministic fixture"}
+                </button>
+              </div>
+            </>}
             {busy && <div className="operation-status" role="status"><span>{progress ?? busy}</span>{cancelButtonVisible && <button className="text-button" type="button" onClick={() => void cancelExperiment()}>Cancel</button>}</div>}
             {result && (
               <div className="result-panel" aria-live="polite">
@@ -519,7 +542,7 @@ export function Workbench() {
           </section>
 
           <section className="history-section">
-            <div className="section-title-row"><div><p className="field-label">LOCAL HISTORY</p><h3>Recent experiments</h3></div>
+            <div className="section-title-row"><div><p className="field-label">YOUR RECORDS</p><h3>Recent experiments</h3></div>
               <div className="history-actions"><button className="text-button" type="button" onClick={() => importPicker.current?.click()}>Import JSON</button><input ref={importPicker} type="file" accept="application/json,.json" className="visually-hidden" onChange={importArtifact} aria-label="Import experiment artifact" />{history.length > 0 && <button className="text-button" type="button" onClick={() => { setHistory([]); setHistoryNotice("Local experiment history cleared."); }}>Clear</button>}</div>
             </div>
             {history.length === 0 ? <p className="muted-copy">Completed results are stored in this browser only. Exported artifacts include config and weight fingerprints, not model weights.</p> : (
