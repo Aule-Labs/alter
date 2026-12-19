@@ -11,10 +11,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any, Literal
+from types import TracebackType
+from typing import Any, Literal, Self
 
 from .errors import EngineError
-
 
 ActivationLocation = Literal["resid_pre", "resid_post", "attn_out", "mlp_out", "mlp_intermediate"]
 SUPPORTED_LOCATIONS: tuple[ActivationLocation, ...] = (
@@ -254,7 +254,7 @@ class ActivationCaptureSession:
         self._captured_elements += element_count
         return captured
 
-    def install(self) -> "ActivationCaptureSession":
+    def install(self) -> ActivationCaptureSession:
         if self._closed:
             raise _fail("INVALID_REQUEST", "Activation capture session is closed.")
         if self._handles:
@@ -289,10 +289,15 @@ class ActivationCaptureSession:
         self._handles.clear()
         self._closed = True
 
-    def __enter__(self) -> "ActivationCaptureSession":
+    def __enter__(self) -> Self:
         return self.install()
 
-    def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> None:
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc: BaseException | None,
+        _tb: TracebackType | None,
+    ) -> None:
         self.close()
 
 
@@ -330,7 +335,7 @@ class ActivationPatchSession:
             )
         self.reference = reference[:, list(self.spec.source_positions), :].detach().to(device="cpu").clone()
 
-    def install(self) -> "ActivationPatchSession":
+    def install(self) -> ActivationPatchSession:
         if self._closed:
             raise _fail("INVALID_REQUEST", "Activation patch session is closed.")
         if self._handles:
@@ -371,20 +376,25 @@ class ActivationPatchSession:
         self._handles.clear()
         self._closed = True
 
-    def __enter__(self) -> "ActivationPatchSession":
+    def __enter__(self) -> Self:
         return self.install()
 
-    def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> None:
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc: BaseException | None,
+        _tb: TracebackType | None,
+    ) -> None:
         self.close()
 
 
 __all__ = [
+    "SUPPORTED_LOCATIONS",
     "ActivationCaptureSession",
     "ActivationLocation",
     "ActivationPatchSession",
     "ActivationPatchSpec",
     "ActivationSpec",
-    "SUPPORTED_LOCATIONS",
     "coerce_activation_spec",
     "coerce_patch_spec",
 ]

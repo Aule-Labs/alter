@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from alter_engine.adapters import capabilities_for_architecture, normalize_architecture, supported_operations
+from alter_engine.adapters import (
+    capabilities_for_architecture,
+    normalize_architecture,
+    supported_operations,
+)
 
 
 def test_architecture_aliases_are_conservative_and_stable() -> None:

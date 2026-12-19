@@ -3,10 +3,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from alter_engine.errors import EngineError
-from alter_engine.interpretability import ActivationCaptureSession, ActivationPatchSession
-
+from alter_engine.interpretability import (
+    ActivationCaptureSession,
+    ActivationPatchSession,
+)
 
 torch = pytest.importorskip("torch")
 
@@ -107,9 +108,8 @@ def test_capture_checks_actual_batch_size_and_sequence_limit() -> None:
         torch,
         max_elements=3,
         max_sequence_tokens=2,
-    ) as session:
-        with pytest.raises(EngineError) as batch_budget:
-            model(torch.zeros((2, 2, 3)))
+    ) as session, pytest.raises(EngineError) as batch_budget:
+        model(torch.zeros((2, 2, 3)))
     assert batch_budget.value.code == "MEMORY_BUDGET_EXCEEDED"
     assert session.values == [[]]
 
@@ -119,9 +119,8 @@ def test_capture_checks_actual_batch_size_and_sequence_limit() -> None:
         torch,
         max_elements=100,
         max_sequence_tokens=2,
-    ) as session:
-        with pytest.raises(EngineError) as sequence_limit:
-            model(torch.zeros((1, 3, 3)))
+    ) as session, pytest.raises(EngineError) as sequence_limit:
+        model(torch.zeros((1, 3, 3)))
     assert sequence_limit.value.code == "MEMORY_BUDGET_EXCEEDED"
     assert session.values == [[]]
 
@@ -154,9 +153,11 @@ def test_capture_rejects_unsupported_location_and_out_of_range_position() -> Non
         ActivationCaptureSession(model, [{"layer": 0, "location": "qkv"}], torch)
     assert unsupported.value.code == "OPERATION_UNSUPPORTED"
 
-    with ActivationCaptureSession(model, [{"layer": 0, "location": "mlp_out", "tokenPositions": [2]}], torch) as session:
-        with pytest.raises(EngineError) as out_of_range:
-            model(torch.zeros((1, 2, 3)))
+    with (
+        ActivationCaptureSession(model, [{"layer": 0, "location": "mlp_out", "tokenPositions": [2]}], torch) as session,
+        pytest.raises(EngineError) as out_of_range,
+    ):
+        model(torch.zeros((1, 2, 3)))
     assert out_of_range.value.code == "INVALID_REQUEST"
     assert session.values == [[]]
 
