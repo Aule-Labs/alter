@@ -183,6 +183,62 @@ export interface ActivationPatchSpec {
   destinationPositions: number[];
 }
 
+export interface DatasetExperimentExample {
+  id: string;
+  baseline: number;
+  modified: number;
+  delta: number;
+  executionTimeMs: number;
+  metric: EvaluationMetric;
+  metadata?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface DatasetExperimentFailure {
+  id: string;
+  code: string;
+  message: string;
+}
+
+export interface DatasetExperimentAggregate {
+  baselineMean: number | null;
+  modifiedMean: number | null;
+  deltaMean: number | null;
+  baselineMedian: number | null;
+  modifiedMedian: number | null;
+  deltaMedian: number | null;
+  deltaPopulationStdDev: number | null;
+  meanAbsoluteDelta: number | null;
+  bootstrap95Ci?: {
+    samples: number;
+    seed: number;
+    lower: number;
+    upper: number;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+/** Versioned summary emitted by `experiment dataset`; aggregates use completed examples only. */
+export interface DatasetExperimentResult {
+  schemaVersion: SchemaVersion;
+  operation: "dataset-experiment";
+  experimentId: string;
+  status: "completed" | "partial" | "failed";
+  modelId: string;
+  metric: EvaluationMetric;
+  intervention: Record<string, unknown>;
+  exampleCount: number;
+  completedCount: number;
+  failedCount: number;
+  examples: DatasetExperimentExample[];
+  failedExamples: DatasetExperimentFailure[];
+  aggregate: DatasetExperimentAggregate;
+  warnings: string[];
+  limitations: string[];
+  elapsedMs: number;
+}
+
 /** Versioned result emitted by `experiment patch`; separate from v1 baseline/modified artifacts. */
 export interface ActivationPatchResult {
   schemaVersion: SchemaVersion;

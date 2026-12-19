@@ -23,11 +23,25 @@ py -3 -m pytest tests/native -q
 py -3 -m alter_engine.cli doctor --json
 ```
 
-The CLI package can be inspected without publishing:
+Build and inspect local distributions without publishing:
 
 ```sh
 npm pack --dry-run -w @aule-labs/alter
+python -m build --wheel --sdist packages/engine
 ```
+
+Install the built Python wheel in a clean environment without installing the
+large inference extras, then check the console entry point and inspection path:
+
+```sh
+python -m venv .venv-package-check
+.venv-package-check/bin/python -m pip install --no-deps packages/engine/dist/alter_engine-*.whl
+.venv-package-check/bin/alter-engine --help
+.venv-package-check/bin/alter-engine model inspect <local-model-directory> --json
+```
+
+On Windows, use `.venv-package-check\Scripts\python.exe` and
+`.venv-package-check\Scripts\alter-engine.exe`.
 
 ## Evidence to record
 

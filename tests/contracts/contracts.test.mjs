@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import Ajv2020 from "ajv/dist/2020.js";
 import {
   validateExperimentArtifact,
   validateActivationPatchResult,
+  validateDatasetExperimentResult,
   validateExperimentResult,
   validateExperimentSpec,
   validateModelManifest,
@@ -79,6 +81,136 @@ test("activation patch result validates its explicit alignment and metric rows",
   assert.equal(validateActivationPatchResult(result).valid, true);
   result.patch.destinationPositions = [2, 3];
   assert.equal(validateActivationPatchResult(result).valid, false);
+});
+
+test("dataset result type, runtime validator, and v1 JSON Schema agree on valid outcomes", async () => {
+  const schema = JSON.parse(await readFile(new URL("../../packages/shared/schemas/dataset-experiment-result.v1.schema.json", import.meta.url), "utf8"));
+  const validateSchema = new Ajv2020({ allErrors: true }).compile(schema);
+  const result = {
+    schemaVersion: "1.0",
+    operation: "dataset-experiment",
+    experimentId: "dataset-001",
+    status: "completed",
+    modelId: "local-gpt2",
+    metric: "target-token-probability",
+    intervention: { kind: "attention-head-ablation", layer: 0, head: 1 },
+    exampleCount: 2,
+    completedCount: 2,
+    failedCount: 0,
+    examples: [
+      { id: "case-a", baseline: 1, modified: 2, delta: 1, executionTimeMs: 2.5, metric: "target-token-probability" },
+      { id: "case-b", baseline: 2, modified: 2, delta: 0, executionTimeMs: 3, metric: "target-token-probability", metadata: { template: "t2" } },
+    ],
+    failedExamples: [],
+    aggregate: {
+      baselineMean: 1.5,
+      modifiedMean: 2,
+      deltaMean: 0.5,
+      baselineMedian: 1.5,
+      modifiedMedian: 2,
+      deltaMedian: 0.5,
+      deltaPopulationStdDev: 0.5,
+      meanAbsoluteDelta: 0.5,
+      bootstrap95Ci: { samples: 100, seed: 17, lower: 0, upper: 1 },
+    },
+    warnings: [],
+    limitations: ["Aggregate effects are conditional on this dataset."],
+    elapsedMs: 8,
+  };
+  assert.equal(validateSchema(result), true);
+  assert.equal(validateDatasetExperimentResult(result).valid, true);
+
+  const partial = structuredClone(result);
+  partial.status = "partial";
+  partial.exampleCount = 3;
+  partial.failedCount = 1;
+  partial.failedExamples = [{ id: "case-c", code: "INVALID_REQUEST", message: "Invalid target token." }];
+  assert.equal(validateSchema(partial), true);
+  assert.equal(validateDatasetExperimentResult(partial).valid, true);
+
+  const failed = structuredClone(result);
+  failed.status = "failed";
+  failed.exampleCount = 1;
+  failed.completedCount = 0;
+  failed.failedCount = 1;
+  failed.examples = [];
+  failed.failedExamples = [{ id: "case-a", code: "INVALID_REQUEST", message: "Invalid target token." }];
+  failed.aggregate = {
+    baselineMean: null,
+    modifiedMean: null,
+    deltaMean: null,
+    baselineMedian: null,
+    modifiedMedian: null,
+    deltaMedian: null,
+    deltaPopulationStdDev: null,
+    meanAbsoluteDelta: null,
+  };
+  assert.equal(validateSchema(failed), true);
+  assert.equal(validateDatasetExperimentResult(failed).valid, true);
+});
+
+test("dataset result validator rejects inconsistent counts, deltas, and malformed failures", async () => {
+  const schema = JSON.parse(await readFile(new URL("../../packages/shared/schemas/dataset-experiment-result.v1.schema.json", import.meta.url), "utf8"));
+  const validateSchema = new Ajv2020({ allErrors: true }).compile(schema);
+  const result = {
+    schemaVersion: "1.0",
+    operation: "dataset-experiment",
+    experimentId: "dataset-invalid-001",
+    status: "partial",
+    modelId: "local-gpt2",
+    metric: "logit-difference",
+    intervention: { kind: "attention-head-ablation", layer: 0, head: 1 },
+    exampleCount: 2,
+    completedCount: 1,
+    failedCount: 1,
+    examples: [{ id: "case-a", baseline: 0.25, modified: 0.5, delta: 0.25, executionTimeMs: 2, metric: "logit-difference" }],
+    failedExamples: [{ id: "case-b", code: "INVALID_REQUEST", message: "Invalid alternative token." }],
+    aggregate: {
+      baselineMean: 0.25,
+      modifiedMean: 0.5,
+      deltaMean: 0.25,
+      baselineMedian: 0.25,
+      modifiedMedian: 0.5,
+      deltaMedian: 0.25,
+      deltaPopulationStdDev: 0,
+      meanAbsoluteDelta: 0.25,
+    },
+    warnings: [],
+    limitations: [],
+    elapsedMs: 3,
+  };
+  assert.equal(validateSchema(result), true);
+  assert.equal(validateDatasetExperimentResult(result).valid, true);
+
+  const countMismatch = structuredClone(result);
+  countMismatch.exampleCount = 3;
+  // JSON Schema cannot relate scalar counts to array lengths; the runtime validator enforces this arithmetic invariant.
+  assert.equal(validateSchema(countMismatch), true);
+  assert.equal(validateDatasetExperimentResult(countMismatch).valid, false);
+  const rowCountMismatch = structuredClone(result);
+  rowCountMismatch.completedCount = 0;
+  assert.equal(validateDatasetExperimentResult(rowCountMismatch).valid, false);
+  const failureCountMismatch = structuredClone(result);
+  failureCountMismatch.failedCount = 0;
+  assert.equal(validateDatasetExperimentResult(failureCountMismatch).valid, false);
+  const deltaMismatch = structuredClone(result);
+  deltaMismatch.examples[0].delta = 9;
+  assert.equal(validateDatasetExperimentResult(deltaMismatch).valid, false);
+  const aggregateMismatch = structuredClone(result);
+  aggregateMismatch.aggregate.deltaMean = 9;
+  assert.equal(validateDatasetExperimentResult(aggregateMismatch).valid, false);
+  const malformedFailure = structuredClone(result);
+  malformedFailure.failedExamples[0].unexpected = true;
+  assert.equal(validateSchema(malformedFailure), false);
+  assert.equal(validateDatasetExperimentResult(malformedFailure).valid, false);
+  const missingFailureMessage = structuredClone(result);
+  delete missingFailureMessage.failedExamples[0].message;
+  assert.equal(validateSchema(missingFailureMessage), false);
+  assert.equal(validateDatasetExperimentResult(missingFailureMessage).valid, false);
+  const wrongStatus = structuredClone(result);
+  wrongStatus.status = "completed";
+  assert.equal(validateSchema(wrongStatus), false);
+  assert.equal(validateDatasetExperimentResult(wrongStatus).valid, false);
 });
 
 test("golden result and artifact validate through shared and SDK APIs", async () => {

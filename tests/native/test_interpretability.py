@@ -80,6 +80,73 @@ def test_capture_budget_is_checked_before_hooks_are_installed() -> None:
     assert not model.transformer.h[0]._forward_hooks
 
 
+def test_capture_checks_runtime_batch_and_total_captured_elements() -> None:
+    model = _FakeGpt2()
+    session = ActivationCaptureSession(
+        model,
+        [{"layer": 0, "location": "mlp_out", "tokenPositions": [0]}],
+        torch,
+        max_elements=3,
+        max_sequence_tokens=2,
+    )
+    with session:
+        model(torch.zeros((1, 2, 3)))
+        with pytest.raises(EngineError) as over_budget:
+            model(torch.zeros((1, 2, 3)))
+
+    assert over_budget.value.code == "MEMORY_BUDGET_EXCEEDED"
+    assert len(session.values[0]) == 1
+    assert not model.transformer.h[0].mlp._forward_hooks
+
+
+def test_capture_checks_actual_batch_size_and_sequence_limit() -> None:
+    model = _FakeGpt2()
+    with ActivationCaptureSession(
+        model,
+        [{"layer": 0, "location": "mlp_out", "tokenPositions": [0]}],
+        torch,
+        max_elements=3,
+        max_sequence_tokens=2,
+    ) as session:
+        with pytest.raises(EngineError) as batch_budget:
+            model(torch.zeros((2, 2, 3)))
+    assert batch_budget.value.code == "MEMORY_BUDGET_EXCEEDED"
+    assert session.values == [[]]
+
+    with ActivationCaptureSession(
+        model,
+        [{"layer": 0, "location": "mlp_out", "tokenPositions": [0]}],
+        torch,
+        max_elements=100,
+        max_sequence_tokens=2,
+    ) as session:
+        with pytest.raises(EngineError) as sequence_limit:
+            model(torch.zeros((1, 3, 3)))
+    assert sequence_limit.value.code == "MEMORY_BUDGET_EXCEEDED"
+    assert session.values == [[]]
+
+
+def test_capture_install_is_idempotent_and_pre_resolves_all_modules() -> None:
+    model = _FakeGpt2()
+    session = ActivationCaptureSession(model, [{"layer": 0, "location": "resid_pre"}], torch)
+    session.install()
+    session.install()
+    assert len(model.transformer.h[0]._forward_pre_hooks) == 1
+    session.close()
+
+    del model.transformer.h[0].mlp
+    with pytest.raises(EngineError):
+        ActivationCaptureSession(
+            model,
+            [
+                {"layer": 0, "location": "resid_pre"},
+                {"layer": 0, "location": "mlp_out"},
+            ],
+            torch,
+        ).install()
+    assert not model.transformer.h[0]._forward_pre_hooks
+
+
 def test_capture_rejects_unsupported_location_and_out_of_range_position() -> None:
     model = _FakeGpt2()
 
@@ -145,6 +212,29 @@ def test_patch_rejects_mismatched_positions_and_dimensions() -> None:
             torch,
         )
     assert source_range.value.code == "INVALID_REQUEST"
+
+
+def test_patch_checks_reference_budget_before_copying_selected_positions() -> None:
+    model = _FakeGpt2()
+    reference = torch.zeros((1, 100, 3))
+    with pytest.raises(EngineError) as over_budget:
+        ActivationPatchSession(
+            model,
+            {"layer": 0, "location": "mlp_out", "sourcePositions": [50], "destinationPositions": [0]},
+            reference,
+            torch,
+            max_elements=2,
+        )
+    assert over_budget.value.code == "MEMORY_BUDGET_EXCEEDED"
+
+    session = ActivationPatchSession(
+        model,
+        {"layer": 0, "location": "mlp_out", "sourcePositions": [50], "destinationPositions": [0]},
+        reference,
+        torch,
+        max_elements=3,
+    )
+    assert session.reference.shape == (1, 1, 3)
 
 
 def test_patch_hook_is_removed_when_forward_raises() -> None:

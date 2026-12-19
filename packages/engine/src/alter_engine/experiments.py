@@ -32,6 +32,7 @@ DEFAULT_BUDGET = {
     "maxOperationMs": 30 * 60 * 1000,
     "maxConcurrentExperiments": 1,
 }
+MAX_SAFE_INTEGER = (1 << 53) - 1
 
 
 def _budget(spec: dict[str, Any]) -> dict[str, int]:
@@ -607,12 +608,15 @@ def run_activation_patch(
     if not isinstance(spec, dict):
         raise _fail("INVALID_REQUEST", "Activation patch specification must be an object.")
     budget = _budget(spec)
+    check_limits = _make_limit_check(started, budget, cancel_event)
+    check_limits()
     if budget["maxForwardPasses"] < 3:
         raise _fail("MEMORY_BUDGET_EXCEEDED", "Activation patching requires three forward passes.", requiredForwardPasses=3, maxForwardPasses=budget["maxForwardPasses"])
     model_path = model_path or spec.get("modelPath")
     if not isinstance(model_path, str) or not model_path:
         raise _fail("INVALID_REQUEST", "modelPath is required by the native engine.")
     manifest = inspect_model(model_path, max_model_bytes=budget["maxModelBytes"])
+    check_limits()
     if manifest.get("architecture") != "gpt2":
         raise _fail("MODEL_ARCHITECTURE_UNSUPPORTED", "Activation patching currently supports GPT-2 compatible models only.", architecture=manifest["architecture"])
     estimated_cpu = manifest["totalFileBytes"] * 3
@@ -655,6 +659,7 @@ def run_activation_patch(
         from transformers import AutoModelForCausalLM, AutoTokenizer
     except ImportError as exc:
         raise _fail("BACKEND_UNAVAILABLE", "Native execution needs the `alter-engine[native]` dependencies (PyTorch, Transformers, and Safetensors).") from exc
+    check_limits()
     if device_name == "cuda":
         if not torch.cuda.is_available():
             raise _fail("BACKEND_UNAVAILABLE", "CUDA was requested, but PyTorch cannot use a CUDA device.")
@@ -667,30 +672,48 @@ def run_activation_patch(
     model_dir = str(Path(model_path).expanduser())
     try:
         tokenizer = AutoTokenizer.from_pretrained(model_dir, local_files_only=True, trust_remote_code=False)
+        check_limits()
         model = AutoModelForCausalLM.from_pretrained(model_dir, local_files_only=True, trust_remote_code=False, use_safetensors=True, attn_implementation="eager")
     except Exception as exc:
+        check_limits()
         raise _fail("MODEL_INVALID", "Could not load this local GPT-2 model and tokenizer with remote code disabled.", reason=str(exc)) from exc
+    check_limits()
     model.to(device)
     model.eval()
+    check_limits()
     target_id, _ = _resolve_target(target_spec, tokenizer, model.config.vocab_size)
+    check_limits()
     negative_id = None
     if metric == "logit-difference":
         negative_spec = {"targetTokenId": evaluation["negativeTokenId"]} if has_negative_id else {"targetText": evaluation["negativeTokenText"]}
         negative_id, _ = _resolve_target(negative_spec, tokenizer, model.config.vocab_size)
+        check_limits()
     reference_encoded = _tokenize_example(tokenizer, reference["inputText"], budget, model)
+    check_limits()
     comparison_encoded = _tokenize_example(tokenizer, comparison["inputText"], budget, model)
-    capture_spec = {"layer": patch_spec["layer"], "location": patch_spec["location"]}
-    _check_cancel(cancel_event)
-    with ActivationCaptureSession(model, [capture_spec], torch, max_elements=1_000_000, max_sequence_tokens=budget["maxContextTokens"]) as capture:
+    check_limits()
+    capture_spec = {
+        "layer": patch_spec["layer"],
+        "location": patch_spec["location"],
+        "tokenPositions": patch_spec["sourcePositions"],
+    }
+    capture_element_limit = min(1_000_000, max(1, budget["maxCpuBytes"] // 4))
+    check_limits()
+    with ActivationCaptureSession(model, [capture_spec], torch, max_elements=capture_element_limit, max_sequence_tokens=budget["maxContextTokens"]) as capture:
         reference_row = _evaluate_example(model, tokenizer, reference["inputText"], target_id, device, torch, reference_encoded, metric=metric, negative_token_id=negative_id)
+        check_limits()
     if not capture.values[0]:
         raise _fail("INTERNAL_ERROR", "Reference activation capture produced no value.")
     reference_activation = capture.values[0][0]
-    _check_cancel(cancel_event)
+    check_limits()
     comparison_row = _evaluate_example(model, tokenizer, comparison["inputText"], target_id, device, torch, comparison_encoded, metric=metric, negative_token_id=negative_id)
-    _check_cancel(cancel_event)
-    with ActivationPatchSession(model, patch_spec, reference_activation, torch):
+    check_limits()
+    # Capture already selected the source positions to avoid retaining a full
+    # sequence. The patch session therefore indexes the compact [0..N) view.
+    compact_patch_spec = patch_spec | {"sourcePositions": list(range(len(patch_spec["sourcePositions"])))}
+    with ActivationPatchSession(model, compact_patch_spec, reference_activation, torch, max_elements=capture_element_limit):
         patched_row = _evaluate_example(model, tokenizer, comparison["inputText"], target_id, device, torch, comparison_encoded, metric=metric, negative_token_id=negative_id)
+        check_limits()
     reference_value = _metric_row_value(reference_row, metric)
     comparison_value = _metric_row_value(comparison_row, metric)
     patched_value = _metric_row_value(patched_row, metric)
@@ -706,8 +729,9 @@ def run_activation_patch(
         metrics["normalizedRecovery"] = (patched_value - comparison_value) / denominator
     else:
         warnings.append("normalizedRecovery was omitted because the reference/comparison metric difference is at or below 1e-12.")
+    check_limits()
     elapsed_ms = round((time.monotonic() - started) * 1000, 3)
-    return {
+    result = {
         "schemaVersion": str(spec.get("schemaVersion", "1.0")),
         "operation": "activation-patching",
         "experimentId": spec.get("experimentId") or str(uuid.uuid4()),
@@ -727,6 +751,9 @@ def run_activation_patch(
         ],
         "elapsedMs": elapsed_ms,
     }
+    check_limits()
+    result["elapsedMs"] = round((time.monotonic() - started) * 1000, 3)
+    return result
 
 
 def _make_limit_check(started: float, budget: dict[str, int], cancel_event: threading.Event | None) -> Callable[[], None]:
@@ -891,6 +918,8 @@ def run_dataset_experiment(
     if not isinstance(request, dict):
         raise _fail("INVALID_REQUEST", "Dataset experiment request must be an object.")
     budget = _budget(request)
+    check_limits = _make_limit_check(started, budget, cancel_event)
+    check_limits()
     dataset = request.get("dataset")
     evaluation_config = request.get("evaluation")
     intervention = request.get("intervention")
@@ -907,17 +936,28 @@ def run_dataset_experiment(
     seed = evaluation_config.get("seed", 0)
     if type(bootstrap_samples) is not int or bootstrap_samples < 0 or bootstrap_samples > 10_000:
         raise _fail("INVALID_REQUEST", "bootstrapSamples must be an integer between 0 and 10000.")
-    if type(seed) is not int:
-        raise _fail("INVALID_REQUEST", "seed must be an integer.")
+    if type(seed) is not int or not -MAX_SAFE_INTEGER <= seed <= MAX_SAFE_INTEGER:
+        raise _fail("INVALID_REQUEST", "seed must be a safe integer between -9007199254740991 and 9007199254740991.")
     if budget["maxForwardPasses"] < len(dataset) * 2:
         raise _fail("MEMORY_BUDGET_EXCEEDED", "Dataset experiment exceeds maxForwardPasses.", requiredForwardPasses=len(dataset) * 2, maxForwardPasses=budget["maxForwardPasses"])
+    row_ids: list[str] = []
+    seen_ids: set[str] = set()
+    for index, row in enumerate(dataset):
+        if isinstance(row, dict) and "id" in row:
+            row_id = row["id"]
+            if not isinstance(row_id, str) or not row_id.strip():
+                raise _fail("INVALID_REQUEST", "Dataset row id must be a non-empty string when provided.", exampleIndex=index)
+        else:
+            row_id = str(index)
+        if row_id in seen_ids:
+            raise _fail("INVALID_REQUEST", "Dataset row ids must be unique.", exampleId=row_id)
+        seen_ids.add(row_id)
+        row_ids.append(row_id)
     completed: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
     for index, row in enumerate(dataset):
-        _check_cancel(cancel_event)
-        if (time.monotonic() - started) * 1000 > budget["maxOperationMs"]:
-            raise _fail("EXPERIMENT_TIMEOUT", "Dataset experiment exceeded maxOperationMs.")
-        row_id = row.get("id", str(index)) if isinstance(row, dict) else str(index)
+        check_limits()
+        row_id = row_ids[index]
         try:
             if not isinstance(row, dict) or not isinstance(row.get("prompt"), str) or not row["prompt"]:
                 raise _fail("INVALID_REQUEST", "Each dataset row requires a non-empty prompt.", exampleId=str(row_id))
@@ -927,6 +967,8 @@ def run_dataset_experiment(
             negative = row.get("alternative", row.get("negativeTokenText", evaluation_config.get("negativeTokenText")))
             if metric == "logit-difference" and (not isinstance(negative, str) or not negative):
                 raise _fail("INVALID_REQUEST", "Each logit-difference row requires an alternative token.", exampleId=str(row_id))
+            if "metadata" in row and not isinstance(row["metadata"], dict):
+                raise _fail("INVALID_REQUEST", "Dataset metadata must be an object when provided.", exampleId=row_id)
             evaluation = {"metric": metric, "examples": [{"inputText": row["prompt"], "targetText": target}]}
             if metric == "logit-difference":
                 evaluation["negativeTokenText"] = negative
@@ -937,9 +979,13 @@ def run_dataset_experiment(
                 "backend": request.get("backend", "pytorch-cpu"),
                 "evaluation": evaluation,
                 "interventions": [intervention],
-                "resourceBudget": budget | {"maxForwardPasses": 2},
+                "resourceBudget": budget | {
+                    "maxForwardPasses": 2,
+                    "maxOperationMs": max(1, budget["maxOperationMs"] - int((time.monotonic() - started) * 1000)),
+                },
             }
             result = run_experiment(child_spec, model_path=model_path, device_name=device_name, cancel_event=cancel_event)
+            check_limits()
             baseline_value = float(result["baseline"]["value"])
             modified_value = float(result["modified"]["value"])
             completed.append({
@@ -949,7 +995,7 @@ def run_dataset_experiment(
                 "delta": modified_value - baseline_value,
                 "executionTimeMs": result.get("elapsedMs", 0),
                 "metric": metric,
-                **({"metadata": row["metadata"]} if "metadata" in row and isinstance(row["metadata"], dict) else {}),
+                **({"metadata": row["metadata"]} if "metadata" in row else {}),
             })
         except EngineError as exc:
             if exc.code in {"EXPERIMENT_CANCELLED", "EXPERIMENT_TIMEOUT"}:
@@ -983,7 +1029,8 @@ def run_dataset_experiment(
             "lower": means[max(0, int(0.025 * bootstrap_samples) - 1)],
             "upper": means[min(len(means) - 1, int(0.975 * bootstrap_samples))],
         }
-    return {
+    check_limits()
+    result = {
         "schemaVersion": str(request.get("schemaVersion", "1.0")),
         "operation": "dataset-experiment",
         "experimentId": request.get("experimentId") or str(uuid.uuid4()),
@@ -1005,6 +1052,10 @@ def run_dataset_experiment(
         ],
         "elapsedMs": round((time.monotonic() - started) * 1000, 3),
     }
+    check_limits()
+    result["elapsedMs"] = round((time.monotonic() - started) * 1000, 3)
+    check_limits()
+    return result
 
 
 def _candidate_id(candidate: Any) -> str:

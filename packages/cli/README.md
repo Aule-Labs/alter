@@ -9,7 +9,7 @@ From the repository root, install the engine in the Python environment used by t
 py -3 -m pip install -e "packages/engine[native]"
 # macOS/Linux:
 python3 -m pip install -e "packages/engine[native]"
-npm install
+npm ci
 node packages/cli/bin/alter.js --help
 ```
 

@@ -2,6 +2,7 @@ import {
   ALTER_SCHEMA_VERSION,
   type EngineErrorCode,
   type ActivationPatchResult,
+  type DatasetExperimentResult,
   type EvaluationSpec,
   type ExperimentArtifact,
   type ExperimentResult,
@@ -387,6 +388,149 @@ export function validateActivationPatchResult(input: unknown): ValidationResult<
     if (input.patched.inputText !== input.comparison.inputText) add(errors, "$.patched.inputText", "must match the comparison input");
   }
   return errors.length ? { valid: false, errors } : { valid: true, value: input as unknown as ActivationPatchResult, errors };
+}
+
+const DATASET_AGGREGATE_FIELDS = [
+  "baselineMean", "modifiedMean", "deltaMean", "baselineMedian", "modifiedMedian",
+  "deltaMedian", "deltaPopulationStdDev", "meanAbsoluteDelta",
+] as const;
+
+function datasetMean(values: number[]): number {
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function datasetMedian(values: number[]): number {
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle];
+}
+
+function validateDatasetAggregate(
+  value: unknown,
+  path: string,
+  completedCount: number | undefined,
+  examples: unknown,
+  errors: ValidationIssue[],
+): void {
+  if (!isRecord(value)) { add(errors, path, "must be an object"); return; }
+  for (const key of DATASET_AGGREGATE_FIELDS) {
+    if (completedCount === 0) {
+      if (value[key] !== null) add(errors, `${path}.${key}`, "must be null when there are no completed examples");
+    } else finiteNumberAt(value, key, path, errors);
+  }
+
+  const validRows = Array.isArray(examples) ? examples.filter((row): row is Record<string, unknown> =>
+    isRecord(row)
+      && typeof row.baseline === "number" && Number.isFinite(row.baseline)
+      && typeof row.modified === "number" && Number.isFinite(row.modified)
+      && typeof row.delta === "number" && Number.isFinite(row.delta),
+  ) : [];
+  if (completedCount !== undefined && completedCount > 0 && validRows.length === completedCount) {
+    const baselines = validRows.map((row) => row.baseline as number);
+    const modified = validRows.map((row) => row.modified as number);
+    const deltas = validRows.map((row) => row.delta as number);
+    const mean = datasetMean(deltas);
+    const variance = datasetMean(deltas.map((delta) => (delta - mean) ** 2));
+    const expected: Record<(typeof DATASET_AGGREGATE_FIELDS)[number], number> = {
+      baselineMean: datasetMean(baselines),
+      modifiedMean: datasetMean(modified),
+      deltaMean: mean,
+      baselineMedian: datasetMedian(baselines),
+      modifiedMedian: datasetMedian(modified),
+      deltaMedian: datasetMedian(deltas),
+      deltaPopulationStdDev: Math.sqrt(variance),
+      meanAbsoluteDelta: datasetMean(deltas.map(Math.abs)),
+    };
+    for (const [key, expectedValue] of Object.entries(expected)) {
+      const actual = value[key];
+      if (typeof actual === "number" && Number.isFinite(actual) && !closeEnough(actual, expectedValue)) {
+        add(errors, `${path}.${key}`, "does not match the completed examples");
+      }
+    }
+  }
+
+  if (value.bootstrap95Ci !== undefined) {
+    const bootstrapPath = `${path}.bootstrap95Ci`;
+    const bootstrap = value.bootstrap95Ci;
+    if (!isRecord(bootstrap)) add(errors, bootstrapPath, "must be an object");
+    else {
+      integerAt(bootstrap, "samples", bootstrapPath, errors, 1);
+      if (typeof bootstrap.samples === "number" && bootstrap.samples > 10_000) add(errors, `${bootstrapPath}.samples`, "must be at most 10000");
+      if (!Number.isSafeInteger(bootstrap.seed)) add(errors, `${bootstrapPath}.seed`, "must be a safe integer");
+      finiteNumberAt(bootstrap, "lower", bootstrapPath, errors);
+      finiteNumberAt(bootstrap, "upper", bootstrapPath, errors);
+      if (typeof bootstrap.lower === "number" && typeof bootstrap.upper === "number" && bootstrap.lower > bootstrap.upper) add(errors, bootstrapPath, "lower must not exceed upper");
+      if (completedCount === 0) add(errors, bootstrapPath, "is not valid when there are no completed examples");
+    }
+  }
+}
+
+/** Validates the versioned dataset experiment summary, including row/count and aggregate consistency. */
+export function validateDatasetExperimentResult(input: unknown): ValidationResult<DatasetExperimentResult> {
+  const errors: ValidationIssue[] = [];
+  if (!isRecord(input)) return { valid: false, errors: [{ path: "$", message: "must be an object" }] };
+  propertiesAt(input, "$", errors, [
+    "schemaVersion", "operation", "experimentId", "status", "modelId", "metric", "intervention",
+    "exampleCount", "completedCount", "failedCount", "examples", "failedExamples", "aggregate",
+    "warnings", "limitations", "elapsedMs",
+  ]);
+  schemaVersionAt(input, "$", errors);
+  if (input.operation !== "dataset-experiment") add(errors, "$.operation", "must equal dataset-experiment");
+  stringAt(input, "experimentId", "$", errors);
+  if (!["completed", "partial", "failed"].includes(String(input.status))) add(errors, "$.status", "must be completed, partial, or failed");
+  stringAt(input, "modelId", "$", errors, 0);
+  const metrics = ["target-token-probability", "logit-difference", "cross-entropy", "perplexity"];
+  if (!metrics.includes(String(input.metric))) add(errors, "$.metric", "must be a supported evaluation metric");
+  if (!isRecord(input.intervention) || Object.keys(input.intervention).length === 0) add(errors, "$.intervention", "must be a non-empty object");
+  integerAt(input, "exampleCount", "$", errors, 1);
+  integerAt(input, "completedCount", "$", errors, 0);
+  integerAt(input, "failedCount", "$", errors, 0);
+
+  if (!Array.isArray(input.examples)) add(errors, "$.examples", "must be an array");
+  else input.examples.forEach((row, index) => {
+    const path = `$.examples[${index}]`;
+    if (!isRecord(row)) { add(errors, path, "must be an object"); return; }
+    stringAt(row, "id", path, errors, 0);
+    for (const key of ["baseline", "modified", "delta"]) finiteNumberAt(row, key, path, errors);
+    finiteAt(row, "executionTimeMs", path, errors, 0);
+    if (!metrics.includes(String(row.metric))) add(errors, `${path}.metric`, "must be a supported evaluation metric");
+    if (row.metric !== input.metric) add(errors, `${path}.metric`, "must match the result metric");
+    if (row.metadata !== undefined && !isRecord(row.metadata)) add(errors, `${path}.metadata`, "must be an object");
+    if (typeof row.baseline === "number" && Number.isFinite(row.baseline)
+      && typeof row.modified === "number" && Number.isFinite(row.modified)
+      && typeof row.delta === "number" && Number.isFinite(row.delta)
+      && !closeEnough(row.delta, row.modified - row.baseline)) {
+      add(errors, `${path}.delta`, "must equal modified minus baseline");
+    }
+  });
+
+  if (!Array.isArray(input.failedExamples)) add(errors, "$.failedExamples", "must be an array");
+  else input.failedExamples.forEach((failure, index) => {
+    const path = `$.failedExamples[${index}]`;
+    if (!isRecord(failure)) { add(errors, path, "must be an object"); return; }
+    propertiesAt(failure, path, errors, ["id", "code", "message"]);
+    stringAt(failure, "id", path, errors, 0);
+    stringAt(failure, "code", path, errors, 0);
+    stringAt(failure, "message", path, errors, 0);
+  });
+
+  const completedCount = Number.isSafeInteger(input.completedCount) ? input.completedCount as number : undefined;
+  const failedCount = Number.isSafeInteger(input.failedCount) ? input.failedCount as number : undefined;
+  const exampleCount = Number.isSafeInteger(input.exampleCount) ? input.exampleCount as number : undefined;
+  if (Array.isArray(input.examples) && completedCount !== undefined && input.examples.length !== completedCount) add(errors, "$.completedCount", "must equal examples.length");
+  if (Array.isArray(input.failedExamples) && failedCount !== undefined && input.failedExamples.length !== failedCount) add(errors, "$.failedCount", "must equal failedExamples.length");
+  if (exampleCount !== undefined && completedCount !== undefined && failedCount !== undefined && exampleCount !== completedCount + failedCount) add(errors, "$.exampleCount", "must equal completedCount plus failedCount");
+  if (completedCount !== undefined && failedCount !== undefined) {
+    if (input.status === "completed" && (completedCount < 1 || failedCount !== 0)) add(errors, "$.status", "completed requires completed examples and no failures");
+    if (input.status === "partial" && (completedCount < 1 || failedCount < 1)) add(errors, "$.status", "partial requires both completed and failed examples");
+    if (input.status === "failed" && (completedCount !== 0 || failedCount < 1)) add(errors, "$.status", "failed requires failures and no completed examples");
+  }
+
+  validateDatasetAggregate(input.aggregate, "$.aggregate", completedCount, input.examples, errors);
+  stringArrayAt(input.warnings, "$.warnings", errors);
+  stringArrayAt(input.limitations, "$.limitations", errors);
+  finiteAt(input, "elapsedMs", "$", errors, 0);
+  return errors.length ? { valid: false, errors } : { valid: true, value: input as unknown as DatasetExperimentResult, errors };
 }
 
 export function validateExperimentResult(input: unknown): ValidationResult<ExperimentResult> {

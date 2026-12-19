@@ -9,8 +9,10 @@ status of each operation.
 - Safetensors inspection and bounded tensor metadata: implemented and covered
   by native and browser tests.
 - Deterministic tensor statistics: implemented and covered by native tests.
-- Local GPT-2-compatible CPU inference: implemented and exercised on a pinned
-  public GPT-2 checkpoint.
+- Local GPT-2-compatible CPU inference: implemented and exercised on an
+  explicitly supplied local public GPT-2 checkpoint. The local weight digest
+  is recorded; the revision string was supplied by the operator and was not
+  independently checked against the Hub.
 - Target probability, logit difference, cross-entropy, and one-token
   perplexity: implemented; independent/reference coverage is maintained by the
   numerical validation suite.
@@ -32,8 +34,8 @@ status of each operation.
 - Browser inspection is broader than browser inference. WebGPU execution is
   limited to the explicitly mapped dense Safetensors format.
 - Native execution does not execute model-supplied code.
-- GPT-NeoX/Pythia and Llama support remain unverified unless a capability entry
-  is backed by tests and independent numerical evidence.
+- GPT-NeoX/Pythia and Llama native execution are unsupported; inspection-only
+  recognition does not imply executable compatibility.
 - Permanent pruning, quantization, fine-tuning, and system-prompt erasure are
   not implied by tensor mapping or reversible ablations.
 

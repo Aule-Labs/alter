@@ -10,6 +10,7 @@ from typing import Self
 import pytest
 from alter_engine import safetensors
 from alter_engine.errors import EngineError
+from alter_engine.experiments import create_artifact
 from alter_engine.safetensors import inspect_model, list_tensors, tensor_stats
 
 
@@ -63,6 +64,65 @@ def test_inspect_reports_real_safetensors_metadata_and_contract_fields(tmp_path:
     assert manifest["fingerprint"].startswith("manifest-sha256:")
     assert "component-importance-scan" in manifest["supportedOperations"]
     assert any("not a full weight-file content hash" in item for item in manifest["limitations"])
+
+
+def test_inspect_preserves_safe_hugging_face_repo_id(tmp_path: Path) -> None:
+    model = create_gpt2_model(tmp_path / "model")
+    config_path = model / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["_name_or_path"] = "openai-community/gpt2"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    manifest = inspect_model(model)
+
+    assert manifest["modelId"] == "openai-community/gpt2"
+    assert manifest["displayName"] == "openai-community/gpt2"
+
+
+@pytest.mark.parametrize("source_path", [
+    r"C:\Users\private-user\private-checkpoint",
+    "/home/private-user/private-checkpoint",
+])
+def test_path_like_model_source_never_enters_manifest_or_artifact(tmp_path: Path, source_path: str) -> None:
+    model = create_gpt2_model(tmp_path / "first")
+    config_path = model / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["_name_or_path"] = source_path
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    manifest = inspect_model(model)
+    artifact = create_artifact(
+        {
+            "modelId": manifest["modelId"],
+            "backend": "pytorch-cpu",
+            "evaluation": {},
+            "interventions": [],
+            "resourceBudget": {},
+        },
+        {"schemaVersion": "1.0", "experimentId": "privacy-test", "elapsedMs": 1},
+        model_path=model,
+    )
+
+    assert manifest["modelId"].startswith("local-gpt2-")
+    assert manifest["displayName"] == "Local gpt2 model"
+    assert source_path not in json.dumps(manifest)
+    assert source_path not in json.dumps(artifact)
+    assert artifact["model"]["modelId"] == manifest["modelId"]
+
+
+def test_local_identity_and_fingerprint_are_stable_across_path_changes(tmp_path: Path) -> None:
+    paths = [r"D:\users\alice\weights", "/mnt/private/alice/weights"]
+    manifests = []
+    for index, source_path in enumerate(paths):
+        model = create_gpt2_model(tmp_path / f"copy-{index}")
+        config_path = model / "config.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["_name_or_path"] = source_path
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        manifests.append(inspect_model(model))
+
+    assert manifests[0]["modelId"] == manifests[1]["modelId"]
+    assert manifests[0]["fingerprint"] == manifests[1]["fingerprint"]
 
 
 def test_list_tensors_filters_without_dumping_payload(tmp_path: Path) -> None:

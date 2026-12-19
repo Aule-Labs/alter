@@ -408,10 +408,10 @@ export function Workbench() {
     ? "Inspection only"
     : capabilities.available
       ? denseExecution
-        ? "Browser execution ready"
+        ? "WebGPU adapter found"
         : manifest
           ? "Inspection only · this model cannot run here"
-          : "Browser runtime ready"
+          : "WebGPU adapter found"
       : "Inspection only · WebGPU unavailable";
   return (
     <div className="workbench-shell">
@@ -475,7 +475,7 @@ export function Workbench() {
         <main className="workbench-content">
           <div className="workbench-content-head">
             <div><p className="field-label">MODEL MAP</p><h2>{manifest ? "The parts inside this model" : "Choose an AI model file"}</h2></div>
-            <span className={`capability-label${capabilities?.available && (!manifest || denseExecution) ? " is-available" : capabilities ? " is-unavailable" : ""}`}>
+            <span role="status" className={`capability-label${capabilities?.available && (!manifest || denseExecution) ? " is-available" : capabilities ? " is-unavailable" : ""}`}>
               {capabilityLabel}
             </span>
           </div>

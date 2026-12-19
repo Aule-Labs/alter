@@ -1,3 +1,4 @@
 *
 !.gitignore
 !*.md
+!name-preference-gpt2-layer0.json

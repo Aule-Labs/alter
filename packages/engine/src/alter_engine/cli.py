@@ -5,6 +5,7 @@ import importlib.metadata
 import json
 import os
 import platform
+import re
 import sys
 import tempfile
 import uuid
@@ -16,6 +17,7 @@ from .adapters import capability_report
 from .errors import EngineError
 from .experiments import (
     DEFAULT_BUDGET,
+    MAX_SAFE_INTEGER,
     create_artifact,
     run_activation_patch,
     run_dataset_experiment,
@@ -74,6 +76,32 @@ def _add_common_model_limits(parser: argparse.ArgumentParser) -> None:
 def _native_setup_command() -> str:
     launcher = "py -3" if os.name == "nt" else "python3"
     return f'{launcher} -m pip install -e "packages/engine[native]"'
+
+
+def _version_release(value: str) -> tuple[tuple[int, ...], bool] | None:
+    match = re.match(r"^\s*[vV]?(\d+(?:\.\d+)*)(.*)$", value)
+    if not match:
+        return None
+    release = tuple(int(part) for part in match.group(1).split("."))
+    suffix = match.group(2).split("+", 1)[0].lower()
+    is_prerelease = bool(re.search(r"(?:^|[.\-])(?:a|alpha|b|beta|rc|dev)\d*", suffix))
+    return release, is_prerelease
+
+
+def _version_is_compatible(value: str | None, *, minimum: tuple[int, ...], maximum_exclusive: tuple[int, ...] | None = None) -> bool:
+    if value is None:
+        return False
+    parsed = _version_release(value)
+    if parsed is None:
+        return False
+    release, is_prerelease = parsed
+    width = max(len(release), len(minimum), len(maximum_exclusive or ()))
+    normalized_release = release + (0,) * (width - len(release))
+    normalized_minimum = minimum + (0,) * (width - len(minimum))
+    normalized_maximum = maximum_exclusive + (0,) * (width - len(maximum_exclusive)) if maximum_exclusive else None
+    if normalized_release < normalized_minimum or normalized_release == normalized_minimum and is_prerelease:
+        return False
+    return normalized_maximum is None or normalized_release < normalized_maximum
 
 
 def _model_inspect(args: argparse.Namespace) -> int:
@@ -150,7 +178,47 @@ def _doctor(*, as_json: bool) -> int:
         safetensors_version = importlib.metadata.version("safetensors")
     except importlib.metadata.PackageNotFoundError:
         safetensors_version = None
-    available = bool(torch_version and transformers_version and safetensors_version)
+    requirements = {
+        "torch": ">=2.4",
+        "transformers": ">=4.45,<5",
+        "safetensors": ">=0.4",
+    }
+    dependency_versions = {
+        "torch": torch_version,
+        "transformers": transformers_version,
+        "safetensors": safetensors_version,
+    }
+    dependency_checks = {
+        "torch": {
+            "installedVersion": torch_version,
+            "required": requirements["torch"],
+            "compatible": _version_is_compatible(torch_version, minimum=(2, 4)),
+        },
+        "transformers": {
+            "installedVersion": transformers_version,
+            "required": requirements["transformers"],
+            "compatible": _version_is_compatible(transformers_version, minimum=(4, 45), maximum_exclusive=(5,)),
+        },
+        "safetensors": {
+            "installedVersion": safetensors_version,
+            "required": requirements["safetensors"],
+            "compatible": _version_is_compatible(safetensors_version, minimum=(0, 4)),
+        },
+    }
+    available = all(item["compatible"] for item in dependency_checks.values())
+    operations = ["safetensors-inspection", "tensor-statistics"]
+    if available:
+        operations.extend([
+            "next-token-evaluation",
+            "mlp-channel-ablation",
+            "attention-head-ablation",
+            "layer-contribution-ablation",
+            "activation-scaling",
+            "weight-masking",
+            "component-importance-scan",
+            "activation-capture",
+            "activation-patching",
+        ])
     info = {
         "alterVersion": __version__,
         "pythonVersion": platform.python_version(),
@@ -158,13 +226,14 @@ def _doctor(*, as_json: bool) -> int:
         "pythonExecutable": sys.executable,
         "operatingSystem": platform.platform(),
         "nativeBackendAvailable": available,
-        "dependencies": {"torch": torch_version, "transformers": transformers_version, "safetensors": safetensors_version},
+        "dependencies": dependency_versions,
+        "dependencyChecks": dependency_checks,
         "cudaAvailable": cuda_available,
         "cudaRuntimeVersion": cuda_version,
         "modelFormats": ["safetensors", "Hugging Face model directory with Safetensors weights"],
         "architectures": ["GPT-2 compatible causal language models"],
         "adapterCapabilities": capability_report(),
-        "operations": ["safetensors-inspection", "tensor-statistics", "next-token-evaluation", "mlp-channel-ablation", "attention-head-ablation", "layer-contribution-ablation", "activation-scaling", "weight-masking", "component-importance-scan", "activation-capture", "activation-patching"],
+        "operations": operations,
         "nativeSetup": f"{_native_setup_command()} (from the repository root)",
     }
     if as_json:
@@ -177,6 +246,9 @@ def _doctor(*, as_json: bool) -> int:
         print(f"PyTorch: {torch_version or 'not installed'}")
         print(f"Transformers: {transformers_version or 'not installed'}")
         print(f"Safetensors: {safetensors_version or 'not installed'}")
+        for name, check in dependency_checks.items():
+            if not check["compatible"]:
+                print(f"Incompatible {name}: found {check['installedVersion'] or 'not installed'}; requires {check['required']}")
         print(f"CUDA usable by PyTorch: {'yes' if cuda_available else 'no'}")
         print("Adapters:")
         for adapter in info["adapterCapabilities"]:
@@ -187,10 +259,42 @@ def _doctor(*, as_json: bool) -> int:
     return 0 if available else 1
 
 
+_MAX_EVALUATION_BYTES = 4 * 1024 * 1024
+
+
+def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    value: dict[str, Any] = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError(f"duplicate JSON object key {key!r}")
+        value[key] = item
+    return value
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"non-standard JSON numeric constant {value}")
+
+
 def _read_evaluation(path: str) -> dict[str, Any]:
     try:
-        data = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        with Path(path).expanduser().open("rb") as handle:
+            payload = handle.read(_MAX_EVALUATION_BYTES + 1)
+    except OSError as exc:
+        raise EngineError("INVALID_REQUEST", "Could not read evaluation JSON.", {"reason": str(exc)}) from exc
+    if len(payload) > _MAX_EVALUATION_BYTES:
+        raise EngineError(
+            "MEMORY_BUDGET_EXCEEDED",
+            "Evaluation JSON exceeds the 4 MiB input limit.",
+            {"maxBytes": _MAX_EVALUATION_BYTES},
+        )
+    try:
+        text = payload.decode("utf-8")
+        data = json.loads(
+            text,
+            object_pairs_hook=_reject_duplicate_json_keys,
+            parse_constant=_reject_json_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
         raise EngineError("INVALID_REQUEST", "Could not read evaluation JSON.", {"reason": str(exc)}) from exc
     if not isinstance(data, dict) or not isinstance(data.get("examples"), list):
         raise EngineError("INVALID_REQUEST", "Evaluation JSON must be an object containing an examples array.")
@@ -348,16 +452,55 @@ def _experiment_patch(args: argparse.Namespace) -> int:
     return 0
 
 
-def _read_jsonl_dataset(path: str) -> list[dict[str, Any]]:
+_MAX_DATASET_BYTES = 16 * 1024 * 1024
+_MAX_DATASET_LINE_BYTES = 1024 * 1024
+
+
+def _read_jsonl_dataset(path: str, *, max_examples: int = DEFAULT_BUDGET["maxEvaluationExamples"]) -> list[dict[str, Any]]:
+    if type(max_examples) is not int or max_examples <= 0:
+        raise EngineError("INVALID_REQUEST", "max-examples must be a positive integer.")
     rows: list[dict[str, Any]] = []
+    total_bytes = 0
     try:
-        with Path(path).expanduser().open("r", encoding="utf-8") as handle:
-            for line_number, line in enumerate(handle, start=1):
+        with Path(path).expanduser().open("rb") as handle:
+            line_number = 0
+            while True:
+                raw_line = handle.readline(_MAX_DATASET_LINE_BYTES + 1)
+                if not raw_line:
+                    break
+                line_number += 1
+                total_bytes += len(raw_line)
+                if total_bytes > _MAX_DATASET_BYTES:
+                    raise EngineError(
+                        "MEMORY_BUDGET_EXCEEDED",
+                        "Dataset JSONL exceeds the 16 MiB input limit.",
+                        {"maxBytes": _MAX_DATASET_BYTES},
+                    )
+                if len(raw_line) > _MAX_DATASET_LINE_BYTES:
+                    raise EngineError(
+                        "MEMORY_BUDGET_EXCEEDED",
+                        "Dataset JSONL line exceeds the 1 MiB input limit.",
+                        {"line": line_number, "maxLineBytes": _MAX_DATASET_LINE_BYTES},
+                    )
+                try:
+                    line = raw_line.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise EngineError("INVALID_REQUEST", "Dataset JSONL must be valid UTF-8.", {"line": line_number}) from exc
                 if not line.strip():
                     continue
+                if len(rows) >= max_examples:
+                    raise EngineError(
+                        "MEMORY_BUDGET_EXCEEDED",
+                        "Dataset exceeds max-examples.",
+                        {"maxExamples": max_examples},
+                    )
                 try:
-                    value = json.loads(line)
-                except json.JSONDecodeError as exc:
+                    value = json.loads(
+                        line,
+                        object_pairs_hook=_reject_duplicate_json_keys,
+                        parse_constant=_reject_json_constant,
+                    )
+                except (json.JSONDecodeError, ValueError) as exc:
                     raise EngineError("INVALID_REQUEST", "Dataset JSONL contains invalid JSON.", {"line": line_number, "reason": str(exc)}) from exc
                 if not isinstance(value, dict):
                     raise EngineError("INVALID_REQUEST", "Each dataset JSONL row must be an object.", {"line": line_number})
@@ -368,11 +511,16 @@ def _read_jsonl_dataset(path: str) -> list[dict[str, Any]]:
 
 
 def _experiment_dataset(args: argparse.Namespace) -> int:
+    seed = getattr(args, "seed", 0)
+    if type(seed) is not int or not -MAX_SAFE_INTEGER <= seed <= MAX_SAFE_INTEGER:
+        raise EngineError("INVALID_REQUEST", "seed must be a safe integer between -9007199254740991 and 9007199254740991.")
     model_path = str(Path(args.path).expanduser().resolve())
     manifest = inspect_model(model_path, max_model_bytes=args.max_model_bytes)
-    dataset = _read_jsonl_dataset(args.dataset)
+    dataset = _read_jsonl_dataset(args.dataset, max_examples=args.max_examples)
     if not dataset:
         raise EngineError("INVALID_REQUEST", "Dataset JSONL is empty.")
+    if args.negative_token is not None and args.metric != "logit-difference":
+        raise EngineError("INVALID_REQUEST", "--negative-token is only valid with --metric logit-difference.")
     intervention: dict[str, Any] = {"kind": args.intervention}
     if args.intervention == "weight-masking":
         if args.tensor is None or args.flat_index is None:
@@ -402,7 +550,7 @@ def _experiment_dataset(args: argparse.Namespace) -> int:
                 intervention["scale"] = args.scale
     if args.token_positions:
         intervention["tokenPositions"] = args.token_positions
-    evaluation: dict[str, Any] = {"metric": args.metric, "seed": args.seed, "bootstrapSamples": args.bootstrap_samples}
+    evaluation: dict[str, Any] = {"metric": args.metric, "seed": seed, "bootstrapSamples": args.bootstrap_samples}
     if args.negative_token:
         evaluation["negativeTokenText"] = args.negative_token
     budget = DEFAULT_BUDGET | {

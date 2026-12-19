@@ -1,6 +1,18 @@
 # Test results
 
-## Final worker-race verification — 2026-12-18 03:55 UTC
+## Final integration verification — 2026-12-19
+
+- `npm run build` — passed for shared, SDK, WebGPU, web, and MCP.
+- `npm test` — 76 passed: 15 contract, 3 research-runner, 4 CLI, 35 browser/WebGPU, and 19 MCP tests; no failures or skips.
+- `npm run lint` — passed.
+- `py -3 -m pytest -q tests/native` — 98 passed; no skips.
+- `py -3 -m compileall -q packages/engine/src tests/native` and `git diff --check` — passed.
+- Python 3.14 wheel/sdist build, clean wheel installation, `alter-engine --help`, npm pack dry run, local npm tarball install, and local CLI version check — passed; nothing was published.
+- Order-balanced real GPT-2 scan — 96 examples, 16 groups, 192/192 cells, 2,304 forward passes, 0 missing cells/warnings; runner wall time 250,091 ms.
+- Independent Hugging Face/PyTorch CPU calculation matched the selected layer-0/head-0 baseline, ablated value, and delta exactly.
+- Source push and the updated Vercel deployment/live route checks are pending; Render MCP is blocked by absent service credentials and production API-key configuration.
+
+## Previous worker-race verification — 2026-12-18 (superseded)
 
 Root's latest worker-race tree passed:
 

@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://alter.aulelabs.dev/schemas/dataset-experiment-result.v1.schema.json",
   "title": "Alter DatasetExperimentResult v1",
+  "description": "Structural and status constraints are encoded here; runtime validation enforces count-to-array arithmetic and row-to-aggregate consistency.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "operation", "experimentId", "status", "modelId", "metric", "intervention", "exampleCount", "completedCount", "failedCount", "examples", "failedExamples", "aggregate", "warnings", "limitations", "elapsedMs"],
@@ -11,36 +12,147 @@
     "experimentId": { "type": "string", "minLength": 1 },
     "status": { "enum": ["completed", "partial", "failed"] },
     "modelId": { "type": "string" },
-    "metric": { "enum": ["target-token-probability", "logit-difference", "cross-entropy", "perplexity"] },
+    "metric": { "$ref": "#/$defs/metric" },
     "intervention": { "type": "object", "minProperties": 1 },
-    "exampleCount": { "type": "integer", "minimum": 0 },
-    "completedCount": { "type": "integer", "minimum": 0 },
-    "failedCount": { "type": "integer", "minimum": 0 },
+    "exampleCount": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "completedCount": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "failedCount": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
     "examples": { "type": "array", "items": { "$ref": "#/$defs/example" } },
     "failedExamples": { "type": "array", "items": { "$ref": "#/$defs/failure" } },
-    "aggregate": { "type": "object", "additionalProperties": true },
+    "aggregate": { "$ref": "#/$defs/aggregate" },
     "warnings": { "type": "array", "items": { "type": "string" } },
     "limitations": { "type": "array", "items": { "type": "string" } },
     "elapsedMs": { "type": "number", "minimum": 0 }
   },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "completed" } }, "required": ["status"] },
+      "then": {
+        "properties": {
+          "completedCount": { "type": "integer", "minimum": 1 },
+          "failedCount": { "const": 0 },
+          "examples": { "type": "array", "minItems": 1 },
+          "failedExamples": { "type": "array", "maxItems": 0 },
+          "aggregate": { "$ref": "#/$defs/nonemptyAggregate" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "status": { "const": "partial" } }, "required": ["status"] },
+      "then": {
+        "type": "object",
+        "properties": {
+          "completedCount": { "type": "integer", "minimum": 1 },
+          "failedCount": { "type": "integer", "minimum": 1 },
+          "examples": { "type": "array", "minItems": 1 },
+          "failedExamples": { "type": "array", "minItems": 1 },
+          "aggregate": { "$ref": "#/$defs/nonemptyAggregate" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "status": { "const": "failed" } }, "required": ["status"] },
+      "then": {
+        "type": "object",
+        "properties": {
+          "completedCount": { "const": 0 },
+          "failedCount": { "type": "integer", "minimum": 1 },
+          "examples": { "type": "array", "maxItems": 0 },
+          "failedExamples": { "type": "array", "minItems": 1 },
+          "aggregate": { "$ref": "#/$defs/emptyAggregate" }
+        }
+      }
+    }
+  ],
   "$defs": {
+    "metric": { "enum": ["target-token-probability", "logit-difference", "cross-entropy", "perplexity"] },
     "example": {
-      "type": "object", "additionalProperties": true,
+      "type": "object",
+      "additionalProperties": true,
       "required": ["id", "baseline", "modified", "delta", "executionTimeMs", "metric"],
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
+        "id": { "type": "string" },
         "baseline": { "type": "number" },
         "modified": { "type": "number" },
         "delta": { "type": "number" },
         "executionTimeMs": { "type": "number", "minimum": 0 },
-        "metric": { "type": "string" },
+        "metric": { "$ref": "#/$defs/metric" },
         "metadata": { "type": "object" }
       }
     },
     "failure": {
-      "type": "object", "additionalProperties": false,
+      "type": "object",
+      "additionalProperties": false,
       "required": ["id", "code", "message"],
-      "properties": { "id": { "type": "string" }, "code": { "type": "string" }, "message": { "type": "string" } }
+      "properties": {
+        "id": { "type": "string" },
+        "code": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "aggregate": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["baselineMean", "modifiedMean", "deltaMean", "baselineMedian", "modifiedMedian", "deltaMedian", "deltaPopulationStdDev", "meanAbsoluteDelta"],
+      "properties": {
+        "baselineMean": { "type": ["number", "null"] },
+        "modifiedMean": { "type": ["number", "null"] },
+        "deltaMean": { "type": ["number", "null"] },
+        "baselineMedian": { "type": ["number", "null"] },
+        "modifiedMedian": { "type": ["number", "null"] },
+        "deltaMedian": { "type": ["number", "null"] },
+        "deltaPopulationStdDev": { "type": ["number", "null"] },
+        "meanAbsoluteDelta": { "type": ["number", "null"] },
+        "bootstrap95Ci": { "$ref": "#/$defs/bootstrap95Ci" }
+      }
+    },
+    "nonemptyAggregate": {
+      "allOf": [
+        { "$ref": "#/$defs/aggregate" },
+        {
+          "type": "object",
+          "properties": {
+            "baselineMean": { "type": "number" },
+            "modifiedMean": { "type": "number" },
+            "deltaMean": { "type": "number" },
+            "baselineMedian": { "type": "number" },
+            "modifiedMedian": { "type": "number" },
+            "deltaMedian": { "type": "number" },
+            "deltaPopulationStdDev": { "type": "number" },
+            "meanAbsoluteDelta": { "type": "number" }
+          }
+        }
+      ]
+    },
+    "emptyAggregate": {
+      "allOf": [
+        { "$ref": "#/$defs/aggregate" },
+        {
+          "type": "object",
+          "properties": {
+            "baselineMean": { "type": "null" },
+            "modifiedMean": { "type": "null" },
+            "deltaMean": { "type": "null" },
+            "baselineMedian": { "type": "null" },
+            "modifiedMedian": { "type": "null" },
+            "deltaMedian": { "type": "null" },
+            "deltaPopulationStdDev": { "type": "null" },
+            "meanAbsoluteDelta": { "type": "null" }
+          },
+          "not": { "type": "object", "required": ["bootstrap95Ci"] }
+        }
+      ]
+    },
+    "bootstrap95Ci": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["samples", "seed", "lower", "upper"],
+      "properties": {
+        "samples": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "seed": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "lower": { "type": "number" },
+        "upper": { "type": "number" }
+      }
     }
   }
 }

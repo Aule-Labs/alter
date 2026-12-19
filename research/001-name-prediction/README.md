@@ -22,17 +22,29 @@ engine's architecture limits in mind.
 - `configs/` — generated evaluation files are intentionally local artifacts;
   `README.md` explains their shape.
 - `scripts/` — generation and bounded attention-head scan runner.
-- `results/` — raw scan outputs are local and ignored; no model files belong in
-  the repository.
+- `results/` — path-scrubbed raw scan JSON and a measured summary; no model
+  files or absolute local paths belong in the repository.
 - `figures/` — visualization input/output notes.
 - `methodology.md` — task design and metric semantics.
 - `reproduction.md` — exact commands.
 - `limitations.md` — what the experiment cannot establish.
 
-## Current evidence status
+## Completed real-checkpoint run
 
-The pipeline is implemented and can be run against a user-supplied local
-checkpoint. A result is considered **executed on a real pretrained checkpoint**
-only when the runner output records the model path, checkpoint fingerprint, and
-completed scan cells. No result is included here unless that command has
-actually completed.
+The case study includes a completed 96-example run on a local
+`openai-community/gpt2` checkpoint using Alter's native CPU engine. All 12
+layer-0 attention heads were measured across three IOI-style templates and one
+explicit-name selection control (192/192 cells; no warnings). The task dataset
+balances target identity and whether the target or alternative name is
+introduced first. The raw result
+records the checkpoint manifest fingerprint, locally computed weight-file
+SHA-256, dataset SHA-256, counts, resource limits, and device, without exposing
+a local model path. The Hugging Face revision string is operator-supplied
+metadata.
+
+Read [the measured results](results/name-preference-gpt2-layer0-summary.md),
+[the methodology](methodology.md), and [the limitations](limitations.md).
+The report distinguishes measured effects from interpretation and does not
+claim a full IOI-circuit reproduction or a novel finding. The checkpoint stays
+outside the repository. Reproduction requires a user-supplied local copy; the
+scripts do not download model weights.

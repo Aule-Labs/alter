@@ -128,6 +128,126 @@ def test_run_experiment_checks_deadline_after_the_final_forward(tmp_path: Path, 
     assert calls == 2
 
 
+def test_activation_patch_checks_final_forward_deadline_and_removes_hooks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    model_path = tmp_path / "tiny-gpt2"
+    create_tiny_gpt2_with_tokenizer(model_path)
+    transformers = pytest.importorskip("transformers")
+    clock = {"now": 0.0}
+    monkeypatch.setattr(experiments, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+    loaded_models = []
+    original_load = transformers.AutoModelForCausalLM.from_pretrained
+
+    def observe_load(*args: object, **kwargs: object) -> object:
+        model = original_load(*args, **kwargs)
+        loaded_models.append(model)
+        return model
+
+    monkeypatch.setattr(transformers.AutoModelForCausalLM, "from_pretrained", observe_load)
+    calls = 0
+
+    def slow_final_forward(model: object, _tokenizer: object, _text: str, target_id: int, _device: object, torch: object, encoded: dict[str, object], **_kwargs: object) -> dict[str, object]:
+        nonlocal calls
+        calls += 1
+        with torch.inference_mode():  # type: ignore[attr-defined]
+            model(**encoded)  # type: ignore[operator]
+        if calls == 3:
+            clock["now"] = 0.101
+        return {
+            "targetTokenId": target_id,
+            "probability": 0.5,
+            "crossEntropy": 0.693,
+            "targetLogit": 0.0,
+        }
+
+    monkeypatch.setattr(experiments, "_evaluate_example", slow_final_forward)
+    spec = {
+        "experimentId": "patch-timeout",
+        "reference": {"inputText": "hello"},
+        "comparison": {"inputText": "hello"},
+        "evaluation": {"metric": "target-token-probability", "targetText": "world"},
+        "patch": {"layer": 0, "location": "resid_pre", "sourcePositions": [0], "destinationPositions": [0]},
+        "resourceBudget": DEFAULT_BUDGET | {"maxOperationMs": 100},
+    }
+
+    with pytest.raises(EngineError) as error:
+        experiments.run_activation_patch(spec, model_path=str(model_path))
+
+    assert error.value.code == "EXPERIMENT_TIMEOUT"
+    assert calls == 3
+    assert len(loaded_models) == 1
+    assert not loaded_models[0].transformer.h[0]._forward_pre_hooks
+
+
+def test_activation_patch_enforces_deadline_without_optional_transformers_dependency(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+    from types import ModuleType
+
+    torch = pytest.importorskip("torch")
+
+    class Block(torch.nn.Module):
+        def forward(self, value: object) -> tuple[object, None]:
+            return value + 1, None  # type: ignore[operator]
+
+    class Model(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.transformer = torch.nn.Module()
+            self.transformer.h = torch.nn.ModuleList([Block()])
+            self.config = SimpleNamespace(n_embd=3, n_inner=3, vocab_size=3, model_type="gpt2")
+
+        def forward(self, input_ids: object) -> object:
+            hidden = input_ids.float().unsqueeze(-1).expand(-1, -1, 3)  # type: ignore[attr-defined]
+            hidden = self.transformer.h[0](hidden)[0]
+            logits = torch.stack((hidden[..., 0], hidden[..., 1], hidden[..., 2]), dim=-1)
+            return SimpleNamespace(logits=logits)
+
+    model = Model()
+    tokenizer = SimpleNamespace(decode=lambda ids, **_kwargs: str(ids[0]))
+    transformers_stub = ModuleType("transformers")
+    transformers_stub.AutoModelForCausalLM = SimpleNamespace(from_pretrained=lambda *_args, **_kwargs: model)
+    transformers_stub.AutoTokenizer = SimpleNamespace(from_pretrained=lambda *_args, **_kwargs: tokenizer)
+    monkeypatch.setitem(sys.modules, "transformers", transformers_stub)
+    monkeypatch.setattr(experiments, "inspect_model", lambda *_args, **_kwargs: {
+        "architecture": "gpt2", "totalFileBytes": 100, "modelId": "synthetic-test-fixture",
+    })
+    monkeypatch.setattr(experiments, "_resolve_target", lambda *_args, **_kwargs: (1, None))
+    monkeypatch.setattr(experiments, "_tokenize_example", lambda _tokenizer, text, *_args, **_kwargs: {
+        "input_ids": torch.tensor([[1, 2] if text == "reference" else [2, 1]], dtype=torch.long),
+    })
+    clock = {"now": 0.0}
+    monkeypatch.setattr(experiments, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+    original_evaluate = experiments._evaluate_example
+    calls = 0
+    rows = []
+
+    def delayed_final_forward(*args: object, **kwargs: object) -> dict[str, object]:
+        nonlocal calls
+        calls += 1
+        result = original_evaluate(*args, **kwargs)  # type: ignore[arg-type]
+        rows.append(result)
+        if calls == 3:
+            clock["now"] = 0.101
+        return result
+
+    monkeypatch.setattr(experiments, "_evaluate_example", delayed_final_forward)
+    spec = {
+        "experimentId": "synthetic-patch-timeout",
+        "reference": {"inputText": "reference"},
+        "comparison": {"inputText": "comparison"},
+        "evaluation": {"metric": "target-token-probability", "targetTokenId": 1},
+        "patch": {"layer": 0, "location": "resid_pre", "sourcePositions": [1, 0], "destinationPositions": [0, 1]},
+        "resourceBudget": DEFAULT_BUDGET | {"maxOperationMs": 100},
+    }
+
+    with pytest.raises(EngineError) as error:
+        experiments.run_activation_patch(spec, model_path="synthetic-test-fixture")
+
+    assert error.value.code == "EXPERIMENT_TIMEOUT"
+    assert calls == 3
+    assert rows[2]["probability"] == pytest.approx(rows[1]["probability"])
+    assert not model.transformer.h[0]._forward_pre_hooks
+
+
 def test_scan_checks_deadline_after_each_experiment_run(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = {"now": 0.0}
     monkeypatch.setattr(experiments, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
@@ -210,6 +330,129 @@ def test_dataset_experiment_retains_failures_and_computes_deterministic_aggregat
     assert result["aggregate"]["deltaMean"] == 0.5
     assert result["aggregate"]["deltaMedian"] == 0.5
     assert result["aggregate"]["bootstrap95Ci"]["samples"] == 25
+
+
+def test_dataset_experiment_rejects_duplicate_or_ambiguous_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(experiments, "run_experiment", lambda *_args, **_kwargs: pytest.fail("duplicate ids must fail before execution"))
+    request = {
+        "experimentId": "dataset-duplicate",
+        "evaluation": {"metric": "target-token-probability"},
+        "intervention": {"kind": "attention-head-ablation", "layer": 0, "head": 0},
+        "dataset": [
+            {"id": "1", "prompt": "first", "target": "one"},
+            {"prompt": "second", "target": "two"},
+        ],
+        "resourceBudget": DEFAULT_BUDGET.copy(),
+    }
+
+    with pytest.raises(EngineError) as duplicate:
+        experiments.run_dataset_experiment(request, model_path="unused-local-model")
+    assert duplicate.value.code == "INVALID_REQUEST"
+
+    request["dataset"] = [{"id": "", "prompt": "first", "target": "one"}]
+    with pytest.raises(EngineError) as invalid_id:
+        experiments.run_dataset_experiment(request, model_path="unused-local-model")
+    assert invalid_id.value.code == "INVALID_REQUEST"
+
+
+def test_dataset_experiment_rejects_timeout_after_final_child_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = {"now": 0.0}
+    monkeypatch.setattr(experiments, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+
+    def over_deadline_run(spec: dict, **_kwargs: object) -> dict:
+        assert spec["resourceBudget"]["maxOperationMs"] == 100
+        clock["now"] = 0.101
+        return {"baseline": {"value": 0.5}, "modified": {"value": 0.4}, "elapsedMs": 1.0}
+
+    monkeypatch.setattr(experiments, "run_experiment", over_deadline_run)
+    request = {
+        "experimentId": "dataset-timeout",
+        "evaluation": {"metric": "target-token-probability"},
+        "intervention": {"kind": "attention-head-ablation", "layer": 0, "head": 0},
+        "dataset": [{"id": "row", "prompt": "hello", "target": "world"}],
+        "resourceBudget": DEFAULT_BUDGET | {"maxOperationMs": 100},
+    }
+
+    with pytest.raises(EngineError) as error:
+        experiments.run_dataset_experiment(request, model_path="unused-local-model")
+    assert error.value.code == "EXPERIMENT_TIMEOUT"
+
+
+def test_dataset_child_runs_receive_only_remaining_operation_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = {"now": 0.0}
+    monkeypatch.setattr(experiments, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+    child_budgets: list[int] = []
+
+    def fake_run(spec: dict, **_kwargs: object) -> dict:
+        child_budgets.append(spec["resourceBudget"]["maxOperationMs"])
+        if len(child_budgets) == 1:
+            clock["now"] = 0.025
+        return {"baseline": {"value": 0.5}, "modified": {"value": 0.4}, "elapsedMs": 1.0}
+
+    monkeypatch.setattr(experiments, "run_experiment", fake_run)
+    request = {
+        "experimentId": "dataset-remaining-time",
+        "evaluation": {"metric": "target-token-probability"},
+        "intervention": {"kind": "attention-head-ablation", "layer": 0, "head": 0},
+        "dataset": [
+            {"id": "first", "prompt": "hello", "target": "world"},
+            {"id": "second", "prompt": "hello again", "target": "world"},
+        ],
+        "resourceBudget": DEFAULT_BUDGET | {"maxOperationMs": 100},
+    }
+
+    result = experiments.run_dataset_experiment(request, model_path="unused-local-model")
+
+    assert result["status"] == "completed"
+    assert child_budgets == [100, 75]
+
+
+def test_dataset_metadata_must_be_an_object_and_is_not_silently_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(experiments, "run_experiment", lambda *_args, **_kwargs: pytest.fail("invalid metadata must be retained as a row failure"))
+    request = {
+        "experimentId": "dataset-metadata",
+        "evaluation": {"metric": "target-token-probability"},
+        "intervention": {"kind": "attention-head-ablation", "layer": 0, "head": 0},
+        "dataset": [{"id": "row", "prompt": "hello", "target": "world", "metadata": "invalid"}],
+        "resourceBudget": DEFAULT_BUDGET.copy(),
+    }
+    result = experiments.run_dataset_experiment(request, model_path="unused-local-model")
+    assert result["status"] == "failed"
+    assert result["failedExamples"][0]["id"] == "row"
+
+
+@pytest.mark.parametrize("seed", [-(1 << 53) + 1, (1 << 53) - 1])
+def test_dataset_bootstrap_accepts_safe_integer_seed_boundaries(monkeypatch: pytest.MonkeyPatch, seed: int) -> None:
+    monkeypatch.setattr(experiments, "run_experiment", lambda *_args, **_kwargs: {
+        "baseline": {"value": 0.5}, "modified": {"value": 0.75}, "elapsedMs": 1.0,
+    })
+    request = {
+        "experimentId": "dataset-safe-seed",
+        "evaluation": {"metric": "target-token-probability", "bootstrapSamples": 5, "seed": seed},
+        "intervention": {"kind": "attention-head-ablation", "layer": 0, "head": 0},
+        "dataset": [{"id": "row", "prompt": "hello", "target": "world"}],
+        "resourceBudget": DEFAULT_BUDGET.copy(),
+    }
+
+    result = experiments.run_dataset_experiment(request, model_path="unused-local-model")
+
+    assert result["aggregate"]["bootstrap95Ci"]["seed"] == seed
+
+
+@pytest.mark.parametrize("seed", [-(1 << 53), 1 << 53])
+def test_dataset_rejects_seed_outside_safe_integer_range(monkeypatch: pytest.MonkeyPatch, seed: int) -> None:
+    monkeypatch.setattr(experiments, "run_experiment", lambda *_args, **_kwargs: pytest.fail("unsafe seed must fail before execution"))
+    request = {
+        "experimentId": "dataset-unsafe-seed",
+        "evaluation": {"metric": "target-token-probability", "seed": seed},
+        "intervention": {"kind": "attention-head-ablation", "layer": 0, "head": 0},
+        "dataset": [{"id": "row", "prompt": "hello", "target": "world"}],
+        "resourceBudget": DEFAULT_BUDGET.copy(),
+    }
+
+    with pytest.raises(EngineError) as error:
+        experiments.run_dataset_experiment(request, model_path="unused-local-model")
+    assert error.value.code == "INVALID_REQUEST"
 
 
 def test_artifact_uses_shared_contract_shape(tmp_path: Path) -> None:

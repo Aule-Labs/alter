@@ -156,14 +156,37 @@ def _replace_first(value: Any, replacement: Any) -> Any:
     return replacement
 
 
-def _select(value: Any, positions: tuple[int, ...] | None, *, field: str, torch: Any) -> Any:
+def _select(
+    value: Any,
+    positions: tuple[int, ...] | None,
+    *,
+    field: str,
+    torch: Any,
+    max_sequence_tokens: int,
+    remaining_elements: int,
+) -> tuple[Any, int]:
     if not isinstance(value, torch.Tensor) or value.ndim != 3:
         raise _fail("OPERATION_UNSUPPORTED", "Selected activation must be a [batch, sequence, hidden] tensor.", location=field)
-    sequence_length = int(value.shape[1])
+    batch_size, sequence_length, hidden_size = (int(value.shape[index]) for index in range(3))
+    if sequence_length > max_sequence_tokens:
+        raise _fail(
+            "MEMORY_BUDGET_EXCEEDED",
+            "Activation sequence exceeds max_sequence_tokens.",
+            sequenceLength=sequence_length,
+            maxSequenceTokens=max_sequence_tokens,
+        )
     if positions is not None and any(position >= sequence_length for position in positions):
         raise _fail("INVALID_REQUEST", f"{field} contains a token position outside the input sequence.", sequenceLength=sequence_length)
+    element_count = batch_size * (len(positions) if positions is not None else sequence_length) * hidden_size
+    if element_count > remaining_elements:
+        raise _fail(
+            "MEMORY_BUDGET_EXCEEDED",
+            "Activation capture exceeds max_elements before allocation.",
+            requestedElements=element_count,
+            remainingElements=remaining_elements,
+        )
     selected = value if positions is None else value[:, list(positions), :]
-    return selected.detach().to(device="cpu").clone()
+    return selected.detach().to(device="cpu").clone(), element_count
 
 
 def _preflight(model: Any, specs: list[ActivationSpec], *, max_elements: int, max_sequence_tokens: int) -> None:
@@ -180,6 +203,12 @@ def _preflight(model: Any, specs: list[ActivationSpec], *, max_elements: int, ma
     total = 0
     for spec in specs:
         width = inner if spec.location == "mlp_intermediate" else hidden
+        if spec.token_positions is not None and max(spec.token_positions) >= max_sequence_tokens:
+            raise _fail(
+                "INVALID_REQUEST",
+                "tokenPositions contains a position outside max_sequence_tokens.",
+                maxSequenceTokens=max_sequence_tokens,
+            )
         positions = len(spec.token_positions) if spec.token_positions is not None else max_sequence_tokens
         total += positions * width
     if total > max_elements:
@@ -206,28 +235,50 @@ class ActivationCaptureSession:
         if len(self.specs) > 16:
             raise _fail("INVALID_REQUEST", "At most 16 activation captures may be installed.")
         _preflight(model, self.specs, max_elements=max_elements, max_sequence_tokens=max_sequence_tokens)
+        self.max_elements = max_elements
+        self.max_sequence_tokens = max_sequence_tokens
+        self._captured_elements = 0
         self.values: list[list[Any]] = [[] for _ in self.specs]
         self._handles: list[Any] = []
         self._closed = False
 
+    def _capture(self, value: Any, selected: ActivationSpec) -> Any:
+        captured, element_count = _select(
+            value,
+            selected.token_positions,
+            field=selected.location,
+            torch=self.torch,
+            max_sequence_tokens=self.max_sequence_tokens,
+            remaining_elements=self.max_elements - self._captured_elements,
+        )
+        self._captured_elements += element_count
+        return captured
+
     def install(self) -> "ActivationCaptureSession":
         if self._closed:
             raise _fail("INVALID_REQUEST", "Activation capture session is closed.")
-        for index, spec in enumerate(self.specs):
-            module, location = _module_for(self.model, spec)
+        if self._handles:
+            return self
+        modules = [_module_for(self.model, spec) for spec in self.specs]
+        try:
+            for index, (spec, (module, location)) in enumerate(zip(self.specs, modules)):
+                def capture_pre(_module: Any, inputs: Any, capture_index: int = index, selected: ActivationSpec = spec) -> None:
+                    if not inputs:
+                        raise _fail("OPERATION_UNSUPPORTED", "Residual stream pre-hook received no input.")
+                    self.values[capture_index].append(self._capture(inputs[0], selected))
 
-            def capture_pre(_module: Any, inputs: Any, capture_index: int = index, selected: ActivationSpec = spec) -> None:
-                if not inputs:
-                    raise _fail("OPERATION_UNSUPPORTED", "Residual stream pre-hook received no input.")
-                self.values[capture_index].append(_select(inputs[0], selected.token_positions, field=selected.location, torch=self.torch))
+                def capture_post(_module: Any, _inputs: Any, output: Any, capture_index: int = index, selected: ActivationSpec = spec) -> None:
+                    self.values[capture_index].append(self._capture(_first(output), selected))
 
-            def capture_post(_module: Any, _inputs: Any, output: Any, capture_index: int = index, selected: ActivationSpec = spec) -> None:
-                self.values[capture_index].append(_select(_first(output), selected.token_positions, field=selected.location, torch=self.torch))
-
-            if location == "resid_pre":
-                self._handles.append(module.register_forward_pre_hook(capture_pre))
-            else:
-                self._handles.append(module.register_forward_hook(capture_post))
+                if location == "resid_pre":
+                    self._handles.append(module.register_forward_pre_hook(capture_pre))
+                else:
+                    self._handles.append(module.register_forward_hook(capture_post))
+        except Exception:
+            for handle in reversed(self._handles):
+                handle.remove()
+            self._handles.clear()
+            raise
         return self
 
     def close(self) -> None:
@@ -248,22 +299,42 @@ class ActivationCaptureSession:
 class ActivationPatchSession:
     """Temporarily replace comparison activations with explicit reference values."""
 
-    def __init__(self, model: Any, spec: Mapping[str, Any] | ActivationPatchSpec, reference: Any, torch: Any) -> None:
+    def __init__(
+        self,
+        model: Any,
+        spec: Mapping[str, Any] | ActivationPatchSpec,
+        reference: Any,
+        torch: Any,
+        *,
+        max_elements: int = 1_000_000,
+    ) -> None:
         self.model = model
         self.spec = coerce_patch_spec(spec)
-        self.reference = reference.detach().to(device="cpu").clone() if isinstance(reference, torch.Tensor) else reference
         self.torch = torch
         self._handles: list[Any] = []
         self._closed = False
-        if not isinstance(self.reference, torch.Tensor) or self.reference.ndim != 3:
+        if type(max_elements) is not int or max_elements <= 0:
+            raise _fail("INVALID_REQUEST", "max_elements must be a positive integer.")
+        if not isinstance(reference, torch.Tensor) or reference.ndim != 3:
             raise _fail("INVALID_REQUEST", "Reference activation must be a [batch, sequence, hidden] tensor.")
         _module_for(model, ActivationSpec(self.spec.layer, self.spec.location))
-        if any(position >= self.reference.shape[1] for position in self.spec.source_positions):
-            raise _fail("INVALID_REQUEST", "sourcePositions contains an index outside the reference activation.", referenceSequenceLength=int(self.reference.shape[1]))
+        if any(position >= reference.shape[1] for position in self.spec.source_positions):
+            raise _fail("INVALID_REQUEST", "sourcePositions contains an index outside the reference activation.", referenceSequenceLength=int(reference.shape[1]))
+        element_count = int(reference.shape[0]) * len(self.spec.source_positions) * int(reference.shape[2])
+        if element_count > max_elements:
+            raise _fail(
+                "MEMORY_BUDGET_EXCEEDED",
+                "Activation patch reference exceeds max_elements before allocation.",
+                estimatedElements=element_count,
+                maxElements=max_elements,
+            )
+        self.reference = reference[:, list(self.spec.source_positions), :].detach().to(device="cpu").clone()
 
     def install(self) -> "ActivationPatchSession":
         if self._closed:
             raise _fail("INVALID_REQUEST", "Activation patch session is closed.")
+        if self._handles:
+            return self
         module, location = _module_for(self.model, ActivationSpec(self.spec.layer, self.spec.location))
 
         def patch_tensor(value: Any) -> Any:
@@ -274,7 +345,7 @@ class ActivationPatchSession:
             if any(position >= value.shape[1] for position in self.spec.destination_positions):
                 raise _fail("INVALID_REQUEST", "destinationPositions contains an index outside the comparison activation.", comparisonSequenceLength=int(value.shape[1]))
             result = value.clone()
-            source = self.reference[:, list(self.spec.source_positions), :].to(device=value.device, dtype=value.dtype)
+            source = self.reference.to(device=value.device, dtype=value.dtype)
             result[:, list(self.spec.destination_positions), :] = source
             return result
 

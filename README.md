@@ -14,9 +14,9 @@ Alter is a local-first workbench for inspecting model weights and measuring how 
 - Discover MCP tools and submit bounded local-engine jobs through the MCP bridge.
 - Validate versioned experiment artifacts through `@alter/sdk`.
 
-The native engine is exercised by deterministic GPT-2 tests and bounded CPU runs on an explicitly supplied, commit-pinned public GPT-2 checkpoint. The CLI uses local files and never downloads weights automatically. CUDA inference, browser transformer interventions, GPT-NeoX/Pythia execution, and Llama execution remain unverified or unsupported. See the [verification matrix](docs/testing/verification-matrix.md) for evidence levels.
+The native engine is exercised by deterministic GPT-2 tests and bounded CPU runs on an explicitly supplied local GPT-2 checkpoint. Its local weight-file SHA-256 is recorded; the revision string was operator-supplied and was not verified against the Hub. The CLI uses local files and never downloads weights automatically. CUDA inference, browser transformer interventions, GPT-NeoX/Pythia execution, and Llama execution remain unsupported or unverified. See the [verification matrix](docs/testing/verification-matrix.md) for evidence levels.
 
-The current local verification run passed `npm test` 71/71 (contracts 13, CLI 4, browser/WebGPU 35, MCP 19), native pytest 67/67, build, lint, and `git diff --check`.
+The current local verification run passed `npm test` 76/76 (contracts and research 18, CLI 4, browser/WebGPU 35, MCP 19), native pytest 98/98, build, lint, and `git diff --check`. The full 96-example attention-head scan is being rerun after balancing candidate mention order.
 
 ## Repository and deployment
 
@@ -41,6 +41,8 @@ Shared TypeScript contracts and JSON Schemas define manifests, experiments, resu
 ```
 
 See [architecture](docs/architecture/overview.md), the [engine](docs/architecture/engine.md), [browser](docs/architecture/browser.md), [MCP](docs/architecture/mcp.md), and [contracts](docs/architecture/contracts.md).
+
+Start with the [documentation map](docs/README.md) or the [five-minute quickstart](docs/quickstart.md).
 
 ## Requirements
 

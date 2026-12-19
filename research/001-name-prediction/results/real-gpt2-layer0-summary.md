@@ -1,4 +1,9 @@
-# Real-checkpoint scan summary
+# Superseded preliminary scan summary
+
+**Historical result:** this earlier two-head, 36-example scan is not the
+flagship case-study result. It predates the balanced target-introduction-order
+dataset. The current full scan is documented in
+[`name-preference-gpt2-layer0-summary.md`](name-preference-gpt2-layer0-summary.md).
 
 Execution date: 2026-12-18
 

@@ -94,7 +94,7 @@ class ModelFiles:
     shards: tuple[Path, ...]
     total_file_bytes: int
     config: dict[str, Any]
-    model_id: str
+    model_id: str | None
     expected_weight_map: dict[str, str] | None = None
 
 
@@ -109,6 +109,28 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             raise ValueError(f"duplicate JSON key: {key}")
         result[key] = value
     return result
+
+
+def _safe_hf_repo_id(value: Any) -> str | None:
+    """Return a syntactically safe Hub repo ID, never a filesystem path."""
+    if not isinstance(value, str) or not value or value != value.strip() or len(value) > 193:
+        return None
+    if value.startswith(("/", "\\", "~")) or "\\" in value or re.match(r"^[A-Za-z]:", value):
+        return None
+    parts = value.split("/")
+    if len(parts) > 2 or any(part in {"", ".", ".."} for part in parts):
+        return None
+    for part in parts:
+        if (
+            len(part) > 96
+            or not re.fullmatch(r"[A-Za-z0-9._-]+", part)
+            or part.startswith((".", "-"))
+            or part.endswith((".", "-"))
+            or ".." in part
+            or "--" in part
+        ):
+            return None
+    return value
 
 
 def _read_json(path: Path, max_bytes: int, label: str) -> dict[str, Any]:
@@ -208,7 +230,7 @@ def _safe_model_files(path: str | os.PathLike[str], max_model_bytes: int) -> Mod
                 counted.add(related.resolve())
     if total > max_model_bytes:
         raise _error("MODEL_TOO_LARGE", "Model files exceed the configured byte limit.", actualBytes=total, maxModelBytes=max_model_bytes)
-    model_id = str((config.get("_name_or_path") or root.name) if selected.is_dir() else selected.stem)
+    model_id = _safe_hf_repo_id(config.get("_name_or_path"))
     return ModelFiles(root, files, total, config, model_id, expected_weight_map if selected.is_dir() else None)
 
 
@@ -383,8 +405,13 @@ def inspect_model(path: str | os.PathLike[str], *, max_model_bytes: int = 10 * 1
     context = files.config.get("n_positions", files.config.get("max_position_embeddings"))
     # File size includes the listed weight shards and related model/tokenizer files.
     total_bytes = files.total_file_bytes
+    fingerprint_config = dict(files.config)
+    if files.model_id is None:
+        # `_name_or_path` is source-local metadata when it is not a safe Hub ID.
+        # Excluding it keeps the content/layout fingerprint stable across moves.
+        fingerprint_config.pop("_name_or_path", None)
     fingerprint_payload = {
-        "config": files.config,
+        "config": fingerprint_config,
         "shards": [
             {
                 "name": shard.relative_to(files.root).as_posix() if files.root.is_dir() else shard.name,
@@ -397,12 +424,19 @@ def inspect_model(path: str | os.PathLike[str], *, max_model_bytes: int = 10 * 1
             for tensor in tensors.values()
         ],
     }
-    fingerprint = "manifest-sha256:" + hashlib.sha256(json.dumps(fingerprint_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    fingerprint_digest = hashlib.sha256(json.dumps(fingerprint_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    fingerprint = "manifest-sha256:" + fingerprint_digest
+    architecture = _architecture(files, tensors)
+    architecture_label = files.config.get("model_type")
+    if not isinstance(architecture_label, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", architecture_label):
+        architecture_label = "model"
+    model_id = files.model_id or f"local-{architecture_label.lower()}-{fingerprint_digest[:16]}"
+    display_name = files.model_id or f"Local {architecture_label} model"
     return {
         "schemaVersion": "1.0",
-        "modelId": files.model_id,
-        "displayName": files.config.get("_name_or_path") or files.model_id,
-        "architecture": _architecture(files, tensors),
+        "modelId": model_id,
+        "displayName": display_name,
+        "architecture": architecture,
         "format": "safetensors",
         "parameterCount": sum(t.element_count for t in tensors.values()),
         "tensorCount": len(tensors),

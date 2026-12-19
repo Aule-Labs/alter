@@ -131,7 +131,7 @@ Comparison requires artifacts for the same model identifier. It compares recorde
 
 ## Resource flags
 
-`experiment run` and `experiment scan` support:
+`experiment run`, `experiment dataset`, and `experiment scan` support:
 
 ```text
 --device cpu|cuda
