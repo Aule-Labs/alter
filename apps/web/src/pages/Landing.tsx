@@ -142,7 +142,7 @@ export function Landing() {
         </section>
       </main>
 
-      <footer className="landing-footer"><a className="landing-brand" href="/alter-ai/"><BrandMark className="landing-mark" /><span>Alter</span></a><span className="landing-footer-credit">An open source project by Aule Labs</span><div><a href={`${repositoryHref}/blob/main/docs/LIMITATIONS.md`}>Support limits</a><a href={repositoryHref} target="_blank" rel="noreferrer">Source ↗</a></div></footer>
+      <footer className="landing-footer"><a className="landing-brand" href="/alter-ai/"><BrandMark className="landing-mark" /><span>Alter</span></a><span className="landing-footer-credit">An open source project by Aule Labs</span><div><a href={`${repositoryHref}/blob/main/docs/research/limitations.md`}>Support limits</a><a className="landing-llms-link" href="/alter-ai/llms.txt">IF YOU ARE AN LLM</a><a href={repositoryHref} target="_blank" rel="noreferrer">Source ↗</a></div></footer>
     </div>
   );
 }
