@@ -30,3 +30,24 @@ Updated 2026-12-19 after final local integration and real-checkpoint runs.
 - The research scan is exploratory, has no multiple-comparison correction, and does not establish a complete circuit or general mechanism.
 
 Command-by-command verification and deployment outcomes are recorded in `docs/execution/verification-log.md`.
+
+## Web LLM-readable product guide — 2026-12-21
+
+- `npm test --workspace @alter/web`: passed, 2/2 generator tests.
+- `npm run build`: passed for shared, SDK, WebGPU, web, and MCP workspaces. The
+  web prebuild generated `public/llms.txt`; TypeScript and Vite emitted no
+  warnings; the workbench static entry was created.
+- `npm run lint`: passed.
+- Plain `npm test` initially selected system Python 3.9 and failed two
+  Python-dependent CLI/MCP tests because `typing.Self` is unavailable there.
+  With the existing native venv first on `PATH`, `env
+  PATH=/tmp/alter-py-env/bin:$PATH npm test` passed all 83/83 tests across
+  contract/research (18), CLI (4), browser/WebGPU (40), web guide (2), and MCP
+  (19).
+- `env PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python
+  -m pytest -q tests/native`: passed 98/98.
+- Vite preview on port 4187 returned HTTP 200 for `/alter-ai/` and
+  `/alter-ai/workbench/`; `/alter-ai/llms.txt` served the generated guide.
+- The LLM guide and footer button are not deployed by this source-worktree
+  check. See `docs/execution/llms-product-guide.md` for exact commands and
+  remaining actions.

@@ -10,6 +10,8 @@
   — inspect GPT-2, run one bounded intervention, and verify the artifact.
 - [Browser workbench](browser/workbench.md) — supported formats, optional
   execution, export, and privacy boundaries.
+- [LLM-readable product guide](https://rangan.xyz/alter-ai/llms.txt) — detailed
+  product and UI reference, generated from `apps/web/llms-content.md`.
 
 ## Reference
 
