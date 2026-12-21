@@ -1,115 +1,148 @@
 import { useState } from "react";
-import { WeightMatrixIllustration } from "../components/WeightMatrixIllustration.js";
+import "./Landing.css";
+import { BrandMark } from "../components/BrandMark.js";
 
 const workbenchHref = "/alter-ai/workbench";
-const githubHref = "https://github.com/Aule-Labs/alter";
-const cliReadmeHref = `${githubHref}/blob/main/packages/cli/README.md`;
-const npmInstallCommand = "npm install -g @aule-labs/alter";
+const repositoryHref = "https://github.com/Aule-Labs/alter";
+const cliReadmeHref = `${repositoryHref}/blob/main/packages/cli/README.md`;
+const researchBase = `${repositoryHref}/blob/main/research/001-name-prediction`;
+const researchFigure = new URL("../../../../research/001-name-prediction/figures/name-preference-gpt2-layer0.svg", import.meta.url).href;
+const sourceSetupCommand = "git clone https://github.com/Aule-Labs/alter.git\ncd alter && npm ci";
 
-function NpmInstallCommand() {
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
-
-  const copyCommand = async () => {
-    try {
-      await navigator.clipboard.writeText(npmInstallCommand);
-      setCopyState("copied");
-      window.setTimeout(() => setCopyState("idle"), 1800);
-    } catch {
-      setCopyState("failed");
-    }
-  };
-
+function InterventionFigure() {
+  const values = [
+    .2, .62, .38, .78, .32, .55, .24, .72,
+    .48, .29, .84, .43, .66, .36, .9, .51,
+    .31, .75, .45, .58, .27, .88, .4, .69,
+    .82, .34, .63, .21, .74, .46, .57, .3,
+    .41, .93, .28, .67, .5, .77, .35, .61,
+    .7, .39, .86, .25, .56, .33, .8, .47,
+  ];
   return (
-    <>
-      <div className="npm-command">
-        <code>{npmInstallCommand}</code>
-        <button className="npm-copy-button" type="button" onClick={() => void copyCommand()} aria-label="Copy planned npm install command">
-          {copyState === "copied" ? "Copied" : copyState === "failed" ? "Try again" : "Copy"}
-        </button>
-        <span className="package-status">Not published yet</span>
-      </div>
-      <span className="visually-hidden" role="status" aria-live="polite">
-        {copyState === "copied" ? "Install command copied to clipboard." : copyState === "failed" ? "Copy failed. Select the command and copy it manually." : ""}
-      </span>
-    </>
+    <figure className="landing-figure">
+      <figcaption className="landing-figure-head">
+        <span className="landing-figure-index">Fig. 01</span>
+      </figcaption>
+      <svg className="landing-matrix" viewBox="0 0 540 352" role="img" aria-labelledby="matrix-title matrix-description">
+        <title id="matrix-title">A schematic weight matrix with one altered value</title>
+        <desc id="matrix-description">An ordered matrix of neutral cells. One orange cell marks an illustrative intervention and a fine line traces its path. This is not a model measurement.</desc>
+        <path className="landing-trace" d="M54 56H129V122H217V188H305V254H394V320H486" />
+        {values.map((value, index) => {
+          const col = index % 8;
+          const row = Math.floor(index / 8);
+          const selected = row === 2 && col === 3;
+          return <rect key={index} className={selected ? "landing-cell landing-cell-altered" : "landing-cell"} x={54 + col * 62} y={56 + row * 44} width="36" height="26" rx="2" style={{ opacity: selected ? 1 : .28 + value * .64 }} />;
+        })}
+        <circle className="landing-trace-point" cx="235" cy="166" r="4" />
+        <text className="landing-svg-label" x="54" y="26">BASELINE</text>
+        <text className="landing-svg-label" x="397" y="340">PERTURBED</text>
+      </svg>
+      <div className="landing-figure-foot"><span className="landing-figure-note"><i aria-hidden="true" /> Illustrative, not measured data</span></div>
+    </figure>
   );
 }
 
 export function Landing() {
+  const [copyStatus, setCopyStatus] = useState("");
+  const copySetupCommand = async () => {
+    try {
+      await navigator.clipboard.writeText(sourceSetupCommand);
+      setCopyStatus("Source setup commands copied.");
+    } catch {
+      setCopyStatus("Clipboard access is unavailable. Select the commands and copy them manually.");
+    }
+  };
+
   return (
-    <div className="site-shell">
-      <header className="site-header">
-        <nav className="site-nav" aria-label="Main navigation">
-          <a className="wordmark" href="/alter-ai/" aria-label="Alter home">
-            Alter<span className="wordmark-period">.</span>
-          </a>
-          <div className="nav-links">
-            <a className="nav-github" href={githubHref} target="_blank" rel="noreferrer" aria-label="Open Alter on GitHub">
-              <svg className="github-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5a9.5 9.5 0 0 0-3 18.51c.48.09.66-.2.66-.46v-1.63c-2.7.59-3.27-1.15-3.27-1.15-.44-1.12-1.08-1.42-1.08-1.42-.88-.6.07-.59.07-.59.97.07 1.49 1 1.49 1 .86 1.48 2.25 1.05 2.8.8.09-.62.34-1.05.62-1.29-2.15-.24-4.42-1.08-4.42-4.8 0-1.06.38-1.92 1-2.6-.1-.24-.43-1.23.1-2.57 0 0 .82-.26 2.67 1a9.25 9.25 0 0 1 4.86 0c1.85-1.26 2.67-1 2.67-1 .53 1.34.2 2.33.1 2.57.62.68 1 1.54 1 2.6 0 3.73-2.27 4.55-4.43 4.79.35.3.66.88.66 1.78v2.51c0 .26.18.56.67.46A9.5 9.5 0 0 0 12 2.5Z" /></svg>
-              <span className="github-label">GitHub</span>
-            </a>
-            <a className="nav-workbench" href={workbenchHref}>Workbench</a>
+    <div className="landing-page">
+      <header className="landing-header">
+        <nav className="landing-nav" aria-label="Main navigation">
+          <a className="landing-brand" href="/alter-ai/" aria-label="Alter home"><BrandMark className="landing-mark" /><span>Alter</span></a>
+          <div className="landing-nav-links">
+            <a href={`${repositoryHref}/tree/main/docs`}>Documentation</a>
+            <a href="#research">Research</a>
+            <a href={repositoryHref} target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+            <a className="landing-nav-cta" href={workbenchHref}>Open workbench <span aria-hidden="true">↗</span></a>
           </div>
         </nav>
       </header>
 
       <main>
         <section className="landing-hero">
-          <div className="hero-content">
-            <div className="hero-copy">
-              <h1>Inspect model files.<br /><span>Run controlled tests.</span></h1>
-              <p className="hero-description">
-                Alter maps local AI model files and shows their layers and values. Start a test only when you want one.
-              </p>
-              <div className="hero-actions">
-                <a className="button button-primary" href={workbenchHref}>Open inspector</a>
-                <a className="button button-secondary" href={cliReadmeHref} target="_blank" rel="noreferrer">Install the CLI</a>
-              </div>
-              <div className="hero-command">
-                <p className="command-label">Planned CLI install</p>
-                <NpmInstallCommand />
-                <a className="source-setup-link" href={cliReadmeHref} target="_blank" rel="noreferrer">Install from GitHub</a>
+          <div className="landing-hero-inner">
+            <div className="landing-hero-copy">
+              <h1>Look inside<br />the <em>weights.</em></h1>
+              <p className="landing-intro">Inspect neural network weights, apply controlled ablations, and measure behavioral change. Completely in your browser and local engine. No cloud upload.</p>
+              <p className="landing-boundary">The browser reads files on your device. Dense v1 and the bundled fixture are the only browser execution paths.</p>
+              <div className="landing-actions">
+                <a className="landing-primary" href={workbenchHref}>Open the workbench <span aria-hidden="true">↗</span></a>
+                <a className="landing-secondary" href={cliReadmeHref} target="_blank" rel="noreferrer">Explore the CLI <span aria-hidden="true">↗</span></a>
               </div>
             </div>
-
-            <WeightMatrixIllustration />
+            <InterventionFigure />
+            <div className="landing-hero-index"><span>01 / 03</span><span>INSPECT → INTERVENE → MEASURE</span></div>
           </div>
         </section>
 
-        <section className="landing-capabilities" aria-labelledby="capabilities-title">
-          <div className="section-heading">
-            <p className="field-label">WHAT ALTER DOES</p>
-            <h2 id="capabilities-title">Understand the file before you run the model.</h2>
+        <section className="landing-method" aria-labelledby="method-heading">
+          <div className="landing-section-title">
+            <h2 id="method-heading">From file to finding.</h2>
           </div>
-          <div className="capabilities-grid">
-            <article className="capability-item">
-              <h3>Pick a model file</h3>
-              <p>Choose a file from your computer. It stays on your computer.</p>
-            </article>
-            <article className="capability-item">
-              <h3>See how it is built</h3>
-              <p>Browse its layers, shapes, and numbers without starting the model.</p>
-            </article>
-            <article className="capability-item">
-              <h3>Try it when ready</h3>
-              <p>Browser testing stays off until you turn it on yourself.</p>
-            </article>
+          <div className="landing-steps">
+            <article className="landing-step"><span className="landing-step-number">01</span><div><h3>Inspect:</h3><p>Validate tensor shapes, headers, and parameter statistics without loading heavy frameworks.</p></div><span className="landing-step-rule" /></article>
+            <article className="landing-step"><span className="landing-step-number">02</span><div><h3>Intervene:</h3><p>Ablate attention heads, scale activations, or mask weights reversibly.</p></div><span className="landing-step-rule" /></article>
+            <article className="landing-step"><span className="landing-step-number">03</span><div><h3>Measure:</h3><p>Quantify logit differences, target token probabilities, and perplexity.</p></div><span className="landing-step-rule" /></article>
           </div>
         </section>
 
-        <section className="install-strip" aria-labelledby="install-title">
-          <div className="install-copy">
-            <p className="field-label">RUN IT LOCALLY</p>
-            <h2 id="install-title">Install the CLI.</h2>
-            <p>Clone the public repository, install the workspace, and run Alter from your own machine.</p>
+        <section className="landing-product" aria-labelledby="product-heading">
+          <div className="landing-product-heading">
+            <h2 id="product-heading">Inspect a tensor.<br />Read its statistics.</h2>
+            <p>This screenshot shows a local Dense test fixture with <code>dense.0.weight</code> selected. The tensor shape, type, and sampled statistics come from browser inspection.</p>
           </div>
-          <div className="install-panel">
-            <code>git clone https://github.com/Aule-Labs/alter.git<br />cd alter &amp;&amp; npm ci</code>
-            <a className="button button-primary" href={cliReadmeHref} target="_blank" rel="noreferrer">CLI setup</a>
+          <figure className="landing-product-figure">
+            <picture>
+              <source media="(max-width: 650px)" srcSet="/alter-ai/workbench-inspection-mobile.png" />
+              <img src="/alter-ai/workbench-inspection-desktop.png" alt="Alter Workbench inspecting a local Dense test file. The tensor tree lists dense.0.weight, dense.0.bias, dense.1.weight, and dense.1.bias; dense.0.weight is selected with its shape, data type, and sampled statistics." loading="lazy" />
+            </picture>
+            <figcaption><span>Local test data · tensor inspection</span><span>This fixture is inspection-only.</span></figcaption>
+          </figure>
+          <a className="landing-product-link" href={workbenchHref}>Open the workbench <span aria-hidden="true">↗</span></a>
+        </section>
+
+        <section id="research" className="landing-research" aria-labelledby="research-heading">
+          <div className="landing-research-copy">
+            <h2 id="research-heading">Research 001: What changes when one attention head is ablated?</h2>
+            <p className="landing-research-lede">A bounded educational study measures how layer-0 attention-head ablation changes target-versus-alternative next-token preference across generated prompts.</p>
+            <dl className="landing-research-facts">
+              <div><dt>Checkpoint</dt><dd>One locally supplied GPT-2-compatible checkpoint</dd></div>
+              <div><dt>Prompts</dt><dd>72 indirect-object-style prompts and 24 explicit-name positive-control prompts</dd></div>
+              <div><dt>Coverage</dt><dd>12 layer-0 heads · 192 of 192 head/group measurements</dd></div>
+              <div><dt>Metric</dt><dd>Target-minus-alternative logit difference; effect is modified minus baseline</dd></div>
+            </dl>
+            <p className="landing-research-result"><span>Example pooled effect</span><strong>Head 10 · −1.621 logits</strong><small>Mean over 72 task prompts. The control mean was +0.595 logits over 24 prompts.</small></p>
+            <p className="landing-research-limit">This is an exploratory conditional measurement, not a complete IOI-circuit reproduction or evidence of a unique mechanism. The 192 comparisons have no multiple-comparison correction; results vary by template and name group.</p>
+            <div className="landing-research-links"><a href={`${researchBase}/methodology.md`}>Methodology</a><a href={`${researchBase}/limitations.md`}>Limitations</a><a href={`${researchBase}/reproduction.md`}>Reproduction</a></div>
           </div>
+          <figure className="landing-research-figure">
+            <img src={researchFigure} alt="Measured GPT-2 layer-zero attention-head ablation figure showing per-template signed effects, baseline preference, and comparison with the explicit-name control." loading="lazy" />
+            <figcaption>Measured data from the committed scan report. The explicit-name condition is a positive control, not a matched neutral-context control. <a href={`${researchBase}/results/name-preference-gpt2-layer0-summary.md`}>Full results</a></figcaption>
+          </figure>
+        </section>
+
+        <section className="landing-scope" aria-label="Support boundaries">
+          <div className="landing-scope-intro"><h2>Inspection and execution are different capabilities.</h2></div>
+          <div className="landing-scope-item"><span className="landing-scope-mark" aria-hidden="true">I</span><div><h3>Inspect</h3><p>Read Safetensors structure and sampled tensor statistics locally. A readable file is not necessarily runnable.</p></div></div>
+          <div className="landing-scope-item"><span className="landing-scope-mark" aria-hidden="true">E</span><div><h3>Execute</h3><p>Browser experiments support a small Dense v1 graph or the deterministic fixture. Transformer execution in the browser is unsupported.</p></div></div>
+        </section>
+
+        <section className="landing-local">
+          <div><h2>Bring your own model.<br />Keep control of it.</h2><p>The static host serves this interface only. The browser reads selected files on your device; the native CLI runs against files on your computer. Optional MCP sends experiment requests and results to the configured service, while its local bridge reads the model files.</p></div>
+          <div className="landing-local-panel"><div className="landing-local-panel-head"><span>GET THE SOURCE</span><span>01 — 02</span></div><div className="landing-command"><code><span>git clone</span> https://github.com/Aule-Labs/alter.git<br /><span>cd</span> alter <span>&amp;&amp; npm ci</span></code><button className="landing-copy-button" type="button" onClick={() => void copySetupCommand()}>{copyStatus === "Source setup commands copied." ? "Copied" : "Copy"}</button></div><span className="landing-copy-status" role="status" aria-live="polite">{copyStatus}</span><a href={cliReadmeHref} target="_blank" rel="noreferrer">Read CLI setup <span aria-hidden="true">↗</span></a></div>
         </section>
       </main>
 
+      <footer className="landing-footer"><a className="landing-brand" href="/alter-ai/"><BrandMark className="landing-mark" /><span>Alter</span></a><span className="landing-footer-credit">An open source project by Aule Labs</span><div><a href={`${repositoryHref}/blob/main/docs/LIMITATIONS.md`}>Support limits</a><a href={repositoryHref} target="_blank" rel="noreferrer">Source ↗</a></div></footer>
     </div>
   );
 }
