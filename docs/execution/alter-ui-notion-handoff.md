@@ -2,54 +2,34 @@
 
 Updated: 2026-12-21
 
-This is a copy-ready handoff for the existing Alter project page in the Rangan Balaji Notion workspace. The two-page PDF report is saved at `docs/execution/frontend-ui-run-summary.pdf`.
+This is the copy-ready local handoff for the existing Alter project page in the Rangan Balaji's Space Notion workspace. The final two-page PDF summary is docs/execution/frontend-ui-run-summary.pdf.
 
-## Changes
+## Final UI state
 
-- Replaced layered styling with warm paper, dark ink, and restrained orange; added shared type and spacing tokens, accessible focus and reduced-motion styles, a matrix mark, and favicon.
-- Rebuilt the landing page with a responsive editorial layout, accurate local-first capability copy, and two authentic product states.
-- Hid the native Workbench file input accessibly and opened it from labeled buttons; aligned the “YOU PROVIDE / ALTER SHOWS” rows; removed the unlabeled plus button; added the capability-gated “Try bundled dense fixture” action; regularized sidebar spacing.
-- Added four responsive screenshots for local Dense tensor inspection and a separate deterministic fixture result. No third-party code or visual assets were copied.
-- No backend calculation, shared contract, or model-loading behavior changed in the UI source PRs.
-
-## Delegated agents
-
-| Agent/workstream | Contribution |
-| --- | --- |
-| `foundation` | Shared UI tokens, brand mark/favicon, and build organization; source PR #1. |
-| `landing` | Landing layout, capability copy, and product-state presentation; source PR #3. |
-| `workbench_fix` | Requested Workbench input, empty-state, fixture CTA, and sidebar fixes; source PR #2. |
-| `research_audit` | Reviewed unslop and unsloppify references; adapted product-specific guidance without copying code or assets. |
-| `ui_review` | Independent UI/evidence review; surfaced screenshot and documentation gaps. |
-| `independent_qa` | Responsive, accessibility, interaction, build, and test review. |
-| `site_deployment` | Site integration and Vercel project/access diagnosis. |
-| `deployment` | Deployment follow-through; root verified production after site PR merge. |
-| `docs_closeout` | Updated execution record, engineering memo, and project status. |
-
-These specialized roles were requested as GPT-6 Luna with max reasoning. Runtime does not expose each agent’s effective settings.
+- The landing uses the final approved hero and workflow copy with all kicker labels removed.
+- One tensor-inspection figure remains with desktop and mobile variants. It is labeled as local inspection test data. Fixture screenshot files were removed from the landing bundle; the Workbench fixture action remains separate.
+- Fig. 01 remains, and the Research 001 SVG is visible on mobile.
+- Section-boundary spacing increased by 24px total. Numeric displays use tabular lining figures.
+- Workbench file inputs are accessibly hidden and opened through labeled actions; empty-state labels and values align; the unlabeled plus control is removed; sidebar spacing is regularized.
+- No third-party code or artwork was copied. No backend calculation, shared contract, or model-loading behavior changed in the UI work.
 
 ## Verification
 
-- `npm run build` passed with no TypeScript or Vite warnings; `npm run lint` and `git diff --check` passed.
-- With the supported temporary Python 3.12 environment first on `PATH`, `npm test` passed 82/82 (contracts/research 18, CLI 5, WebGPU 40, MCP 19); native pytest passed 103/103; Ruff passed.
-- Local Playwright/Chromium checked landing and Workbench at 16 viewport widths (32 route/viewport combinations). There was no horizontal overflow, axe WCAG 2.1 A/AA finding, external request, or page error; all four images loaded.
-- Production checks at 390px and 1440px passed those same checks. The deterministic fixture ran in software WebGPU: baseline 0.450785, modified 0.425557, delta −0.025227.
-- Local preview: `http://127.0.0.1:4173/alter-ai/`.
+- Root npm run build passed without TypeScript or Vite warnings. Root npm run lint and git diff --check passed.
+- With /tmp/alter-py-env/bin first on PATH and ALTER_PYTHON=/tmp/alter-py-env/bin/python, the JavaScript suite passed 81/81 (contracts/research 18, CLI 4, WebGPU 40, MCP 19). Native pytest passed 98/98; Ruff passed in the same Python 3.12 environment.
+- The separate site build passed. Site source lint npm run lint --prefix web/landing -- src passed; unscoped site lint exited 0 with warnings from minified generated JavaScript in public/.
+- Local and live route checks returned HTTP 200 for the landing, both direct Workbench routes, llms.txt, the Dense guide, desktop/mobile inspection screenshots, and the Research 001 SVG. The old fixture screenshot paths return 404.
+- The 16-width Chromium/Playwright matrix passed before final landing polish. After site PR #4 deployed the CSS correction, QA checked local and live landing/Workbench routes at 320, 390, 768, and 1440px. At each width, documentWidth equaled the viewport; there were no axe WCAG 2A/2AA/2.1A/2.1AA violations, page/console errors, external requests, or HTTP responses >=400. Hero/workflow copy matched, kicker count was 0, product figure count was 1, screenshots and Research SVG decoded and were visible, and .landing-research-result strong computed fontVariantNumeric as lining-nums tabular-nums.
 
-## Deployment and remaining work
+## Source PRs and production site
 
-- Site PR [TaxCollector23/ranganbalaji #2](https://github.com/TaxCollector23/ranganbalaji/pull/2) merged on 2026-12-21 at `62b9701b8f30d6210c1634fb88d5096197568151`. Landing, direct Workbench, `llms.txt`, Dense guide, and four screenshot assets return HTTP 200 at [rangan.xyz/alter-ai](https://rangan.xyz/alter-ai/).
-- Alter changes are pushed as stacked drafts: [#1 foundation](https://github.com/Aule-Labs/alter/pull/1), [#2 Workbench](https://github.com/Aule-Labs/alter/pull/2), and [#3 landing](https://github.com/Aule-Labs/alter/pull/3). PR #1 CI passed. Review/merge #1 → #2 → #3 remains. No direct push to Alter `main` was made.
-- The shared checkout contains unrelated dirty files; they are outside these UI PRs. No further site push is needed.
-- During deployment diagnosis, a Vercel CLI session targeted the wrong team/project. The temporary protection-bypass secret created in that route was revoked and verified to have zero entries; no other protection setting changed.
+- Alter source PRs [#1](https://github.com/Aule-Labs/alter/pull/1), [#2](https://github.com/Aule-Labs/alter/pull/2), [#3](https://github.com/Aule-Labs/alter/pull/3), and [#4](https://github.com/Aule-Labs/alter/pull/4) remain drafts. PR #3 contains polish commit e647a37 and CSS correction 5e25c23; foundation PR #1 CI passed.
+- Separate site PR [#3](https://github.com/TaxCollector23/ranganbalaji/pull/3) merged at a4c3a31b5c7cf4dc373e748222978f3d398fba21. The [landing](https://rangan.xyz/alter-ai/) and direct [Workbench](https://rangan.xyz/alter-ai/workbench) are live.
+- Site PR [#4](https://github.com/TaxCollector23/ranganbalaji/pull/4) merged at bc8242b and deployed the CSS correction. Live HTTP route/asset checks and the four-width local/live matrix passed, including the selector's lining-nums tabular-nums computed style.
+- Earlier deployment diagnosis used a Vercel CLI session in the wrong project/scope. The temporary protection-bypass secret was revoked and verified to have zero entries; no other Vercel protection setting changed.
 
-## Limitations
+## Limitations and Notion status
 
-- The fixture result is from a software WebGPU adapter; it does not verify physical GPU support or pretrained-model behavior.
-- The screenshot baseline was reconstructed from clean tracked HEAD, not captured from the original dirty worktree.
-- With system Python 3.9, three CLI/MCP tests fail because existing interpreter selection can choose an unsupported Python. The supported Python 3.12 environment passes the reported matrix.
-- Render deployment and npm publication remain deferred.
-
-## Notion status
-
-The first Notion update was blocked by the workspace free-block limit. After the user cleared the blocks, the retry returned `UNAUTHORIZED` with “This app connection requires reauthentication”; the Alter page was not changed. Reconnect the Notion app to the Rangan Balaji workspace, then add this handoff and attach the PDF to the existing Alter project page.
+- The tensor screenshot is inspection test data, not pretrained-model evidence. Physical GPU support and pretrained browser inference are unverified. The tracked-HEAD screenshot baseline was reconstructed from a clean worktree, not captured from the original dirty workspace.
+- System Python 3.9 routing caused three CLI/MCP test failures; the supported Python 3.12 environment passed the recorded verification.
+- The user reconnected Notion. The existing Alter page in Rangan Balaji's Space is updated and the previous PDF is attached. The coordinator will replace that attachment with this final PDF after it is ready.

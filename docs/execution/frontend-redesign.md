@@ -4,75 +4,49 @@ Date: 2026-12-21
 
 ## Build and source checks
 
-| Command | Result |
+| Command or check | Result |
 | --- | --- |
-| `npm run build` | Pass across the full workspace after the final Workbench UI changes; no TypeScript or Vite warnings. |
-| `npm test -w @alter/webgpu` | Pass, 40/40. |
-| `PATH=/tmp/alter-py-env/bin:$PATH ALTER_PYTHON=/tmp/alter-py-env/bin/python npm test` | Pass, 82 total: contracts/research 18, CLI 5, WebGPU 40, MCP 19. |
-| `PATH=/tmp/alter-py-env/bin:$PATH /tmp/alter-py-env/bin/python -m pytest -q tests/native` | Pass: 103 tests. |
-| `PATH=/tmp/alter-py-env/bin:$PATH /tmp/alter-py-env/bin/ruff check packages/engine tests/native` | Pass: all checks passed. |
-| `npm run lint` | Pass, exit 0. |
-| `git diff --check` | Pass. |
+| npm run build | Pass across the full Alter workspace; no TypeScript or Vite warnings. |
+| npm run lint | Root lint passed. |
+| git diff --check | Pass. |
+| PATH=/tmp/alter-py-env/bin:$PATH ALTER_PYTHON=/tmp/alter-py-env/bin/python npm test | Pass, 81 total: contracts/research 18, CLI 4, WebGPU 40, MCP 19. |
+| PATH=/tmp/alter-py-env/bin:$PATH /tmp/alter-py-env/bin/python -m pytest -q tests/native | Pass, 98 tests. |
+| PATH=/tmp/alter-py-env/bin:$PATH /tmp/alter-py-env/bin/ruff check packages/engine tests/native | Pass. |
+| npm run build --prefix web/landing && node scripts/build-static.mjs | Site build passed in the separate TaxCollector23/ranganbalaji checkout. |
+| npm run lint --prefix web/landing -- src | Pass for site source files. |
+| npm run lint --prefix web/landing | Exit 0; emitted warnings from minified generated JavaScript under public/. |
 
-The passing Python-backed commands use a temporary Python 3.12 virtual environment at `/tmp/alter-py-env` with the engine's documented native and test extras. The initial run with the system Python 3.9 had CLI 3/5 and MCP 18/19 failures because those child processes selected Python 3.9 and could not import `typing.Self`. Putting the supported environment first on `PATH` and setting `ALTER_PYTHON=/tmp/alter-py-env/bin/python` resolved those environment-routing failures. No repository dependency files were changed.
+The Python-backed commands used the temporary Python 3.12 environment at /tmp/alter-py-env. With system Python 3.9, interpreter selection caused three CLI/MCP test failures. Those failures are not counted as passes.
 
-## Preview route smoke check
+## Final landing changes
 
-Started the Vite preview with:
+The landing changes are in Alter source PR #3, commit e647a37. The final polish removed all kickers, set the approved hero and workflow copy, kept one tensor-inspection figure with desktop/mobile variants, removed fixture screenshots from the landing bundle, retained Fig. 01, exposed the Research 001 SVG on mobile, added 24px total section-boundary spacing, and enabled tabular lining figures.
 
-```sh
-npm run preview -w @alter/web -- --host 127.0.0.1
-```
+The remaining screenshot files are:
 
-Checked each path with `curl -sS -o /dev/null -w '%{http_code} %{url_effective}\n' 'http://127.0.0.1:4173<path>'`. All returned HTTP 200:
+- apps/web/public/workbench-inspection-desktop.png
+- apps/web/public/workbench-inspection-mobile.png
 
-- `/alter-ai/`
-- `/alter-ai/workbench`
-- `/alter-ai/workbench/`
-- `/alter-ai/llms.txt`
-- `/alter-ai/dense-safetensors-v1.md`
+They show local Dense tensor inspection labeled as test data. They do not demonstrate pretrained-model behavior. The bundled Workbench fixture remains a separate evaluation action; its former landing screenshot files are not included in the bundle.
 
-These status checks establish that the preview served those paths; they do not establish pixel-level correctness or functional interaction behavior.
+QA found that a font shorthand on .landing-research-result strong reset fontVariantNumeric to normal. The correction is commit 5e25c23 on Alter source PR #3; the source build and diff check passed, and site PR #4 deployed it. QA subsequently confirmed computed fontVariantNumeric as lining-nums tabular-nums at each of the four checked local and live widths.
 
-## Browser review status
+## Browser evidence and baseline
 
-Chromium/Playwright checked both the landing page and Workbench at 16 viewport widths: 320, 360, 375, 390, 412, 650, 651, 768, 820, 900, 901, 1024, 1280, 1366, 1440, and 1920px. All 32 route/viewport combinations had no horizontal overflow, no axe-core violations, no external requests, and no page errors. All four responsive product screenshot images loaded successfully.
+The pre-final-polish local Chromium/Playwright matrix covered the landing and Workbench at 320, 360, 375, 390, 412, 650, 651, 768, 820, 900, 901, 1024, 1280, 1366, 1440, and 1920px (32 route/viewport combinations). All combinations had no horizontal overflow, axe-core violations, external requests, or page errors, and all four then-present screenshot images loaded. This is pre-polish evidence. After final polish and site PR #4 deployment, QA checked local and live landing/Workbench routes at 320, 390, 768, and 1440px. At each width, documentWidth equaled the viewport; there were no axe WCAG 2A/2AA/2.1A/2.1AA violations, page or console errors, external requests, or HTTP responses >=400. The final hero/workflow copy matched, there were zero kickers and one product figure, screenshots and the Research SVG decoded and were visible, and .landing-research-result strong computed fontVariantNumeric as lining-nums tabular-nums.
 
-Two product states are shown in the landing page using four responsive image files. `apps/web/public/workbench-inspection-desktop.png` and `workbench-inspection-mobile.png` show a local Dense parity fixture with `dense.0.weight` selected and its shape, dtype, and statistics; the caption identifies the data as test data and inspection-only. `apps/web/public/workbench-fixture-desktop.png` and `workbench-fixture-mobile.png` show a separate run of the bundled deterministic fixture, its scale control, baseline/modified values, difference, and local history/export action. The latter software WebGPU run returned baseline 0.450785, modified 0.425557, delta −0.025227. This is one deterministic fixture run through a software adapter, not pretrained evidence or physical GPU verification.
+For the comparison baseline, a clean worktree of tracked HEAD a7a7f0f87b2fa444f39aad67ad80db0d3ab2294b was rendered on localhost:4174 with Chromium. Full-page landing and empty Workbench images are in /tmp/alter-ui-review/baseline/. The baseline landing at 390px had a 473px document width, and the empty Workbench showed an unlabeled plus control. This reconstructs tracked HEAD; no screenshot of the original dirty workspace was captured before editing.
 
-The Workbench interaction review also covered hidden native file inputs, the fixture action, local Dense Safetensors inspection/statistics, unsupported architecture messaging, invalid-file errors, and artifact export/import. The local preview is available at `http://127.0.0.1:4173/alter-ai/`.
+## Route and deployment evidence
 
-For a reconstructed baseline, a clean worktree of tracked HEAD `a7a7f0f87b2fa444f39aad67ad80db0d3ab2294b` was rendered on localhost:4174 with Chromium. Full-page landing and empty Workbench screenshots are in `/tmp/alter-ui-review/baseline/` (`landing-desktop.png`, `landing-mobile.png`, `workbench-desktop.png`, `workbench-mobile.png`). Desktop widths matched their viewport widths; the original landing rendered at 390px had a document width of 473px, and the empty Workbench showed the unlabeled plus control. This is a reconstructed tracked-HEAD baseline, not a screenshot of the original dirty working tree before edits.
+Local and live production HTTP checks returned 200 for the landing, both direct Workbench routes, llms.txt, the Dense guide, both inspection screenshot variants, and the Research 001 SVG. The checked live SVG is [name-preference-gpt2-layer0-zmuKgIec.svg](https://www.rangan.xyz/alter-ai/assets/name-preference-gpt2-layer0-zmuKgIec.svg), built from research/001-name-prediction/figures/name-preference-gpt2-layer0.svg. The removed workbench-fixture-desktop.png and workbench-fixture-mobile.png paths return HTTP 404. Production JavaScript contains the final hero/workflow copy and no fixture screenshot reference.
 
-The initial landing overflow at 768px and 390px was fixed; the 16-width matrix now passes for both routes. A reconstructed baseline was also captured from clean tracked HEAD as detailed below. The tested matrix reports page errors, network requests, overflow, axe findings, and responsive image loads; it does not establish physical WebGPU support or complete every possible keyboard-only workflow.
+Site PR [TaxCollector23/ranganbalaji#3](https://github.com/TaxCollector23/ranganbalaji/pull/3) merged at a4c3a31b5c7cf4dc373e748222978f3d398fba21. The live landing is at [rangan.xyz/alter-ai](https://rangan.xyz/alter-ai/) and direct Workbench is at [rangan.xyz/alter-ai/workbench](https://rangan.xyz/alter-ai/workbench). Site PR [#4](https://github.com/TaxCollector23/ranganbalaji/pull/4), which publishes the CSS correction from source commit 5e25c23, merged at bc8242b. The post-deploy local/live four-width matrix passed as recorded above.
 
-Final landing screenshots are in `/tmp/alter-ui-review/final/landing-1440.png`, `landing-1920.png`, `landing-768.png`, and `landing-390.png`. The Workbench state review includes empty, tensor inspection, unsupported execution, invalid-file error, fixture configuration, and completed fixture screenshots under the same directory. The two paired product states on the public landing page are the inspection fixture and the separate bundled-fixture result described above.
+Alter source PRs [#1](https://github.com/Aule-Labs/alter/pull/1), [#2](https://github.com/Aule-Labs/alter/pull/2), [#3](https://github.com/Aule-Labs/alter/pull/3), and [#4](https://github.com/Aule-Labs/alter/pull/4) remain drafts. Foundation PR #1 CI passed. Source PR status and deployed site status are separate.
 
-The tracked-HEAD baseline is useful for comparison but does not capture the original dirty workspace before edits. The responsive fix and final rendered state were checked in Chromium; this before/after comparison uses the reconstructed tracked baseline.
+Earlier deployment diagnosis used a Vercel CLI session in the wrong project/scope context. A temporary protection-bypass secret was revoked and verified to have zero entries; no other Vercel protection setting changed. The preview remains SAML-protected.
 
-## Static site integration
+## Support limits
 
-In the isolated `TaxCollector23/ranganbalaji` checkout at `/tmp/ranganbalaji-alter-ui` on branch `codex/alter-ui-rebrand`, `npm run build --prefix web/landing && node scripts/build-static.mjs` passed. Local static route checks returned HTTP 200 for `/alter-ai/`, `/alter-ai/workbench`, `/alter-ai/workbench/`, `/alter-ai/workbench/index.html`, `/alter-ai/llms.txt`, and `/alter-ai/dense-safetensors-v1.md`. Site PR #2 was subsequently merged and live route verification passed as recorded below. The preview itself remains SAML-protected.
-
-Site PR [TaxCollector23/ranganbalaji#2](https://github.com/TaxCollector23/ranganbalaji/pull/2) was merged at commit `62b9701b8f30d6210c1634fb88d5096197568151`. The production landing page at [rangan.xyz/alter-ai](https://rangan.xyz/alter-ai/) and direct [Workbench](https://rangan.xyz/alter-ai/workbench) are live. HTTP 200 was verified for:
-
-- `https://rangan.xyz/alter-ai/`
-- `https://rangan.xyz/alter-ai/workbench`
-- `https://rangan.xyz/alter-ai/llms.txt`
-- `https://rangan.xyz/alter-ai/dense-safetensors-v1.md`
-- `https://rangan.xyz/alter-ai/workbench-inspection-desktop.png`
-- `https://rangan.xyz/alter-ai/workbench-inspection-mobile.png`
-- `https://rangan.xyz/alter-ai/workbench-fixture-desktop.png`
-- `https://rangan.xyz/alter-ai/workbench-fixture-mobile.png`
-
-Live Chromium/Playwright checks at 390px and 1440px on both routes reported no horizontal overflow, axe-core violations, external requests, or page errors. The live bundled fixture returned baseline 0.450785, modified 0.425557, delta −0.025227 through software WebGPU.
-
-## Source PRs and Vercel incident record
-
-Alter source PRs [#1](https://github.com/Aule-Labs/alter/pull/1), [#2](https://github.com/Aule-Labs/alter/pull/2), and [#3](https://github.com/Aule-Labs/alter/pull/3) are pushed as stacked draft PRs. CI for foundation PR #1 passed.
-
-During deployment work, a Vercel CLI operation ran in the wrong project/scope context and did not establish deployment evidence for this Alter site. A temporary Vercel protection-bypass secret was subsequently revoked; the final check showed zero bypass entries. No other Vercel setting was changed. The merged site PR and verified live HTTP/browser checks above establish the actual deployment status.
-
-The Vercel preview remains SAML-protected. This did not block local static build verification or post-merge live route checks.
-
-See [the session memo](../memos/2026-12-21-frontend-redesign.md) for design and implementation scope.
+The latest CSS correction is deployed through site PR #4 and QA confirmed the computed style at four widths. The reconstructed baseline is not the original dirty-worktree state. The landing screenshot is inspection test data. No physical GPU or pretrained browser inference verification is claimed.
