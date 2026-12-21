@@ -21,8 +21,7 @@ function InterventionFigure() {
   return (
     <figure className="landing-figure">
       <figcaption className="landing-figure-head">
-        <span>SCHEMATIC / INTERVENTION IN AN ORDERED SYSTEM</span>
-        <span className="landing-figure-index">FIG. 01</span>
+        <span className="landing-figure-index">Fig. 01</span>
       </figcaption>
       <svg className="landing-matrix" viewBox="0 0 540 352" role="img" aria-labelledby="matrix-title matrix-description">
         <title id="matrix-title">A schematic weight matrix with one altered value</title>
@@ -38,7 +37,7 @@ function InterventionFigure() {
         <text className="landing-svg-label" x="54" y="26">BASELINE</text>
         <text className="landing-svg-label" x="397" y="340">PERTURBED</text>
       </svg>
-      <div className="landing-figure-foot"><span>WEIGHT SPACE</span><span className="landing-figure-note"><i aria-hidden="true" /> Illustrative, not measured data</span></div>
+      <div className="landing-figure-foot"><span className="landing-figure-note"><i aria-hidden="true" /> Illustrative, not measured data</span></div>
     </figure>
   );
 }
@@ -72,10 +71,9 @@ export function Landing() {
         <section className="landing-hero">
           <div className="landing-hero-inner">
             <div className="landing-hero-copy">
-              <p className="landing-kicker"><span /> LOCAL-FIRST MODEL INTERPRETABILITY</p>
               <h1>Look inside<br />the <em>weights.</em></h1>
-              <p className="landing-intro">Inspect neural network files. Apply a controlled intervention. Measure what changes.</p>
-              <p className="landing-boundary">Selected browser model files stay in the browser. Inspection is broad; execution is deliberately bounded.</p>
+              <p className="landing-intro">Inspect neural network weights, apply controlled ablations, and measure behavioral change. Completely in your browser and local engine. No cloud upload.</p>
+              <p className="landing-boundary">The browser reads files on your device. Dense v1 and the bundled fixture are the only browser execution paths.</p>
               <div className="landing-actions">
                 <a className="landing-primary" href={workbenchHref}>Open the workbench <span aria-hidden="true">↗</span></a>
                 <a className="landing-secondary" href={cliReadmeHref} target="_blank" rel="noreferrer">Explore the CLI <span aria-hidden="true">↗</span></a>
@@ -88,44 +86,33 @@ export function Landing() {
 
         <section className="landing-method" aria-labelledby="method-heading">
           <div className="landing-section-title">
-            <p className="landing-kicker">A WORKFLOW WITH CLEAR BOUNDARIES</p>
             <h2 id="method-heading">From file to finding.</h2>
           </div>
           <div className="landing-steps">
-            <article className="landing-step"><span className="landing-step-number">01</span><div><h3>Inspect locally</h3><p>Choose Safetensors files from your device. Browse tensor names, shapes, data types, and bounded statistics in the browser.</p></div><span className="landing-step-rule" /></article>
-            <article className="landing-step"><span className="landing-step-number">02</span><div><h3>Set an intervention</h3><p>Define a supported experiment against an explicit input and metric. The interface makes execution limits visible before a run.</p></div><span className="landing-step-rule" /></article>
-            <article className="landing-step"><span className="landing-step-number">03</span><div><h3>Read the change</h3><p>Compare baseline and intervention outputs, then export a versioned result without embedding model weights.</p></div><span className="landing-step-rule" /></article>
+            <article className="landing-step"><span className="landing-step-number">01</span><div><h3>Inspect:</h3><p>Validate tensor shapes, headers, and parameter statistics without loading heavy frameworks.</p></div><span className="landing-step-rule" /></article>
+            <article className="landing-step"><span className="landing-step-number">02</span><div><h3>Intervene:</h3><p>Ablate attention heads, scale activations, or mask weights reversibly.</p></div><span className="landing-step-rule" /></article>
+            <article className="landing-step"><span className="landing-step-number">03</span><div><h3>Measure:</h3><p>Quantify logit differences, target token probabilities, and perplexity.</p></div><span className="landing-step-rule" /></article>
           </div>
         </section>
 
         <section className="landing-product" aria-labelledby="product-heading">
           <div className="landing-product-heading">
-            <div><p className="landing-kicker">THE ACTUAL WORKBENCH</p><h2 id="product-heading">Inspect the structure.<br />See a measured change.</h2></div>
-            <p>Two real browser states: inspection of a local Dense test fixture, and a separate run of Alter’s bundled deterministic fixture. The sample result is not from a pretrained model.</p>
+            <h2 id="product-heading">Inspect a tensor.<br />Read its statistics.</h2>
+            <p>This screenshot shows a local Dense test fixture with <code>dense.0.weight</code> selected. The tensor shape, type, and sampled statistics come from browser inspection.</p>
           </div>
-          <div className="landing-product-states">
-            <figure className="landing-product-figure">
-              <picture>
-                <source media="(max-width: 650px)" srcSet="/alter-ai/workbench-inspection-mobile.png" />
-                <img src="/alter-ai/workbench-inspection-desktop.png" alt="Real browser screenshot of the workbench inspecting a local Alter Dense parity test fixture. The tensor tree lists dense.0.weight, dense.0.bias, dense.1.weight, and dense.1.bias; dense.0.weight is selected with its shape, dtype, and statistics." loading="lazy" />
-              </picture>
-              <figcaption><span><b>01 / INSPECT</b>Local Dense inspection fixture · selected tensor and statistics</span><span>Test data shown; this fixture is inspection-only.</span></figcaption>
-            </figure>
-            <figure className="landing-product-figure">
-              <picture>
-                <source media="(max-width: 650px)" srcSet="/alter-ai/workbench-fixture-mobile.png" />
-                <img src="/alter-ai/workbench-fixture-desktop.png" alt="Real browser screenshot of a separate run of Alter’s bundled deterministic Dense fixture, showing its intervention control and baseline versus modified numerical result." loading="lazy" />
-              </picture>
-              <figcaption><span><b>02 / MEASURE</b>Bundled deterministic Dense fixture · sample result</span><span>Not a pretrained-model result.</span></figcaption>
-            </figure>
-          </div>
-          <a className="landing-product-link" href={workbenchHref}>Open the workbench and try the bundled fixture <span aria-hidden="true">↗</span></a>
+          <figure className="landing-product-figure">
+            <picture>
+              <source media="(max-width: 650px)" srcSet="/alter-ai/workbench-inspection-mobile.png" />
+              <img src="/alter-ai/workbench-inspection-desktop.png" alt="Alter Workbench inspecting a local Dense test file. The tensor tree lists dense.0.weight, dense.0.bias, dense.1.weight, and dense.1.bias; dense.0.weight is selected with its shape, data type, and sampled statistics." loading="lazy" />
+            </picture>
+            <figcaption><span>Local test data · tensor inspection</span><span>This fixture is inspection-only.</span></figcaption>
+          </figure>
+          <a className="landing-product-link" href={workbenchHref}>Open the workbench <span aria-hidden="true">↗</span></a>
         </section>
 
         <section id="research" className="landing-research" aria-labelledby="research-heading">
           <div className="landing-research-copy">
-            <p className="landing-kicker">RESEARCH 001 · GPT-2 · NATIVE CPU</p>
-            <h2 id="research-heading">What changes when one attention head is ablated?</h2>
+            <h2 id="research-heading">Research 001: What changes when one attention head is ablated?</h2>
             <p className="landing-research-lede">A bounded educational study measures how layer-0 attention-head ablation changes target-versus-alternative next-token preference across generated prompts.</p>
             <dl className="landing-research-facts">
               <div><dt>Checkpoint</dt><dd>One locally supplied GPT-2-compatible checkpoint</dd></div>
@@ -144,13 +131,13 @@ export function Landing() {
         </section>
 
         <section className="landing-scope" aria-label="Support boundaries">
-          <div className="landing-scope-intro"><p className="landing-kicker">HONEST BY DESIGN</p><h2>Inspection and execution are different capabilities.</h2></div>
+          <div className="landing-scope-intro"><h2>Inspection and execution are different capabilities.</h2></div>
           <div className="landing-scope-item"><span className="landing-scope-mark" aria-hidden="true">I</span><div><h3>Inspect</h3><p>Read Safetensors structure and sampled tensor statistics locally. A readable file is not necessarily runnable.</p></div></div>
           <div className="landing-scope-item"><span className="landing-scope-mark" aria-hidden="true">E</span><div><h3>Execute</h3><p>Browser experiments support a small Dense v1 graph or the deterministic fixture. Transformer execution in the browser is unsupported.</p></div></div>
         </section>
 
         <section className="landing-local">
-          <div><p className="landing-kicker">OPEN SOURCE · LOCAL TOOLING</p><h2>Bring your own model.<br />Keep control of it.</h2><p>The static host serves this interface only. Browser inspection reads selected files locally, and the native CLI runs against files on your computer. Optional MCP sends experiment requests and results to the configured service; its local bridge reads the model files.</p></div>
+          <div><h2>Bring your own model.<br />Keep control of it.</h2><p>The static host serves this interface only. The browser reads selected files on your device; the native CLI runs against files on your computer. Optional MCP sends experiment requests and results to the configured service, while its local bridge reads the model files.</p></div>
           <div className="landing-local-panel"><div className="landing-local-panel-head"><span>GET THE SOURCE</span><span>01 — 02</span></div><div className="landing-command"><code><span>git clone</span> https://github.com/Aule-Labs/alter.git<br /><span>cd</span> alter <span>&amp;&amp; npm ci</span></code><button className="landing-copy-button" type="button" onClick={() => void copySetupCommand()}>{copyStatus === "Source setup commands copied." ? "Copied" : "Copy"}</button></div><span className="landing-copy-status" role="status" aria-live="polite">{copyStatus}</span><a href={cliReadmeHref} target="_blank" rel="noreferrer">Read CLI setup <span aria-hidden="true">↗</span></a></div>
         </section>
       </main>
