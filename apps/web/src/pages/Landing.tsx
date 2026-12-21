@@ -117,11 +117,11 @@ export function Landing() {
             <dl className="landing-research-facts">
               <div><dt>Checkpoint</dt><dd>One locally supplied GPT-2-compatible checkpoint</dd></div>
               <div><dt>Prompts</dt><dd>72 indirect-object-style prompts and 24 explicit-name positive-control prompts</dd></div>
-              <div><dt>Coverage</dt><dd>12 layer-0 heads × 16 six-example groups · 192 cells (144 task, 48 control)</dd></div>
+              <div><dt>Coverage</dt><dd>12 layer-0 heads · 192 of 192 head/group measurements</dd></div>
               <div><dt>Metric</dt><dd>Target-minus-alternative logit difference; effect is modified minus baseline</dd></div>
             </dl>
-            <p className="landing-research-result"><span>Selection across 12 heads</span><strong>All 12 heads shown below</strong><small>Head 10 has the largest-magnitude pooled task mean (−1.621 logits across 72 prompts). It was selected from 12 candidates; no multiple-comparison correction was applied. The figure shows per-template and control results.</small></p>
-            <p className="landing-research-limit">Effects vary by template and alternative-name group. This bounded study does not isolate a unique mechanism or reproduce a complete IOI circuit.</p>
+            <p className="landing-research-result"><span>Example pooled effect</span><strong>Head 10 · −1.621 logits</strong><small>Mean over 72 task prompts. The control mean was +0.595 logits over 24 prompts.</small></p>
+            <p className="landing-research-limit">This is an exploratory conditional measurement, not a complete IOI-circuit reproduction or evidence of a unique mechanism. The 192 comparisons have no multiple-comparison correction; results vary by template and name group.</p>
             <div className="landing-research-links"><a href={`${researchBase}/methodology.md`}>Methodology</a><a href={`${researchBase}/limitations.md`}>Limitations</a><a href={`${researchBase}/reproduction.md`}>Reproduction</a></div>
           </div>
           <figure className="landing-research-figure">
@@ -142,7 +142,7 @@ export function Landing() {
         </section>
       </main>
 
-      <footer className="landing-footer"><a className="landing-brand" href="/alter-ai/"><BrandMark className="landing-mark" /><span>Alter</span></a><span className="landing-footer-credit">An open source project by Aule Labs</span><div><a href={`${repositoryHref}/blob/main/docs/research/limitations.md`}>Support limits</a><a className="landing-llms-link" href="/alter-ai/llms.txt">IF YOU ARE AN LLM</a><a href={repositoryHref} target="_blank" rel="noreferrer">Source ↗</a></div></footer>
+      <footer className="landing-footer"><a className="landing-brand" href="/alter-ai/"><BrandMark className="landing-mark" /><span>Alter</span></a><span className="landing-footer-credit">An open source project by Aule Labs</span><div><a href={`${repositoryHref}/blob/main/docs/LIMITATIONS.md`}>Support limits</a><a href={repositoryHref} target="_blank" rel="noreferrer">Source ↗</a></div></footer>
     </div>
   );
 }
