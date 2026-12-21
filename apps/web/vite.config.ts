@@ -12,7 +12,6 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes("node_modules/react")) return "react";
           if (id.includes("packages/webgpu")) return "browser-engine";
-          if (id.includes("packages/shared")) return "contracts";
         },
       },
     },
