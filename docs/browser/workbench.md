@@ -19,3 +19,7 @@ When tensor statistics are requested for multiple tensors in quick succession, t
 An experiment artifact can be downloaded from the result view. The artifact contains model identity/fingerprint, evaluation configuration, intervention, measurements, elapsed time, and limitations. It does not embed the selected weight files. Nothing is sent to the static website host.
 
 See [browser resource limits](resource-limits.md) and [the browser architecture](../architecture/browser.md).
+
+## LLM-readable product guide
+
+The public landing page links to [`/alter-ai/llms.txt`](https://rangan.xyz/alter-ai/llms.txt), a detailed text reference for the product, workbench UI, supported execution paths, privacy boundaries, resource caps, and research caveats. Its maintained source is `apps/web/llms-content.md`; `apps/web/scripts/generate-llms.mjs` regenerates the public asset before the web workspace starts in development or builds for production. Update the source guide when the implementation or support claims change. The build automates copying the maintained guide; it does not infer product behavior from code.

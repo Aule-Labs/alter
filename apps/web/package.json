@@ -4,8 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node scripts/generate-llms.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/generate-llms.mjs",
     "build": "tsc --noEmit -p tsconfig.json && vite build && node scripts/ensure-workbench-route.mjs",
+    "test": "node --test scripts/generate-llms.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
