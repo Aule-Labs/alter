@@ -37,7 +37,8 @@ Date: 2026-12-21
 
 The generator publishes the maintained Markdown source automatically; someone
 still needs to edit and review that source when the UI, support matrix,
-resource limits, research claims, or public links change. This worktree has not
-been pushed or deployed. The next release action is to review this branch with
-the existing landing-page changes and publish it through the static-site
-release path.
+resource limits, research claims, or public links change. The source guide is
+included in final Alter integration PR #6. Site PR #6 is merged and production
+serves the generated guide and footer link. The connected search tool still
+reports the site as inaccessible despite successful direct and bot-user-agent
+HTTP checks.

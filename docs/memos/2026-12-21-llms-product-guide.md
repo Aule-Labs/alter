@@ -17,7 +17,9 @@ PATH=/tmp/alter-py-env/bin:$PATH npm test` passed all 83/83 tests, and
 `env PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python
 -m pytest -q tests/native` passed 98/98.
 
-Unresolved: the guide source must be reviewed when product support changes;
-automatic generation does not infer new behavior from code. The source branch
-is pushed in draft PR #5 and still requires the existing landing dependency
-stack to merge before static-site release.
+The guide source still needs editorial review when product support changes;
+automatic generation does not infer new behavior from code. It is included in
+final source integration PR #6. The rebuilt bundle and guide are live from
+site PR #6. Direct requests from GPTBot, OAI-SearchBot, and ChatGPT-User receive
+HTTP 200; the connected search tool's separate denial remains a connector
+issue.
