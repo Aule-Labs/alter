@@ -28,6 +28,10 @@ status of each operation.
   bootstrap summaries; a two-row real CPU smoke run is recorded.
 - Versioned experiment artifacts and verification: implemented; artifact
   verification is not the same as scientific reproduction.
+- Public LLM-readable product guide: maintained in `apps/web/llms-content.md`
+  and regenerated into the static site before web development and production
+  builds. Its claims are editorially maintained and still require review when
+  implementation support changes.
 
 ## Explicit boundaries
 
