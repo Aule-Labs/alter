@@ -10,8 +10,16 @@ The browser runs the supported dense graph in a Web Worker through WebGPU. A bas
 
 Files outside the execution subset remain available for static inspection where their Safetensors headers are valid. Unsupported layouts, data types, architectures, or configuration fields are rejected for execution with a specific error.
 
+From the empty state, **Try bundled dense fixture** checks the current browser's WebGPU capability and runs the included deterministic two-layer fixture when supported. It does not download or load checkpoint files; its output is an execution example, not a pretrained-model result.
+
+When tensor statistics are requested for multiple tensors in quick succession, the workbench only displays the newest request's result. Replacing the selected model invalidates any pending statistics request, so a late response from the previous selection is ignored.
+
 ## Export and privacy
 
 An experiment artifact can be downloaded from the result view. The artifact contains model identity/fingerprint, evaluation configuration, intervention, measurements, elapsed time, and limitations. It does not embed the selected weight files. Nothing is sent to the static website host.
 
 See [browser resource limits](resource-limits.md) and [the browser architecture](../architecture/browser.md).
+
+## LLM-readable product guide
+
+The public landing page links to [`/alter-ai/llms.txt`](https://rangan.xyz/alter-ai/llms.txt), a detailed text reference for the product, workbench UI, supported execution paths, privacy boundaries, resource caps, and research caveats. Its maintained source is `apps/web/llms-content.md`; `apps/web/scripts/generate-llms.mjs` regenerates the public asset before the web workspace starts in development or builds for production. Update the source guide when the implementation or support claims change. The build automates copying the maintained guide; it does not infer product behavior from code.

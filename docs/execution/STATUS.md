@@ -1,6 +1,6 @@
 # Alter execution status
 
-Updated 2026-12-19 after final local integration and real-checkpoint runs.
+Updated 2026-12-21 after final frontend integration checks and site deployment.
 
 ## Verified in this workspace
 
@@ -18,8 +18,8 @@ Updated 2026-12-19 after final local integration and real-checkpoint runs.
 
 ## Deployment state
 
-- The source repository is public at [Aule-Labs/alter](https://github.com/Aule-Labs/alter). The current integration changes have not yet been pushed in this checkpoint.
-- The static site is hosted at [rangan.xyz/alter-ai](https://rangan.xyz/alter-ai/). The updated local bundle has not yet been deployed in this checkpoint.
+- The source repository is public at [Aule-Labs/alter](https://github.com/Aule-Labs/alter). Stacked frontend PRs #1–#5 are merged to their dependency branches; final integration PR #6 carries them into `main`.
+- The static site is hosted at [rangan.xyz/alter-ai](https://rangan.xyz/alter-ai/). Site PRs #5 and #6 are merged; production serves the refreshed bundle, generated guide, and allow-all root robots policy.
 - The Render MCP service is not deployed. `render.yaml` has automatic deploy disabled; deployment requires configured Render service access and a production `ALTER_MCP_API_KEY` shared securely with the local bridge. Neither a configured service nor deploy credentials were available in this workspace check.
 - npm packages were not published.
 
@@ -30,3 +30,37 @@ Updated 2026-12-19 after final local integration and real-checkpoint runs.
 - The research scan is exploratory, has no multiple-comparison correction, and does not establish a complete circuit or general mechanism.
 
 Command-by-command verification and deployment outcomes are recorded in `docs/execution/verification-log.md`.
+
+## Web LLM-readable product guide — 2026-12-21
+
+- `npm test --workspace @alter/web`: passed, 2/2 generator tests.
+- `npm run build`: passed for shared, SDK, WebGPU, web, and MCP workspaces. The
+  web prebuild generated `public/llms.txt`; TypeScript and Vite emitted no
+  warnings; the workbench static entry was created.
+- `npm run lint`: passed.
+- Plain `npm test` initially selected system Python 3.9 and failed two
+  Python-dependent CLI/MCP tests because `typing.Self` is unavailable there.
+  With the existing native venv first on `PATH`, `env
+  PATH=/tmp/alter-py-env/bin:$PATH npm test` passed all 83/83 tests across
+  contract/research (18), CLI (4), browser/WebGPU (40), web guide (2), and MCP
+  (19).
+- `env PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python
+  -m pytest -q tests/native`: passed 98/98.
+- Vite preview on port 4187 returned HTTP 200 for `/alter-ai/` and
+  `/alter-ai/workbench/`; `/alter-ai/llms.txt` served the generated guide.
+- The generated guide and footer button are deployed from the personal-site
+  repository. Production landing, Workbench, guide, and robots routes returned
+  HTTP 200, and direct checks with GPTBot, OAI-SearchBot, and ChatGPT-User
+  returned HTTP 200. The connected search tool still refuses to open the site.
+
+## Final source integration — 2026-12-21
+
+- `git diff --check` passed after merging the latest stacked source heads.
+- `env PATH=/tmp/alter-py-env/bin:$PATH npm run build`: passed all five
+  workspaces; TypeScript and Vite emitted no warnings.
+- `env PATH=/tmp/alter-py-env/bin:$PATH npm test`: passed 83/83 (contracts and
+  research 18, CLI 4, WebGPU 40, LLM guide 2, MCP 19).
+- `env PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python
+  -m pytest -q tests/native`: passed 98/98.
+- Final integration PR #6 targets `main` and includes the complete stacked UI,
+  guide, and documentation changes.
