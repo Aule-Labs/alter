@@ -11,12 +11,13 @@ the existing Support limits link now targets the current limitations document.
 Verification: `npm test --workspace @alter/web` passed 2/2; `npm run build`
 passed across all five workspaces with no TypeScript or Vite warnings;
 `npm run lint` passed; local preview served the landing page, workbench, and
-guide. `npm test` remains failed overall because two Python-dependent tests
-select system Python 3.9, which lacks `typing.Self`; the available Python 3.12
-interpreter has no PyTorch. The independent contract/research (18/18), browser/
-WebGPU (40/40), and guide (2/2) suites passed. CLI passed 3/4 and MCP 18/19.
+guide. Plain `npm test` initially selected unsupported system Python 3.9. With
+the existing native venv first on `PATH`, `env
+PATH=/tmp/alter-py-env/bin:$PATH npm test` passed all 83/83 tests, and
+`env PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python
+-m pytest -q tests/native` passed 98/98.
 
 Unresolved: the guide source must be reviewed when product support changes;
-automatic generation does not infer new behavior from code. This source branch
-has not been pushed or deployed. Next action: review and release through the
-static-site publication path.
+automatic generation does not infer new behavior from code. The source branch
+is pushed in draft PR #5 and still requires the existing landing dependency
+stack to merge before static-site release.

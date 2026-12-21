@@ -23,10 +23,12 @@ Date: 2026-12-21
   `@alter/web`, and `@alter/mcp`. The web prebuild generated the static guide.
   TypeScript and Vite emitted no warnings. Vite created `dist/workbench/index.html`.
 - `npm run lint`: passed.
-- `npm test`: failed overall because Python-dependent tests used system Python
-  3.9 and failed to import `typing.Self`. The available Python 3.12 interpreter
-  had no PyTorch installed. Observed results: contract/research 18/18 passed,
-  WebGPU 40/40 passed, web guide 2/2 passed, CLI 3/4 passed, MCP 18/19 passed.
+- Plain `npm test` initially failed two Python-dependent tests because the
+  system Python 3.9 lacks `typing.Self`. Rerunning with the existing native
+  venv selected passed the full suite: `env
+  PATH=/tmp/alter-py-env/bin:$PATH npm test` (83/83). The native Python suite
+  also passed: `env PATH=/tmp/alter-py-env/bin:$PATH
+  PYTHONPATH=packages/engine/src python -m pytest -q tests/native` (98/98).
 - Local Vite preview on port 4187 returned HTTP 200 for the landing and
   workbench routes. A successful `curl -f` request returned the generated guide
   at `/alter-ai/llms.txt`.
