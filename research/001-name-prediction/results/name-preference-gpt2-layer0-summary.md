@@ -12,6 +12,9 @@ Execution date: 2026-12-19 (UTC timestamp in raw result).
 - Dataset: 96 examples across 4 templates; 28524 bytes; SHA-256 02383baea5995af79c443ddcfe2e7c999a07222d379f63506c4dba8f14f545b0.
 - Execution: cpu; GPT-2 layer 0; all 12 heads scanned.
 - Completed cells: 192/192; missing cells: 0; scan warnings: 0.
+- Coverage: 12 candidate heads × 16 condition/template/alternative-name groups = 192 completed cells; 6 examples per group.
+- ioi-task: 12 groups, 3 template(s) × 4 alternative-name groups, 72 examples.
+- explicit-name-control: 4 groups, 1 template(s) × 4 alternative-name groups, 24 examples.
 - Forward passes: 2304 completed (runner estimate 2304; configured cap 4096).
 - Runner wall time: 250091 ms including hashing, child-process startup, and orchestration; cumulative native scan time was 232825.944 ms and excludes runner overhead.
 - Aggregate limits: 16777216 dataset bytes, 10737418240 weight bytes, 128 rows, 32 groups, 32 candidates per group, 4096 forwards, 1800 seconds.

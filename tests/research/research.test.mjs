@@ -9,6 +9,8 @@ import test from "node:test";
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const generator = resolve(repositoryRoot, "research/001-name-prediction/scripts/generate_dataset.mjs");
 const scanRunner = resolve(repositoryRoot, "research/001-name-prediction/scripts/run_attention_scan.mjs");
+const reportRenderer = resolve(repositoryRoot, "research/001-name-prediction/scripts/render_scan_report.mjs");
+const completedReport = resolve(repositoryRoot, "research/001-name-prediction/results/name-preference-gpt2-layer0.json");
 
 test("name-preference dataset is deterministic and balances names and mention order", async () => {
   const temporaryDirectory = await mkdtemp(join(tmpdir(), "alter-dataset-test-"));
@@ -80,4 +82,23 @@ test("attention scan metadata rejects path-like checkpoint revisions", () => {
   ], { cwd: repositoryRoot, encoding: "utf8", timeout: 10000 });
   assert.notEqual(completed.status, 0);
   assert.match(completed.stderr, /--model-revision must be a short tag or commit identifier/);
+});
+
+test("research report names the 12 by 16 completed-cell coverage", async () => {
+  const temporaryDirectory = await mkdtemp(join(tmpdir(), "alter-scan-report-test-"));
+  try {
+    const figurePath = join(temporaryDirectory, "figure.svg");
+    const summaryPath = join(temporaryDirectory, "summary.md");
+    execFileSync(process.execPath, [reportRenderer,
+      "--input", completedReport,
+      "--output", figurePath,
+      "--summary", summaryPath,
+    ], { cwd: repositoryRoot });
+    const summary = await readFile(summaryPath, "utf8");
+    assert.match(summary, /Coverage: 12 candidate heads × 16 condition\/template\/alternative-name groups = 192 completed cells; 6 examples per group\./);
+    assert.match(summary, /ioi-task: 12 groups, 3 template\(s\) × 4 alternative-name groups, 72 examples\./);
+    assert.match(summary, /explicit-name-control: 4 groups, 1 template\(s\) × 4 alternative-name groups, 24 examples\./);
+  } finally {
+    await rm(temporaryDirectory, { recursive: true, force: true });
+  }
 });

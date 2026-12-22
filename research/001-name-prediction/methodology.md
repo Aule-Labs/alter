@@ -26,10 +26,11 @@ positive control, not a neutral-context control and not an IOI example.
 
 The runner groups examples by condition, alternative token, and template
 because Alter's scan contract uses one negative token per evaluation. It
-creates 16 evaluation groups: 12 IOI-style groups of six examples and four
-control groups of six examples. The raw result retains group identity. The
-native engine verifies that each target and alternative maps to exactly one
-token.
+creates 16 evaluation groups: three task templates crossed with four
+alternative-name tokens (12 groups), plus the explicit-name control crossed
+with the same four alternative tokens (four groups). Each group contains six
+examples. The raw result retains group identity. The native engine verifies
+that each target and alternative maps to exactly one token.
 
 ## Measurement
 
@@ -45,7 +46,9 @@ are paired as modified minus baseline. The scan ranks by absolute effect but
 retains signed values, example counts, and warnings.
 
 The complete run measures all 12 layer-0 heads in each of 16 groups, for 192
-head/group cells: 144 IOI-style cells and 48 positive-control cells. Per-template
+head/group cells: 144 IOI-style cells and 48 positive-control cells. Thus the
+cell count is 12 candidate heads × 16 condition/template/alternative-name
+groups, not 12 heads × two broad conditions. Per-template
 effects are the example-count-weighted means across four alternative-name
 groups. The reported within-template SD is the population SD across those four
 group means; it is descriptive between-group spread, not a confidence interval.

@@ -132,11 +132,14 @@ reproduce an experiment.
 
 Research 001 is an exploratory GPT-2 layer-zero attention-head ablation study.
 It uses 72 indirect-object-style task prompts and 24 explicit-name positive
-control prompts. It measured 12 heads and 192 of 192 head/group comparisons.
+control prompts. It measured 12 heads across 16 six-example evaluation groups:
+12 task groups (three templates by four alternative names) and four control
+groups. The 192 cells are 12 heads by 16 groups (144 task and 48 control).
 The displayed metric is target-minus-alternative logit difference, with effect
-defined as modified minus baseline. One pooled task example shown on the
-landing page is Head 10 at -1.621 logits over 72 task prompts; the control mean
-shown there is +0.595 logits over 24 prompts.
+defined as modified minus baseline. The landing figure shows all 12 heads and
+per-template results. Head 10 has the largest-magnitude pooled task mean at
+-1.621 logits across 72 prompts; this is a selection from 12 candidates and no
+multiple-comparison correction was applied.
 
 These results depend on prompt templates and name groups. The explicit-name
 condition is a positive control, not a matched neutral-context control. The
