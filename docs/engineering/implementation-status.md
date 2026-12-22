@@ -13,6 +13,15 @@ status of each operation.
   explicitly supplied local public GPT-2 checkpoint. The local weight digest
   is recorded; the revision string was supplied by the operator and was not
   independently checked against the Hub.
+- Local GPT-2-compatible MPS inference: one deterministic tiny-fixture run
+  completed on the current host with a reported `mps:0` device and float32
+  parameters. This does not upgrade pretrained MPS verification.
+- Local native JSON-lines runner: protocol `1.0` over stdio, with local-only
+  checkpoint loading and model file digests in every response.
+- Canonical family adapter fixtures: GPT-2, Llama, Mistral, Qwen2, and
+  GPT-NeoX/Pythia loader and hook parity pass against deterministic
+  Transformers fixtures. The added families do not yet support native
+  experiments or have pretrained-checkpoint verification.
 - Target probability, logit difference, cross-entropy, and one-token
   perplexity: implemented; independent/reference coverage is maintained by the
   numerical validation suite.
@@ -38,8 +47,11 @@ status of each operation.
 - Browser inspection is broader than browser inference. WebGPU execution is
   limited to the explicitly mapped dense Safetensors format.
 - Native execution does not execute model-supplied code.
-- GPT-NeoX/Pythia and Llama native execution are unsupported; inspection-only
-  recognition does not imply executable compatibility.
+- Llama, Mistral, Qwen2, and GPT-NeoX/Pythia native experiment execution is
+  unsupported; passing fixture loader/hook parity does not enable metrics or
+  interventions.
+- MLX execution is unsupported because the current runner is PyTorch-based
+  and no separate MLX model backend is implemented.
 - Permanent pruning, quantization, fine-tuning, and system-prompt erasure are
   not implied by tensor mapping or reversible ablations.
 

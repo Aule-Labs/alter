@@ -13,6 +13,12 @@ at the CLI; `alter model inspect <path>` remains the execution-manifest path.
 
 The native execution path accepts local Hugging Face GPT-2-compatible causal language model directories with a usable local tokenizer and Safetensors weights. The loader uses local files only and does not enable model-supplied code. Unknown architectures, unsupported layouts, missing tokenizers, and ambiguous target-token mappings fail explicitly.
 
+`alter-engine-runner` provides the local JSON-lines native interface on stdin/stdout. Its versioned protocol accepts local model paths and returns package versions, requested/actual device, loaded parameter dtype, per-file SHA-256 digests, and the manifest fingerprint. It opens no network listener and Transformers loading stays `local_files_only=True` with `trust_remote_code=False`.
+
+`alter_engine.family_adapters` maps GPT-2, Llama, Mistral, Qwen2, and GPT-NeoX/Pythia module names to the canonical hook vocabulary and can compare a local load with a Transformers reference. The Llama, Mistral, Qwen2, and GPT-NeoX/Pythia entries currently pass deterministic tiny-fixture hook/logit parity only. They are not enabled for native experiment metrics or interventions, and they are not pretrained-checkpoint verified. The GPT-2 experiment boundary above remains the only one enabled for interventions.
+
+Mixtral and Qwen2 MoE remain inspection-only; their routing and mixture-of-experts module layouts do not yet have an adapter fixture.
+
 Safetensors inspection is broader than model execution: the parser validates headers, tensor shapes, dtypes, byte ranges, shard indexes, duplicate keys, and path boundaries before it reads requested tensor values. Before JSON parsing, it preflights every shard's 8-byte header prefix and enforces a 16 MiB per-header limit, a 32 MiB combined header limit, at most 128 shards, and at most 50,000 tensors. Model manifests report only architecture fields present in metadata. Tensor statistics are sampled deterministically when the requested tensor exceeds the sample budget.
 
 ## Experiment flow
@@ -71,7 +77,11 @@ Defaults from `DEFAULT_BUDGET`:
 | Operation duration | 30 minutes |
 | Concurrent experiments per native request | 1 |
 
-The CPU estimate is three times the total model-file size; the CUDA path additionally checks reported device availability and free memory. These estimates are admission controls, not measurements of the process's actual peak resident memory. The engine does not promise that all allocations are captured by the estimate.
+The CPU estimate is three times the total model-file size; CUDA checks reported free memory and MPS checks PyTorch's recommended process memory minus current MPS allocation. `maxGpuBytes` must be positive for either accelerator. These estimates are admission controls, not measurements of the process's actual peak resident memory. The engine does not promise that all allocations are captured by the estimate. A tiny local GPT-2 fixture completed on MPS on the current development host; CUDA was not tested by this work.
+
+MLX is unsupported by the current native runner. It uses PyTorch Transformers model classes, while MLX inference requires a separate model-loading and execution backend. A request for the `mlx` device fails with `BACKEND_UNAVAILABLE`.
+
+The local runner and adapter evidence boundary are recorded in [ADR 0001](../decisions/0001-local-native-runner-and-family-parity.md).
 
 Cancellation and timeout are checked after each forward pass, after each scan candidate, and before returning completed results. They cannot interrupt a Transformers model/tokenizer load already in progress or a PyTorch forward call already executing; the overrun is reported as soon as that call returns.
 

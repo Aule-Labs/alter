@@ -54,6 +54,55 @@ def _check_cancel(cancel_event: threading.Event | None) -> None:
         raise _fail("EXPERIMENT_CANCELLED", "Experiment was cancelled.")
 
 
+def _model_runtime(model: Any) -> dict[str, Any]:
+    """Summarize the loaded model's actual placement and parameter dtypes."""
+
+    parameters = list(model.parameters())
+    devices = sorted({str(parameter.device) for parameter in parameters})
+    dtypes = sorted({str(parameter.dtype).removeprefix("torch.") for parameter in parameters})
+    return {
+        "actualDevices": devices,
+        "computeDtype": dtypes[0] if len(dtypes) == 1 else "mixed" if dtypes else "unknown",
+        "parameterDtypes": dtypes,
+    }
+
+
+def _check_device_memory(device_name: str, estimated_bytes: int, budget: dict[str, int], torch: Any) -> None:
+    """Check CUDA or MPS capacity before moving model weights to an accelerator."""
+
+    if device_name == "cpu":
+        return
+    if device_name == "cuda":
+        if not torch.cuda.is_available():
+            raise _fail("BACKEND_UNAVAILABLE", "CUDA was requested, but PyTorch cannot use a CUDA device.")
+        available_bytes, _ = torch.cuda.mem_get_info()
+    elif device_name == "mps":
+        if not getattr(torch.backends, "mps", None) or not torch.backends.mps.is_available():
+            raise _fail("BACKEND_UNAVAILABLE", "MPS was requested, but PyTorch cannot use an Apple Metal device.")
+        recommended = getattr(torch.mps, "recommended_max_memory", None)
+        allocated = getattr(torch.mps, "current_allocated_memory", None)
+        if not callable(recommended) or not callable(allocated):
+            raise _fail("BACKEND_UNAVAILABLE", "This PyTorch MPS backend does not expose the memory limits required for bounded loading.")
+        recommended_bytes = int(recommended())
+        available_bytes = max(0, recommended_bytes - int(allocated()))
+    elif device_name == "mlx":
+        raise _fail(
+            "BACKEND_UNAVAILABLE",
+            "MLX execution is unsupported by the PyTorch native runner; it requires a separate MLX model backend.",
+        )
+    else:
+        raise _fail("INVALID_REQUEST", "device must be `cpu`, `cuda`, or `mps`.")
+
+    if budget["maxGpuBytes"] <= 0 or estimated_bytes > budget["maxGpuBytes"] or estimated_bytes > available_bytes:
+        raise _fail(
+            "MEMORY_BUDGET_EXCEEDED",
+            "Estimated model memory exceeds the accelerator budget or available device memory.",
+            estimatedGpuBytes=estimated_bytes,
+            maxGpuBytes=budget["maxGpuBytes"],
+            availableGpuBytes=available_bytes,
+        )
+
+
 def _select_positions(tensor: Any, positions: list[int] | None, seq_length: int, tensor_name: str) -> Any:
     if positions is None:
         return tensor
@@ -386,6 +435,7 @@ def run_experiment(
     device_name: str = "cpu",
     cancel_event: threading.Event | None = None,
     progress: Callable[[int, int], None] | None = None,
+    include_runtime_metadata: bool = False,
 ) -> dict[str, Any]:
     """Run a local GPT-2 next-token probability experiment with one intervention."""
     started = time.monotonic()
@@ -437,14 +487,7 @@ def run_experiment(
     except ImportError as exc:
         raise _fail("BACKEND_UNAVAILABLE", "Native execution needs the `alter-engine[native]` dependencies (PyTorch, Transformers, and Safetensors).") from exc
 
-    if device_name == "cuda":
-        if not torch.cuda.is_available():
-            raise _fail("BACKEND_UNAVAILABLE", "CUDA was requested, but PyTorch cannot use a CUDA device.")
-        available_bytes, _ = torch.cuda.mem_get_info()
-        if budget["maxGpuBytes"] <= 0 or estimated_cpu > budget["maxGpuBytes"] or estimated_cpu > available_bytes:
-            raise _fail("MEMORY_BUDGET_EXCEEDED", "Estimated model memory exceeds the CUDA memory budget or available device memory.", estimatedGpuBytes=estimated_cpu, maxGpuBytes=budget["maxGpuBytes"], availableGpuBytes=available_bytes)
-    elif device_name != "cpu":
-        raise _fail("INVALID_REQUEST", "device must be `cpu` or `cuda`.")
+    _check_device_memory(device_name, estimated_cpu, budget, torch)
     device = torch.device(device_name)
     _check_cancel(cancel_event)
     model_dir = str(Path(model_path).expanduser())
@@ -576,6 +619,8 @@ def run_experiment(
         "limitations": limitations,
         "elapsedMs": elapsed_ms,
     }
+    if include_runtime_metadata:
+        result["runtime"] = _model_runtime(model)
     if captures:
         result["captures"] = [
             {
@@ -597,6 +642,7 @@ def run_activation_patch(
     model_path: str | None = None,
     device_name: str = "cpu",
     cancel_event: threading.Event | None = None,
+    include_runtime_metadata: bool = False,
 ) -> dict[str, Any]:
     """Patch one explicitly aligned GPT-2 activation and measure the result.
 
@@ -660,14 +706,7 @@ def run_activation_patch(
     except ImportError as exc:
         raise _fail("BACKEND_UNAVAILABLE", "Native execution needs the `alter-engine[native]` dependencies (PyTorch, Transformers, and Safetensors).") from exc
     check_limits()
-    if device_name == "cuda":
-        if not torch.cuda.is_available():
-            raise _fail("BACKEND_UNAVAILABLE", "CUDA was requested, but PyTorch cannot use a CUDA device.")
-        available_bytes, _ = torch.cuda.mem_get_info()
-        if budget["maxGpuBytes"] <= 0 or estimated_cpu > budget["maxGpuBytes"] or estimated_cpu > available_bytes:
-            raise _fail("MEMORY_BUDGET_EXCEEDED", "Estimated model memory exceeds the CUDA memory budget or available device memory.", estimatedGpuBytes=estimated_cpu, maxGpuBytes=budget["maxGpuBytes"], availableGpuBytes=available_bytes)
-    elif device_name != "cpu":
-        raise _fail("INVALID_REQUEST", "device must be `cpu` or `cuda`.")
+    _check_device_memory(device_name, estimated_cpu, budget, torch)
     device = torch.device(device_name)
     model_dir = str(Path(model_path).expanduser())
     try:
@@ -751,6 +790,8 @@ def run_activation_patch(
         ],
         "elapsedMs": elapsed_ms,
     }
+    if include_runtime_metadata:
+        result["runtime"] = _model_runtime(model)
     check_limits()
     result["elapsedMs"] = round((time.monotonic() - started) * 1000, 3)
     return result
