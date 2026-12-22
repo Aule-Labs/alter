@@ -165,3 +165,20 @@ the native optional dependencies do not include one. A request for device
   in this work.
 - The native runner is a versioned local stdio interface. It is not an HTTP
   server and does not expose a network port.
+
+## Rebased PR #9 exact-head result (2026-12-22)
+
+PR #9 source head `61950945224896f67896d820d9b76c5707de134a` merged as
+`54b1b2eae654a0472882e600749012eb9ea39eff`. GitHub Actions run
+[51127354079](https://github.com/Aule-Labs/alter/actions/runs/51127354079)
+passed both required jobs on that exact source head. The full local matrix on
+the rebased code passed `npm run build` across all five workspaces, JavaScript
+tests 135/135, native pytest 184/184, Ruff, and `git diff --check`. The native
+suite includes the 24 family fixture tests; they remain synthetic loader and
+hook parity evidence. `npm run lint` exited 0 with one pre-existing unused
+import warning in `tests/browser/device-benchmark.test.ts`.
+
+These results do not establish pretrained Llama, Mistral, Qwen2, or
+GPT-NeoX/Pythia inference, native experiment metrics or interventions, CUDA
+parity, or general MPS behavior. The current host's one GPT-2 MPS fixture is
+recorded above and does not generalize to other models or machines.
