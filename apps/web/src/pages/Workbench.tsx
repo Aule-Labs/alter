@@ -273,6 +273,35 @@ function MemoryEstimateRows({ estimate }: { estimate: MemoryEstimate }) {
   );
 }
 
+export function MemoryEstimateAssumptions({ estimate, batchSize, contextLength }: {
+  estimate: MemoryEstimate;
+  batchSize: number;
+  contextLength: number;
+}) {
+  const terms = [
+    ["Weights", estimate.weights],
+    ["KV cache", estimate.kvCache],
+    ["Activations", estimate.activations],
+    ["Hooks", estimate.hooks],
+    ["Overhead", estimate.overhead],
+  ] as const;
+  const hasTermAssumptions = terms.some(([, term]) => term.assumptions.length > 0);
+
+  return (
+    <details className="runtime-limits runtime-estimate-assumptions">
+      <summary>How this estimate is calculated</summary>
+      <p>Batch size {FORMATTER.format(batchSize)}; context {FORMATTER.format(contextLength)} tokens. This is a planning estimate, not measured device capacity or a fit guarantee.</p>
+      <ul aria-label="Memory estimate assumptions">
+        {estimate.assumptions.map((assumption, index) => <li key={`overall-${index}`}><strong>Overall:</strong> {assumption}</li>)}
+        {terms.flatMap(([label, term]) => term.assumptions.map((assumption, index) => (
+          <li key={`${label}-${index}`}><strong>{label}:</strong> {assumption}</li>
+        )))}
+        {estimate.assumptions.length === 0 && !hasTermAssumptions && <li>No additional assumptions were reported.</li>}
+      </ul>
+    </details>
+  );
+}
+
 function RuntimePanel({ profile, manifest, modelReport, memoryEstimate, metadataWarning, metadataOnlyReason, denseExecution, denseExecutionReason }: {
   profile: RuntimeProfile | null;
   manifest: ModelManifest | null;
@@ -302,7 +331,14 @@ function RuntimePanel({ profile, manifest, modelReport, memoryEstimate, metadata
           <div><span>Model-specific memory estimate</span><strong>{estimate === null ? "Unknown" : formatBytes(estimate)}</strong><span className={"runtime-source runtime-source-" + (estimate === null ? "unknown" : "estimate")}>{estimate === null ? "unknown" : "estimate"}</span></div>
           <div><span>Browser verdict</span><strong>{verdictLabel}</strong></div>
           <p>{verdictReason}</p>
-          {modelReport && memoryEstimate && <><p>Planning estimate for batch 1 and {Math.min(modelReport.spec.maxPositionEmbeddings ?? conservativeBrowserProfile.maxContextTokens, conservativeBrowserProfile.maxContextTokens)} context tokens. These terms are model estimates, not device capacity.</p><MemoryEstimateRows estimate={memoryEstimate} /></>}
+          {modelReport && memoryEstimate && <>
+            <MemoryEstimateRows estimate={memoryEstimate} />
+            <MemoryEstimateAssumptions
+              estimate={memoryEstimate}
+              batchSize={1}
+              contextLength={Math.min(modelReport.spec.maxPositionEmbeddings ?? conservativeBrowserProfile.maxContextTokens, conservativeBrowserProfile.maxContextTokens)}
+            />
+          </>}
           {!modelReport && <p>A complete ModelSpec-based memory estimate requires a selected config.json; Alter does not substitute a device-capacity guess.</p>}
           {metadataWarning && <p>{metadataWarning}</p>}
         </div>

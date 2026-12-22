@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Workbench } from "../../apps/web/src/pages/Workbench.js";
+import type { MemoryEstimate } from "@alter/shared";
+import { MemoryEstimateAssumptions, Workbench } from "../../apps/web/src/pages/Workbench.js";
 
 describe("Workbench runtime report", () => {
   it("shows accessible probe guidance and keeps fixed guard names discoverable", () => {
@@ -25,5 +26,37 @@ describe("Workbench runtime report", () => {
       if (oldStorage) Object.defineProperty(globalThis, "localStorage", oldStorage);
       else Reflect.deleteProperty(globalThis, "localStorage");
     }
+  });
+
+  it("renders actual top-level and per-term memory estimate assumptions accessibly", () => {
+    const estimate: MemoryEstimate = {
+      schemaVersion: "1.0",
+      weights: { bytes: 1_024, confidence: "estimate", assumptions: ["Tied output storage assumes the loader honors tie_word_embeddings."] },
+      kvCache: { bytes: 2_048, confidence: "estimate", assumptions: ["Uses 8 KV heads and BF16 KV values."] },
+      activations: { bytes: 4_096, confidence: "estimate", assumptions: ["Estimates one layer of activation workspace."] },
+      hooks: { bytes: 0, confidence: "exact", assumptions: ["No activation hooks requested."] },
+      overhead: { bytes: 850, confidence: "estimate", assumptions: ["Adds 850 bytes using multiplier 1.2."] },
+      overheadMultiplier: 1.2,
+      totalBytes: 8_018,
+      assumptions: ["Overhead multiplier 1.2 is a heuristic, not a device guarantee."],
+      unknownTerms: [],
+    };
+    const context = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(2_048);
+    const html = renderToStaticMarkup(createElement(MemoryEstimateAssumptions, {
+      estimate,
+      batchSize: 1,
+      contextLength: 2_048,
+    }));
+
+    expect(html).toContain("<details");
+    expect(html).toContain("How this estimate is calculated");
+    expect(html).toContain(`Batch size 1; context ${context} tokens.`);
+    expect(html).toContain("not measured device capacity or a fit guarantee");
+    expect(html).toContain("aria-label=\"Memory estimate assumptions\"");
+    expect(html).toContain("Overall:");
+    expect(html).toContain("Weights:");
+    expect(html).toContain("tie_word_embeddings");
+    expect(html).toContain("KV cache:");
+    expect(html).toContain("Uses 8 KV heads and BF16 KV values.");
   });
 });
