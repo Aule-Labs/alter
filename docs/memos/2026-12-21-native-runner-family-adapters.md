@@ -24,8 +24,8 @@
   the post-conversion guard as a second check. Adapter fixture evidence remains
   separate from pretrained and intervention support.
 - Reused the shared Python `CANONICAL_HOOK_NAMES` in the family adapter
-  registry and assert the fixture manifest's Torch release version while
-  ignoring local wheel build suffixes (`2.16.0+cu132` versus `2.16.0`).
+  registry and pinned CI to the CPU-only Torch 2.16.0 wheel index. Tests reject
+  CUDA builds because their RNG output differed from the CPU fixture references.
 - Added an explicit Python 3.12+ guard to the full native test suite. The
   package itself still declares support for Python 3.11+.
 
@@ -35,6 +35,10 @@
   — **32 passed**.
 - `/tmp/alter-py-env/bin/python -m pytest -q tests/native` — **161 passed**.
 - `/tmp/alter-py-env/bin/ruff check packages/engine tests/native` — passed.
+- The exact CPU-only CI install sequence was repeated in a fresh local
+  Python 3.12 environment at `/tmp/alter-cpu-verification`; it reported Torch
+  `2.16.0` with `torch.version.cuda is None`, and the family fixture test passed
+  **21/21**, including all seven stored hashes and parity outputs.
 - `npm run lint` — passed.
 - `npm run build` — passed; TypeScript and Vite emitted no warnings.
 - `PATH=/tmp/alter-py-env/bin:$PATH npm test` — **102 passed** across shared,
@@ -44,12 +48,11 @@
   request-line closure without draining, huge config rejection before model
   allocation, hook-output rejection before CPU copying, and exact canonical
   hook vocabulary equality.
-- Previous GitHub Actions run `50940357246` ran 119 passed, 1 skipped, and 7
-  failed because it compared the full Torch wheel string `2.16.0+cu132` with
-  manifest release `2.16.0`. The fixture now records the release-version
-  policy and asserts the normalized value. Run `50944324575` was in progress
-  on head `ea1367d` before the final metadata deadline follow-up; pushing the
-  current head will trigger CI for the exact final tree.
+- GitHub Actions run `50944836459` ran 164 passed, 1 skipped, and 7 failed:
+  every failure was a seeded family fixture weight-hash mismatch from a CUDA
+  wheel. CI now installs Torch from the official CPU-only index and the fixture
+  asserts `torch.version.cuda is None`. The exact install sequence passed
+  locally; a fresh CI run for that workflow change is still required.
 - The first local `npm test` used the system Python 3.9 and failed the CLI and
   MCP subprocess checks. Re-running with the verified Python 3.12 environment
   first on `PATH` passed all 101 JavaScript/workspace tests.

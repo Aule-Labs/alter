@@ -1136,6 +1136,6 @@
   "tokenizersVersion": "0.22.2",
   "topK": 5,
   "torchVersion": "2.16.0",
-  "torchVersionPolicy": "release-version-without-wheel-build-suffix",
+  "torchVersionPolicy": "CPU-only 2.16.0 release; local wheel build suffix may be absent",
   "transformersVersion": "4.57.6"
 }

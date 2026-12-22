@@ -95,7 +95,8 @@ def test_family_loader_matches_stored_transformers_reference_fixture(tmp_path: P
     assert manifest["pythonVersion"] == "3.12"
     assert manifest["referenceSource"].startswith("Hugging Face Transformers AutoModelForCausalLM")
     assert torch.__version__.partition("+")[0] == manifest["torchVersion"]
-    assert manifest["torchVersionPolicy"] == "release-version-without-wheel-build-suffix"
+    assert torch.version.cuda is None
+    assert manifest["torchVersionPolicy"] == "CPU-only 2.16.0 release; local wheel build suffix may be absent"
     assert transformers.__version__ == manifest["transformersVersion"]
     assert importlib.metadata.version("safetensors") == manifest["safetensorsVersion"]
     assert importlib.metadata.version("tokenizers") == manifest["tokenizersVersion"]

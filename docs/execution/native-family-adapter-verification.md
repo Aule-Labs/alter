@@ -36,7 +36,9 @@ GPT-NeoX/Pythia.
 
 Environment: Python 3.12.8 locally and Python 3.12.16 in CI. Native CI
 dependencies are pinned in `packages/engine/requirements-verification.txt` to
-the PyTorch 2.16.0 release (the fixture policy ignores wheel build suffixes),
+PyTorch 2.16.0; CI installs it from the official CPU-only index before the
+remaining dependencies (the macOS wheel omits the local `+cpu` suffix, so tests
+assert `torch.version.cuda is None`),
 Transformers 4.57.6, Safetensors 0.8.0, and tokenizers 0.22.2. The full native
 verification suite requires Python 3.12 or newer; the engine package itself
 continues to declare Python 3.11 or newer.
@@ -83,12 +85,21 @@ both RoPE fixtures.
 Command:
 
 ```sh
+python -m pip install --no-deps --index-url https://download.pytorch.org/whl/cpu "torch==2.16.0"
+python -m pip install -c packages/engine/requirements-verification.txt -e "packages/engine[native,test]"
+python -m ruff check packages/engine tests/native
 /tmp/alter-py-env/bin/python -m pytest -q tests/native
 ```
 
 Outcome: **161 passed** on this host. The MPS fixture test is skipped on hosts
 without PyTorch MPS. Ruff passed for the changed native modules and tests;
 `git diff --check` was clean.
+
+The same CPU-index install sequence was also run in a fresh local Python 3.12
+environment at `/tmp/alter-cpu-verification`. It installed Torch `2.16.0` with
+`torch.version.cuda is None`; the seven golden family fixture hashes and
+parities passed (`test_family_adapters.py`: **21 passed**) and the full native
+suite passed (**161 passed**).
 
 ## MPS and MLX boundary
 
