@@ -117,18 +117,30 @@ estimator deduplicates tied embeddings based only on a config declaration and
 matching names/shapes/dtypes, the weights term is now `estimate` and reports
 that resident parameter sharing cannot be verified from metadata.
 
-Focused verification before rebase:
+## Rebased PR #11 verification
 
-- `npm run build -w @alter/shared` and `npm run build -w @alter/webgpu` — both
-  passed.
-- `node --test tests/contracts/contracts.test.mjs` — 24/24 passed.
-- `./node_modules/.bin/vitest run --root . tests/browser/metadata-reader.test.ts tests/browser/safetensors.test.ts` — 27/27 passed.
-- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest tests/native/test_cli.py tests/native/test_model_spec.py tests/native/test_metadata_reader.py -q` — 53/53 passed.
-- `PATH=/tmp/alter-py-env/bin:$PATH node --test tests/native/cli.test.mjs` — 5/5 passed, including the top-level metadata-only CLI path.
-- `git diff --check` — passed before rebase.
+The implementation was rebased on `origin/main` and checked at local commit
+`aa7c3da` before push:
 
-The full matrix will run on the exact rebased head. CI, push, merge, and
-deployment are still pending; this PR #11 follow-up is not deployed.
+- `npm run build` — passed across shared, SDK, WebGPU, web/Vite, and MCP; no
+  TypeScript or Vite warnings.
+- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src npm test` —
+  passed 135/135: 28 root contract/research, 5 CLI, 81 browser/WebGPU, 2 web
+  guide, and 19 MCP tests.
+- `PYTHONPATH=packages/engine/src /tmp/alter-py-env/bin/python -m pytest -q tests/native`
+  — passed 144/144, including the local synthetic GPT-2 execution tests.
+- `npm run lint` — exited 0; it emitted one existing
+  `no-unused-vars` warning for `GPUBufferLike` in
+  `tests/browser/device-benchmark.test.ts`.
+- `PATH=/tmp/alter-py-env/bin:$PATH ruff check packages/engine/src/alter_engine tests/native`
+  — passed with Ruff 0.17.8.
+- `git diff --check` — passed.
+- An extra `ruff format --check packages/engine/src/alter_engine tests/native`
+  was not part of CI and reported 24 existing Python files would be
+  reformatted; two were already formatted. No bulk reformat was applied.
+
+The GitHub CI run for the pushed PR head is pending. This work is not merged
+or deployed. No pretrained Llama, Mistral, Qwen, or Pythia inference is claimed.
 
 ## Canonical embedding boundary correction
 
