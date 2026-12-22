@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { clearWebGpuBenchmarkCache, DEFAULT_WEBGPU_BENCHMARK_CONFIG, runWebGpuBenchmark, webGpuDeviceFingerprint, type WebGpuBenchmarkConfig } from "../../packages/webgpu/src/device-benchmark.js";
 import { probeWebGpuDevice, type BrowserDeviceProbe } from "../../packages/webgpu/src/device-probe.js";
-import type { GPUDeviceLike, GPUBufferLike } from "../../packages/webgpu/src/webgpu.js";
+import type { GPUDeviceLike } from "../../packages/webgpu/src/webgpu.js";
 
 function makeProbe(): BrowserDeviceProbe {
   return {

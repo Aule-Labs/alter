@@ -18,7 +18,7 @@ The 3,000,000,000-byte limit no longer blocks header-only Tier 0 metadata. Above
 - `npm run build` — passed across shared, SDK, WebGPU, web, and MCP workspaces; TypeScript and Vite emitted no warnings.
 - `npm test -w @alter/webgpu` — passed, 12 files and 83 tests. Includes metadata-only inspection above 3 GB, bounded header-range reads, payload-read prevention, disabled selected-model execution, worker source tags, metadata-reader finalization deadlines, combined matmul/prefill benchmark behavior, and model estimate/report response coverage.
 - `npm test -w @alter/web` — passed, 2 tests.
-- `npm run lint` — passed with one existing warning at `tests/browser/device-benchmark.test.ts:4` (`GPUBufferLike` imported but unused). Device agent owns the warning.
+- `npm run lint` — passed with no warnings after removing an unused `GPUBufferLike` type import from the benchmark test.
 - `ALTER_BROWSER_CHANNEL=chrome npm run test:browser -w @alter/web` — passed in Chrome 159.0.8154.113. Both Landing and Workbench passed at 320, 375, 768, 1024, 1280, and 1920 px: 12 route/viewport cases, light mode only. Axe WCAG 2.0/2.1 A/AA reported zero violations. The check found no horizontal overflow, clipped controls, page errors, or external requests; it confirmed the native model input is hidden and the bundled fixture action is present. Runtime source tags rendered; the browser measured the fixed matmul and prefill rates and the check required GFLOP/s and tokens/s in the completed report.
 - `git diff --check` — passed.
 
