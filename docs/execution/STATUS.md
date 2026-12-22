@@ -8,7 +8,7 @@ The source integration tree at `5dbe62f0906016c93e4828acaaaa466b8500c57d` passed
 - `npm test`: 149/149 (contracts/research 33, CLI 5, WebGPU 89, web guide 3, MCP 19).
 - Native pytest: 218/218; Ruff check and format check passed; `npm run lint` passed; `git diff --check` passed.
 - Playwright/axe: 12 Landing/Workbench route-width cases passed with no WCAG A/AA violations, overflow, clipped controls, runtime errors, or external requests. Headless Chromium had no WebGPU adapter; the fixed matmul/prefill probe was unavailable.
-- PRs #9, #11, #14, #16, #18, and #19 are merged. The integrated product branch is staged for its source release PR. The static-site Head 10 correction still needs a Vercel preview and production verification.
+- PRs #9, #11, #14, #16, #18, and #19 are merged. Source PR #20 is open at `6da7c6735874100140cc32cec1c2ae4c7894f96c`; both required checks passed on exact-head run `51137572958`. The static-site Head 10 correction still needs a Vercel preview and production verification.
 - No Render MCP service or npm package deployment is included. Pretrained Llama/Mistral/Qwen2/GPT-NeoX/Pythia inference, CUDA, physical WebGPU execution, MLX, and browser transformer interventions remain unsupported or unverified as specified in the capability matrix.
 
 ## Historical frontend integration snapshot — 2026-12-21

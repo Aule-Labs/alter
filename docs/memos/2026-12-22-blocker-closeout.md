@@ -41,16 +41,17 @@ remains.
 
 ## Remaining gates and risks
 
-The integrated source branch needs an exact-head GitHub PR check and merge. The
-static-site branch must be refreshed from merged source, tested on a Vercel
-preview, merged, and checked in production. Then regenerate and inspect the
-Full Summary PDF and update AIOS/Notion with the actual release evidence.
+Source PR #20 is open at `6da7c6735874100140cc32cec1c2ae4c7894f96c`, and its
+two required CI jobs passed on run `51137572958`. The static-site branch must
+be refreshed from merged source, tested on a Vercel preview, merged, and checked
+in production. Then regenerate and inspect the Full Summary PDF and update
+AIOS/Notion with the actual release evidence.
 Render MCP deployment and npm publication are separate and have not been
 performed. Unsupported execution families and physical hardware boundaries are
 listed in `docs/STATUS.md` and `docs/testing/verification-matrix.md`.
 
 ## Next action
 
-Commit and open the integrated source PR; wait for the full exact-head CI. After
-it merges, rebuild the static bundle from merged `main`, then verify preview and
-production before closing this memo.
+Recheck the current docs-only PR head, merge source PR #20, rebuild the static
+bundle from merged `main`, then verify preview and production before closing
+this memo.

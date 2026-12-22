@@ -42,11 +42,15 @@ or held-out prompt validation.
 5. Merge the site PR and repeat the route, crawler, and browser checks against
    production.
 
-At the time of this report, source integration and the static-site correction
-are local branches; no new PR, preview, or production deploy has yet been
-verified. The existing public crawler policy is live. Vercel's normal GitHub
-integration is the deployment path; direct Vercel CLI deployment is not used
-because its authenticated account does not own the connected project.
+Source PR #20 is open at `6da7c6735874100140cc32cec1c2ae4c7894f96c`; both
+required CI jobs passed on exact-head run `51137572958`. It still needs the
+current docs-only follow-up check and merge. The static-site correction remains
+on its local branch; no new preview or production deploy has yet been verified.
+Its bundle matches the source Workbench build, the copy-boundary script passed,
+and its local static build/browser/route checks passed. The existing public
+crawler policy is live. Vercel's normal GitHub integration is the deployment
+path; direct Vercel CLI deployment is not used because its authenticated
+account does not own the connected project.
 
 The Render MCP service is a separate deployment. `render.yaml` keeps automatic
 deployment disabled, and this run has not verified a Render service or

@@ -6,12 +6,11 @@ unsupported are listed separately so they are not mistaken for completed work.
 
 ## Release gates
 
-1. **Integrated Alter source PR:** the product branch
-   `codex/alter-product-rebased` contains the tested runtime-aware Workbench,
-   visible memory-estimate assumptions, corrected support documentation, and
-   the merged source dependencies. Open it as a PR, wait for every required
-   check on the exact head, then merge through GitHub. The original dirty
-   checkout `/Users/rangan/Desktop/Code/Alter` must remain untouched.
+1. **Integrated Alter source PR:** PR #20 is open from
+   `codex/alter-product-rebased` at head `6da7c6735874100140cc32cec1c2ae4c7894f96c`.
+   Both required CI jobs passed on exact-head run `51137572958`. Merge through
+   GitHub after the current docs-only follow-up is rechecked. The original
+   dirty checkout `/Users/rangan/Desktop/Code/Alter` must remain untouched.
 2. **Static-site release:** after source `main` includes the integrated tree,
    rebuild and copy the exact merged Workbench bundle into the separate
    `TaxCollector23/ranganbalaji` site branch. Its local bundle already has the
