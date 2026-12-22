@@ -46,4 +46,32 @@ results are metadata/resource estimates, not proof that a model will execute.
 Next action: integrate the contract into the independently owned native
 adapter/runner and Workbench protocol branches, then have the coordinator run
 the full integrated verification matrix. Branch commit `278da0a` contains the
-phase 1–3 implementation; this memo is a follow-up documentation commit.
+phase 1–3 implementation; security hardening follow-up is recorded below.
+
+## Security hardening follow-up
+
+Remote browser range reads now consume streamed chunks into a buffer capped at
+the requested interval, cancel the response stream on overflow and status,
+range, content-length, or body-length mismatch, and never call `arrayBuffer()`
+on a Range response. Native config/index/range reads stream through `read1`,
+set the underlying socket timeout to the remaining absolute deadline before
+each read, and check the deadline after each read. A slow-drip regression test
+confirms that partial bytes cannot reset the whole operation timeout. Shared v1
+header, aggregate-header, config/index, and operation limits are hard ceilings
+across metadata-reader options and the direct browser Safetensors-header API;
+callers can lower them.
+
+Follow-up verification:
+
+- `./node_modules/.bin/vitest run --root . tests/browser/metadata-reader.test.ts tests/browser/safetensors.test.ts` — 25/25 passed, including oversized range cancellation, mismatched range cancellation, and shared-ceiling overrides.
+- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest -q tests/native/test_metadata_reader.py` — 14/14 passed, including shared-ceiling overrides and slow-drip deadline enforcement.
+- `npm run build` — all workspaces passed without TypeScript/Vite warnings.
+- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src npm test` — 101/101 JavaScript and Node tests passed across contracts/research, CLI, WebGPU, web guide, and MCP.
+- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest -q tests/native` — 123/123 passed.
+- Targeted Ruff, `npm run lint`, and `git diff --check` — passed.
+
+The first Python ceiling regression run identified that the local metadata
+reader still accepted an override above the common cap; this was fixed before
+the passing runs. One initial Vitest command passed runner flags through npm
+incorrectly and discovered Node test files as Vitest suites; the direct Vitest
+command listed above passed.

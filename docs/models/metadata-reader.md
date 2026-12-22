@@ -38,6 +38,17 @@ references and are not measured as serialized JSON request bytes. The legacy
 standalone native parser keeps its 2 MiB config limit and 30-minute
 experiment budget.
 
+Shared v1 values are hard ceilings. A caller may request a stricter metadata
+header, aggregate-header, config/index, or operation limit, but cannot raise
+those limits above the shared values. Browser/native shard and tensor-count
+caps remain backend-specific and are not affected by this ceiling.
+
+Remote body reads stream into bounded buffers. Range replies must have the
+requested byte length; the browser cancels the response stream on overflow or
+any status/range/length mismatch. Native reads reapply the remaining absolute
+operation deadline to each socket read so a slow-drip response cannot extend
+the full request duration by resetting a per-read timeout.
+
 The TypeScript entry points are `inspectModelMetadata` and
 `inspectRemoteModelMetadata` from `@alter/webgpu`. Python exports
 `inspect_model_metadata` and `inspect_remote_model_metadata` from

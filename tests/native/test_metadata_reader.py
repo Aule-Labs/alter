@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import struct
+import time
 from pathlib import Path
 from typing import Self
 from urllib.request import Request
@@ -47,6 +48,30 @@ def test_runtime_limits_loader_reads_the_canonical_versioned_values() -> None:
     assert load_runtime_limits() == canonical == packaged
     assert load_runtime_limits()["maxHeaderBytes"] == 16 * 1024 * 1024
     assert load_runtime_limits()["maxTotalHeaderBytes"] == 32 * 1024 * 1024
+
+
+def test_metadata_reader_shared_limits_are_hard_ceilings(tmp_path: Path) -> None:
+    model = create_model(tmp_path / "model")
+    limits = load_runtime_limits()
+    for kwargs in (
+        {"max_header_bytes": limits["maxHeaderBytes"] + 1},
+        {"max_total_header_bytes": limits["maxTotalHeaderBytes"] + 1},
+        {"max_config_bytes": limits["maxConfigJsonBytes"] + 1},
+    ):
+        with pytest.raises(EngineError, match="cannot exceed the shared runtime limit v1 ceiling"):
+            inspect_model_metadata(model, **kwargs)
+
+    def should_not_open(_request: Request, **_kwargs: object) -> _FakeResponse:
+        pytest.fail("shared limit overrides must be rejected before network access")
+
+    for kwargs in (
+        {"max_header_bytes": limits["maxHeaderBytes"] + 1},
+        {"max_total_header_bytes": limits["maxTotalHeaderBytes"] + 1},
+        {"max_config_bytes": limits["maxConfigJsonBytes"] + 1},
+        {"max_operation_ms": limits["maxOperationMs"] + 1},
+    ):
+        with pytest.raises(EngineError, match="cannot exceed the shared runtime limit v1 ceiling"):
+            inspect_remote_model_metadata("https://example.test/model/config.json", opener=should_not_open, **kwargs)
 
 
 def test_metadata_report_counts_dtypes_and_reports_grouped_query_attention(tmp_path: Path) -> None:
@@ -139,6 +164,7 @@ class _FakeResponse:
     def __init__(self, status: int, body: bytes, headers: dict[str, str] | None = None) -> None:
         self.status = status
         self._body = body
+        self._offset = 0
         self.headers = headers or {}
 
     def __enter__(self) -> Self:
@@ -151,7 +177,14 @@ class _FakeResponse:
         return self.status
 
     def read(self, size: int = -1) -> bytes:
-        return self._body if size < 0 else self._body[:size]
+        if size < 0:
+            size = len(self._body) - self._offset
+        result = self._body[self._offset : self._offset + size]
+        self._offset += len(result)
+        return result
+
+    def read1(self, size: int = -1) -> bytes:
+        return self.read(size)
 
 
 def test_remote_reader_uses_range_requests_and_reads_no_weight_payload() -> None:
@@ -181,6 +214,61 @@ def test_remote_reader_uses_range_requests_and_reads_no_weight_payload() -> None
     weight_calls = [(url, value) for url, value in calls if url.endswith("model.safetensors")]
     assert [value for _, value in weight_calls] == ["bytes=0-7", f"bytes=8-{7 + len(header)}"]
     assert sum(int(value[6:].split("-")[1]) - int(value[6:].split("-")[0]) + 1 for _, value in weight_calls if value) == 8 + len(header)
+
+
+class _SlowDripResponse(_FakeResponse):
+    def __init__(self, status: int, body: bytes, headers: dict[str, str], *, interval_seconds: float) -> None:
+        super().__init__(status, body, headers)
+        self.interval_seconds = interval_seconds
+        self.read_timeout: float | None = None
+
+    def settimeout(self, timeout: float) -> None:
+        self.read_timeout = timeout
+
+    def read1(self, size: int = -1) -> bytes:
+        del size
+        if self._offset >= len(self._body):
+            return b""
+        timeout = self.read_timeout
+        assert timeout is not None, "the reader must apply the remaining absolute deadline to each read"
+        wait = min(timeout, self.interval_seconds)
+        time.sleep(wait)
+        if self.interval_seconds >= timeout:
+            raise TimeoutError("simulated socket read timed out at the absolute deadline")
+        result = self._body[self._offset : self._offset + 1]
+        self._offset += len(result)
+        return result
+
+
+def test_remote_reader_enforces_absolute_deadline_during_slow_drip_range_reads() -> None:
+    header = json.dumps({"weight": {"dtype": "F32", "shape": [64], "data_offsets": [0, 256]}}, separators=(",", ":")).encode()
+    model_bytes = struct.pack("<Q", len(header)) + header + b"\0" * 256
+    config_bytes = json.dumps({"model_type": "gpt2"}).encode()
+
+    def opener(request: Request, timeout: int = 15) -> _FakeResponse:
+        del timeout
+        url = request.full_url
+        if url.endswith("config.json"):
+            return _FakeResponse(200, config_bytes, {"Content-Length": str(len(config_bytes))})
+        if url.endswith("model.safetensors.index.json"):
+            return _FakeResponse(404, b"")
+        range_header = request.get_header("Range")
+        assert range_header is not None
+        start_text, end_text = range_header.removeprefix("bytes=").split("-")
+        start, end = int(start_text), int(end_text)
+        return _SlowDripResponse(
+            206,
+            model_bytes[start : end + 1],
+            {"Content-Range": f"bytes {start}-{end}/{len(model_bytes)}"},
+            interval_seconds=0.012,
+        )
+
+    started = time.monotonic()
+    with pytest.raises(EngineError) as error:
+        inspect_remote_model_metadata("https://example.test/model/config.json", opener=opener, max_operation_ms=60)
+    elapsed = time.monotonic() - started
+    assert error.value.code == "OPERATION_TIMEOUT"
+    assert elapsed < 0.2
 
 
 def test_remote_reader_rejects_embedded_credentials_before_network_access() -> None:

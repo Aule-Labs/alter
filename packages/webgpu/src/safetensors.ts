@@ -1,4 +1,4 @@
-import { ALTER_SCHEMA_VERSION, validateModelManifest, type ModelManifest, type TensorDescriptor, type TensorDType } from "@alter/shared";
+import { ALTER_SCHEMA_VERSION, RUNTIME_LIMITS_V1, validateModelManifest, type ModelManifest, type TensorDescriptor, type TensorDType } from "@alter/shared";
 import { AlterBrowserError } from "./errors.js";
 import { parseJsonRejectingDuplicateKeys } from "./strict-json.js";
 import {
@@ -210,6 +210,8 @@ export async function parseSafetensorsHeaderSource(file: SafetensorsInput, optio
   if (!Number.isSafeInteger(tensorLimit) || tensorLimit < 0) throw new TypeError("tensorLimit must be a non-negative safe integer.");
   if (!Number.isSafeInteger(maxHeaderBytes) || maxHeaderBytes <= 0) throw new TypeError("maxHeaderBytes must be a positive safe integer.");
   if (!Number.isSafeInteger(maxCombinedHeaderBytes) || maxCombinedHeaderBytes <= 0) throw new TypeError("maxCombinedHeaderBytes must be a positive safe integer.");
+  if (maxHeaderBytes > RUNTIME_LIMITS_V1.maxHeaderBytes) throw new TypeError(`maxHeaderBytes cannot exceed the shared runtime limit v1 ceiling of ${RUNTIME_LIMITS_V1.maxHeaderBytes}.`);
+  if (maxCombinedHeaderBytes > RUNTIME_LIMITS_V1.maxTotalHeaderBytes) throw new TypeError(`maxCombinedHeaderBytes cannot exceed the shared runtime limit v1 ceiling of ${RUNTIME_LIMITS_V1.maxTotalHeaderBytes}.`);
   const [headerSize] = await preflightSafetensorsHeaders([file], maxHeaderBytes, maxCombinedHeaderBytes);
   return parseSafetensorsHeaderWithSize(file, headerSize!, tensorLimit);
 }

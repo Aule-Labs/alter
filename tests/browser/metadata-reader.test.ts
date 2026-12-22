@@ -34,6 +34,21 @@ describe("Tier 0 metadata reader", () => {
     expect(conservativeBrowserProfile.maxOperationMs).toBe(RUNTIME_LIMITS_V1.maxOperationMs);
   });
 
+  it("treats shared v1 limits as ceilings while allowing stricter caller limits", async () => {
+    const valid = config();
+    const ceilingCases: Array<[string, Record<string, number>]> = [
+      ["maxHeaderBytes", { maxHeaderBytes: RUNTIME_LIMITS_V1.maxHeaderBytes + 1 }],
+      ["maxCombinedHeaderBytes", { maxCombinedHeaderBytes: RUNTIME_LIMITS_V1.maxTotalHeaderBytes + 1 }],
+      ["maxConfigBytes", { maxConfigBytes: RUNTIME_LIMITS_V1.maxConfigJsonBytes + 1 }],
+      ["maxOperationMs", { maxOperationMs: RUNTIME_LIMITS_V1.maxOperationMs + 1 }],
+    ];
+    for (const [name, override] of ceilingCases) {
+      await expect(inspectModelMetadata([], { configurationFile: valid, ...override })).rejects.toThrow(`${name} cannot exceed the shared runtime limit v1 ceiling`);
+    }
+    await expect(inspectModelMetadata([], { configurationFile: valid, maxHeaderBytes: RUNTIME_LIMITS_V1.maxHeaderBytes - 1 }))
+      .rejects.toThrow(/At least one Safetensors shard/);
+  });
+
   it("reports config-derived dimensions, exact dtype bytes, scoped hashes, and GQA layout", async () => {
     const file = safetensors("model.safetensors", {
       "model.layers.0.attn.weight": { dtype: "F16", shape: [2], data_offsets: [0, 4] },
@@ -137,6 +152,49 @@ describe("Tier 0 metadata reader", () => {
     expect(report.attentionLayout).toEqual({ queryHeads: 2, kvHeads: 1, headDim: 4 });
     expect(report.bytesByDType).toEqual({ BF16: 4 });
     expect(ranges).toEqual(["bytes=0-7", `bytes=8-${7 + header.byteLength}`]);
+  });
+
+  it("cancels an oversized HTTP Range body before buffering it", async () => {
+    let cancelled = false;
+    let pulls = 0;
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("config.json")) return new Response(JSON.stringify({ model_type: "gpt2" }), { status: 200 });
+      if (url.endsWith("model.safetensors.index.json")) return new Response(null, { status: 404 });
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1;
+          controller.enqueue(new Uint8Array(9 * 1024 * 1024));
+        },
+        cancel() { cancelled = true; },
+      }), {
+        status: 206,
+        headers: { "Content-Range": "bytes 0-7/64" },
+      });
+    }) as typeof fetch;
+    await expect(inspectRemoteModelMetadata({ configUrl: "https://example.test/model/config.json", fetchImpl }))
+      .rejects.toThrow(/exceeds its 8-byte response bound/);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(3);
+  });
+
+  it("cancels a Range response when its Content-Range does not match", async () => {
+    let cancelled = false;
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("config.json")) return new Response(JSON.stringify({ model_type: "gpt2" }), { status: 200 });
+      if (url.endsWith("model.safetensors.index.json")) return new Response(null, { status: 404 });
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(controller) { controller.enqueue(new Uint8Array(8)); },
+        cancel() { cancelled = true; },
+      }), {
+        status: 206,
+        headers: { "Content-Range": "bytes 8-15/64" },
+      });
+    }) as typeof fetch;
+    await expect(inspectRemoteModelMetadata({ configUrl: "https://example.test/model/config.json", fetchImpl }))
+      .rejects.toThrow(/mismatched HTTP range/);
+    expect(cancelled).toBe(true);
   });
 
   it("rejects credentialed URLs and aborts remote metadata work at its configured deadline", async () => {

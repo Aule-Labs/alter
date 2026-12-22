@@ -3,9 +3,6 @@ import { AlterBrowserError } from "./errors.js";
 import { parseJsonRejectingDuplicateKeys } from "./strict-json.js";
 import { parseSafetensorsHeaderSource, type ParsedSafetensorsFile, type SafetensorsByteSource } from "./safetensors.js";
 import {
-  MAX_COMBINED_SAFETENSORS_HEADER_BYTES,
-  MAX_CONFIG_JSON_BYTES,
-  MAX_SAFETENSORS_HEADER_BYTES,
   MAX_SAFETENSORS_SHARDS,
   MAX_SAFETENSORS_TENSORS,
 } from "./resource.js";
@@ -51,14 +48,20 @@ function positiveLimit(value: number | undefined, fallback: number, name: string
   return result;
 }
 
+function sharedLimit(value: number | undefined, maximum: number, name: string): number {
+  const result = positiveLimit(value, maximum, name);
+  if (result > maximum) throw new TypeError(`${name} cannot exceed the shared runtime limit v1 ceiling of ${maximum}.`);
+  return result;
+}
+
 function resolveLimits(options: ModelMetadataReadLimits): ResolvedLimits {
   return {
     maxShards: positiveLimit(options.maxShards, MAX_SAFETENSORS_SHARDS, "maxShards"),
     maxTensors: positiveLimit(options.maxTensors, MAX_SAFETENSORS_TENSORS, "maxTensors"),
-    maxHeaderBytes: positiveLimit(options.maxHeaderBytes, MAX_SAFETENSORS_HEADER_BYTES, "maxHeaderBytes"),
-    maxCombinedHeaderBytes: positiveLimit(options.maxCombinedHeaderBytes, MAX_COMBINED_SAFETENSORS_HEADER_BYTES, "maxCombinedHeaderBytes"),
-    maxConfigBytes: positiveLimit(options.maxConfigBytes, MAX_CONFIG_JSON_BYTES, "maxConfigBytes"),
-    maxOperationMs: positiveLimit(options.maxOperationMs, RUNTIME_LIMITS_V1.maxOperationMs, "maxOperationMs"),
+    maxHeaderBytes: sharedLimit(options.maxHeaderBytes, RUNTIME_LIMITS_V1.maxHeaderBytes, "maxHeaderBytes"),
+    maxCombinedHeaderBytes: sharedLimit(options.maxCombinedHeaderBytes, RUNTIME_LIMITS_V1.maxTotalHeaderBytes, "maxCombinedHeaderBytes"),
+    maxConfigBytes: sharedLimit(options.maxConfigBytes, RUNTIME_LIMITS_V1.maxConfigJsonBytes, "maxConfigBytes"),
+    maxOperationMs: sharedLimit(options.maxOperationMs, RUNTIME_LIMITS_V1.maxOperationMs, "maxOperationMs"),
   };
 }
 
@@ -255,29 +258,54 @@ export async function inspectModelMetadata(files: readonly NamedBlob[], options:
   return buildReport(sources, configurationBytes, indexBytes, limits);
 }
 
-async function readResponseLimited(response: Response, limit: number, label: string): Promise<ArrayBuffer> {
+async function cancelResponseBody(response: Response): Promise<void> {
+  try { await response.body?.cancel(); } catch { /* A failed request must still report its original validation error. */ }
+}
+
+async function readResponseLimited(response: Response, limit: number, label: string, exactLength?: number): Promise<ArrayBuffer> {
   const length = response.headers.get("content-length");
-  if (length !== null && Number(length) > limit) throw new AlterBrowserError("MODEL_TOO_LARGE", `${label} exceeds the ${limit}-byte metadata limit.`);
+  let declaredLength: number | undefined;
+  if (length !== null) {
+    declaredLength = Number(length);
+    if (!Number.isSafeInteger(declaredLength) || declaredLength < 0) {
+      await cancelResponseBody(response);
+      throw new AlterBrowserError("MODEL_INVALID", `${label} has an invalid Content-Length.`);
+    }
+    if (declaredLength > limit) {
+      await cancelResponseBody(response);
+      throw new AlterBrowserError("MODEL_TOO_LARGE", `${label} exceeds the ${limit}-byte metadata limit.`);
+    }
+    if (exactLength !== undefined && declaredLength !== exactLength) {
+      await cancelResponseBody(response);
+      throw new AlterBrowserError("MODEL_INVALID", `${label} Content-Length does not match the requested byte interval.`);
+    }
+  }
   if (!response.body) {
-    const bytes = await response.arrayBuffer();
-    if (bytes.byteLength > limit) throw new AlterBrowserError("MODEL_TOO_LARGE", `${label} exceeds the ${limit}-byte metadata limit.`);
-    return bytes;
+    if (exactLength !== undefined && exactLength !== 0) throw new AlterBrowserError("MODEL_INVALID", `${label} response has no body for a non-empty range.`);
+    if (declaredLength !== undefined && declaredLength !== 0) throw new AlterBrowserError("MODEL_INVALID", `${label} response body is missing.`);
+    return new ArrayBuffer(0);
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  let finished = false;
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > limit) {
-        await reader.cancel();
-        throw new AlterBrowserError("MODEL_TOO_LARGE", `${label} exceeds the ${limit}-byte metadata limit.`);
+      if (done) {
+        finished = true;
+        break;
       }
+      total += value.byteLength;
+      if (total > limit || (exactLength !== undefined && total > exactLength)) throw new AlterBrowserError("MODEL_TOO_LARGE", `${label} exceeds its ${exactLength ?? limit}-byte response bound.`);
       chunks.push(value);
     }
+    if (declaredLength !== undefined && total !== declaredLength) throw new AlterBrowserError("MODEL_INVALID", `${label} body length does not match Content-Length.`);
+    if (exactLength !== undefined && total !== exactLength) throw new AlterBrowserError("MODEL_INVALID", `${label} response returned a truncated byte interval.`);
   } finally {
+    if (!finished) {
+      try { await reader.cancel(); } catch { /* Preserve the original read or validation failure. */ }
+    }
     reader.releaseLock();
   }
   const result = new Uint8Array(total);
@@ -288,7 +316,10 @@ async function readResponseLimited(response: Response, limit: number, label: str
 
 async function fetchMetadataBytes(fetchImpl: typeof fetch, url: string, limit: number, label: string, signal: AbortSignal): Promise<ArrayBuffer> {
   const response = await fetchImpl(url, { method: "GET", credentials: "omit", cache: "no-store", redirect: "error", signal });
-  if (!response.ok) throw new AlterBrowserError("MODEL_INVALID", `${label} request failed with HTTP ${response.status}.`);
+  if (!response.ok) {
+    await cancelResponseBody(response);
+    throw new AlterBrowserError("MODEL_INVALID", `${label} request failed with HTTP ${response.status}.`);
+  }
   return readResponseLimited(response, limit, label);
 }
 
@@ -308,14 +339,18 @@ function parseContentRange(value: string | null): { start: number; end: number; 
 async function fetchRange(fetchImpl: typeof fetch, url: string, start: number, end: number, signal: AbortSignal, expectedSize?: number): Promise<{ bytes: ArrayBuffer; size: number }> {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start) throw new TypeError("HTTP byte range must be a non-empty safe integer interval.");
   const response = await fetchImpl(url, { method: "GET", headers: { Range: `bytes=${start}-${end - 1}` }, credentials: "omit", cache: "no-store", redirect: "error", signal });
-  if (response.status !== 206) throw new AlterBrowserError("MODEL_INVALID", `Server did not honor HTTP Range for ${url} (HTTP ${response.status}).`);
-  const range = parseContentRange(response.headers.get("content-range"));
-  if (range.start !== start || range.end !== end - 1 || (expectedSize !== undefined && range.size !== expectedSize)) {
-    throw new AlterBrowserError("MODEL_INVALID", `Server returned a mismatched HTTP range for ${url}.`);
+  try {
+    if (response.status !== 206) throw new AlterBrowserError("MODEL_INVALID", `Server did not honor HTTP Range for ${url} (HTTP ${response.status}).`);
+    const range = parseContentRange(response.headers.get("content-range"));
+    if (range.start !== start || range.end !== end - 1 || (expectedSize !== undefined && range.size !== expectedSize)) {
+      throw new AlterBrowserError("MODEL_INVALID", `Server returned a mismatched HTTP range for ${url}.`);
+    }
+    const bytes = await readResponseLimited(response, end - start, `HTTP range for ${url}`, end - start);
+    return { bytes, size: range.size };
+  } catch (cause) {
+    await cancelResponseBody(response);
+    throw cause;
   }
-  const bytes = await response.arrayBuffer();
-  if (bytes.byteLength !== end - start) throw new AlterBrowserError("MODEL_INVALID", `Server returned a truncated HTTP range for ${url}.`);
-  return { bytes, size: range.size };
 }
 
 async function openRemoteSafetensorsSource(fetchImpl: typeof fetch, url: string, name: string, signal: AbortSignal): Promise<SafetensorsByteSource> {
@@ -382,11 +417,15 @@ export async function inspectRemoteModelMetadata(options: InspectRemoteModelMeta
   const indexUrl = new URL("model.safetensors.index.json", baseUrl);
   const indexResponse = await fetchImpl(indexUrl.toString(), { method: "GET", credentials: "omit", cache: "no-store", redirect: "error", signal: controller.signal });
   if (indexResponse.status === 404) {
+    await cancelResponseBody(indexResponse);
     const weightUrl = new URL("model.safetensors", baseUrl);
     const source = await openRemoteSafetensorsSource(fetchImpl, weightUrl.toString(), "model.safetensors", controller.signal);
     return buildReport([source], configurationBytes, undefined, limits);
   }
-  if (!indexResponse.ok) throw new AlterBrowserError("MODEL_INVALID", `model.safetensors.index.json request failed with HTTP ${indexResponse.status}.`);
+  if (!indexResponse.ok) {
+    await cancelResponseBody(indexResponse);
+    throw new AlterBrowserError("MODEL_INVALID", `model.safetensors.index.json request failed with HTTP ${indexResponse.status}.`);
+  }
   const indexBytes = await readResponseLimited(indexResponse, limits.maxConfigBytes, "model.safetensors.index.json");
   const index = parseObject(indexBytes, "model.safetensors.index.json");
   const weightMap = getWeightMap(index);

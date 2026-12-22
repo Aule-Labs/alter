@@ -154,9 +154,9 @@ def inspect_model_metadata(
     max_config_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Inspect a local model directory, including only config/index/header bytes."""
-    max_header_bytes = int(_SHARED_LIMITS["maxHeaderBytes"]) if max_header_bytes is None else max_header_bytes
-    max_total_header_bytes = int(_SHARED_LIMITS["maxTotalHeaderBytes"]) if max_total_header_bytes is None else max_total_header_bytes
-    max_config_bytes = int(_SHARED_LIMITS["maxConfigJsonBytes"]) if max_config_bytes is None else max_config_bytes
+    max_header_bytes = _shared_limit(max_header_bytes, "maxHeaderBytes", "max_header_bytes")
+    max_total_header_bytes = _shared_limit(max_total_header_bytes, "maxTotalHeaderBytes", "max_total_header_bytes")
+    max_config_bytes = _shared_limit(max_config_bytes, "maxConfigJsonBytes", "max_config_bytes")
     limits = (max_model_bytes, max_shards, max_tensors, max_header_bytes, max_total_header_bytes, max_config_bytes)
     if any(type(value) is not int or value <= 0 for value in limits):
         raise EngineError("INVALID_REQUEST", "Metadata reader limits must be positive integers.")
@@ -247,6 +247,97 @@ def _remaining_timeout(deadline: float) -> float:
     return min(REMOTE_TIMEOUT_SECONDS, remaining)
 
 
+def _shared_limit(value: int | None, key: str, label: str) -> int:
+    ceiling = int(_SHARED_LIMITS[key])
+    if value is None:
+        return ceiling
+    if type(value) is not int or value <= 0:
+        raise EngineError("INVALID_REQUEST", f"{label} must be a positive integer.")
+    if value > ceiling:
+        raise EngineError("INVALID_REQUEST", f"{label} cannot exceed the shared runtime limit v1 ceiling of {ceiling}.")
+    return value
+
+
+def _response_socket(response: Any) -> Any | None:
+    pending = [response]
+    visited: set[int] = set()
+    for _ in range(6):
+        next_pending: list[Any] = []
+        for current in pending:
+            if current is None or id(current) in visited:
+                continue
+            visited.add(id(current))
+            if callable(getattr(current, "settimeout", None)):
+                return current
+            for attribute in ("fp", "raw", "_sock", "sock"):
+                try:
+                    child = getattr(current, attribute, None)
+                except AttributeError:
+                    child = None
+                if child is not None and id(child) not in visited:
+                    next_pending.append(child)
+        pending = next_pending
+        if not pending:
+            break
+    return None
+
+
+def _read_response_limited(
+    response: Any,
+    maximum: int,
+    label: str,
+    deadline: float,
+    *,
+    exact_length: int | None = None,
+) -> bytes:
+    declared = response.headers.get("Content-Length")
+    declared_bytes: int | None = None
+    if declared is not None:
+        try:
+            declared_bytes = int(declared)
+        except (TypeError, ValueError) as exc:
+            raise _invalid(f"{label} response has an invalid Content-Length.") from exc
+        if declared_bytes < 0:
+            raise _invalid(f"{label} response has a negative Content-Length.")
+        if declared_bytes > maximum:
+            raise EngineError("MODEL_TOO_LARGE", f"{label} exceeds the {maximum}-byte metadata limit.")
+        if exact_length is not None and declared_bytes != exact_length:
+            raise _invalid(f"{label} Content-Length does not match the requested byte interval.")
+
+    read_piece = getattr(response, "read1", None)
+    if not callable(read_piece):
+        read_piece = response.read
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        timeout = _remaining_timeout(deadline)
+        connection = _response_socket(response)
+        if connection is not None:
+            try:
+                connection.settimeout(timeout)
+            except (OSError, ValueError) as exc:
+                if time.monotonic() >= deadline:
+                    raise EngineError("OPERATION_TIMEOUT", "Remote metadata inspection exceeded the shared operation limit.") from exc
+                raise _invalid(f"Could not apply the remote read timeout for {label}.", reason=str(exc)) from exc
+        requested = min(64 * 1024, maximum - total + 1)
+        try:
+            chunk = read_piece(requested)
+        except TimeoutError as exc:
+            raise EngineError("OPERATION_TIMEOUT", "Remote metadata inspection exceeded the shared operation limit.") from exc
+        _remaining_timeout(deadline)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > maximum or (exact_length is not None and total > exact_length):
+            raise EngineError("MODEL_TOO_LARGE", f"{label} exceeds its {exact_length if exact_length is not None else maximum}-byte response bound.")
+        chunks.append(chunk)
+    if declared_bytes is not None and total != declared_bytes:
+        raise _invalid(f"{label} body length does not match Content-Length.")
+    if exact_length is not None and total != exact_length:
+        raise _invalid(f"{label} response returned a truncated byte interval.")
+    return b"".join(chunks)
+
+
 def _read_remote_file(
     url: str,
     maximum: int,
@@ -266,19 +357,7 @@ def _read_remote_file(
                 if allow_missing and status == 404:
                     return None, status
                 raise _invalid(f"{label} request failed with HTTP {status}.")
-            declared = response.headers.get("Content-Length")
-            if declared is not None:
-                try:
-                    declared_bytes = int(declared)
-                except (TypeError, ValueError) as exc:
-                    raise _invalid(f"{label} response has an invalid Content-Length.") from exc
-                if declared_bytes < 0:
-                    raise _invalid(f"{label} response has a negative Content-Length.")
-                if declared_bytes > maximum:
-                    raise EngineError("MODEL_TOO_LARGE", f"{label} exceeds the {maximum}-byte metadata limit.")
-            raw = response.read(maximum + 1)
-            if len(raw) > maximum:
-                raise EngineError("MODEL_TOO_LARGE", f"{label} exceeds the {maximum}-byte metadata limit.")
+            raw = _read_response_limited(response, maximum, label, deadline)
             return raw, status
     except HTTPError as exc:
         if allow_missing and exc.code == 404:
@@ -304,9 +383,7 @@ def _remote_range(url: str, start: int, end: int, opener: Callable[..., Any], de
             actual_start, actual_end, size = map(int, match.groups())
             if actual_start != start or actual_end != end - 1 or size <= actual_end or (expected_size is not None and size != expected_size):
                 raise _invalid("HTTP range response did not match the requested byte interval.")
-            raw = response.read(end - start + 1)
-            if len(raw) != end - start:
-                raise _invalid("HTTP range response returned a truncated byte interval.")
+            raw = _read_response_limited(response, end - start, "HTTP range response", deadline, exact_length=end - start)
             return raw, size
     except HTTPError as exc:
         raise _invalid(f"Safetensors HTTP range request failed with HTTP {exc.code}.") from exc
@@ -389,10 +466,10 @@ def inspect_remote_model_metadata(
     max_operation_ms: int | None = None,
 ) -> dict[str, Any]:
     """Inspect an explicitly named remote model using config/index GETs and weight-header Range requests."""
-    max_header_bytes = int(_SHARED_LIMITS["maxHeaderBytes"]) if max_header_bytes is None else max_header_bytes
-    max_total_header_bytes = int(_SHARED_LIMITS["maxTotalHeaderBytes"]) if max_total_header_bytes is None else max_total_header_bytes
-    max_config_bytes = int(_SHARED_LIMITS["maxConfigJsonBytes"]) if max_config_bytes is None else max_config_bytes
-    max_operation_ms = int(_SHARED_LIMITS["maxOperationMs"]) if max_operation_ms is None else max_operation_ms
+    max_header_bytes = _shared_limit(max_header_bytes, "maxHeaderBytes", "max_header_bytes")
+    max_total_header_bytes = _shared_limit(max_total_header_bytes, "maxTotalHeaderBytes", "max_total_header_bytes")
+    max_config_bytes = _shared_limit(max_config_bytes, "maxConfigJsonBytes", "max_config_bytes")
+    max_operation_ms = _shared_limit(max_operation_ms, "maxOperationMs", "max_operation_ms")
     limits = (max_shards, max_tensors, max_header_bytes, max_total_header_bytes, max_config_bytes, max_operation_ms)
     if any(type(value) is not int or value <= 0 for value in limits):
         raise EngineError("INVALID_REQUEST", "Metadata reader limits must be positive integers.")
