@@ -128,6 +128,42 @@ export interface DenseNetworkModel {
   layers: DenseLayer[];
 }
 
+export interface DenseMatrixTilingPlan {
+  inputTileSize: number;
+  outputTileSize: number;
+  maxTileBytes: number;
+  tileCount: number;
+}
+
+/** Plan row and column tiles that fit both the buffer and storage-binding limits. */
+export function planDenseMatrixTiles(
+  inputSize: number,
+  outputSize: number,
+  maxBufferSize: number,
+  maxStorageBufferBindingSize: number,
+  maxWorkgroupsPerDimension = 65_535,
+): DenseMatrixTilingPlan {
+  if (![inputSize, outputSize, maxBufferSize, maxStorageBufferBindingSize, maxWorkgroupsPerDimension].every(Number.isSafeInteger)
+    || inputSize <= 0 || outputSize <= 0 || maxBufferSize < 4 || maxStorageBufferBindingSize < 4 || maxWorkgroupsPerDimension <= 0) {
+    throw new AlterBrowserError("MEMORY_BUDGET_EXCEEDED", "The adapter cannot fit a single f32 value in a storage buffer.");
+  }
+  const maxTileBytes = Math.floor(Math.min(maxBufferSize, maxStorageBufferBindingSize) / 4) * 4;
+  const maxTileElements = maxTileBytes / 4;
+  const inputTileSize = Math.min(inputSize, maxTileElements);
+  const rowsByBuffer = Math.floor(maxTileElements / inputTileSize);
+  const workgroupLimit = Math.min(Number.MAX_SAFE_INTEGER, maxWorkgroupsPerDimension * 64);
+  const outputTileSize = Math.min(outputSize, rowsByBuffer, workgroupLimit);
+  if (inputTileSize < 1 || outputTileSize < 1) {
+    throw new AlterBrowserError("MEMORY_BUDGET_EXCEEDED", "The adapter limits cannot fit a Dense matrix tile.");
+  }
+  return {
+    inputTileSize,
+    outputTileSize,
+    maxTileBytes,
+    tileCount: Math.ceil(inputSize / inputTileSize) * Math.ceil(outputSize / outputTileSize),
+  };
+}
+
 export interface DenseIntervention {
   kind: "activation_scale";
   layer: number;
@@ -280,69 +316,91 @@ export async function createWebGpuEngine(
 
   const runLayer = async (input: Float32Array, layer: DenseLayer, activationScale: number, signal?: AbortSignal): Promise<Float32Array<ArrayBuffer>> => {
     checkAvailable(signal);
-    const inputBytes = Math.max(4, input.byteLength);
-    const weightValues = Float32Array.from(layer.weights);
-    const biasValues = Float32Array.from(layer.bias);
+    const weightValues = layer.weights instanceof Float32Array ? layer.weights : Float32Array.from(layer.weights);
+    const biasValues = layer.bias instanceof Float32Array ? layer.bias : Float32Array.from(layer.bias);
     for (const value of weightValues) if (!Number.isFinite(value)) throw new AlterBrowserError("MODEL_INVALID", "Model values exceed the WebGPU f32 range.");
     for (const value of biasValues) if (!Number.isFinite(value)) throw new AlterBrowserError("MODEL_INVALID", "Model values exceed the WebGPU f32 range.");
+    const maxBufferSize = device.limits.maxBufferSize ?? Number.MAX_SAFE_INTEGER;
+    const maxStorageBindingSize = device.limits.maxStorageBufferBindingSize ?? maxBufferSize;
     const maxWorkgroups = device.limits.maxComputeWorkgroupsPerDimension ?? 65_535;
-    if (Math.ceil(layer.outputSize / 64) > maxWorkgroups) {
-      throw new AlterBrowserError("OPERATION_UNSUPPORTED", "A model layer exceeds this adapter's single-dispatch output limit.");
-    }
-    const outputBytes = Math.max(4, layer.outputSize * 4);
-    try {
-      const inBuffer = tracker.allocate(inputBytes, "layer input");
-      const weightsBuffer = tracker.allocate(weightValues.byteLength, "layer weights");
-      const biasBuffer = tracker.allocate(biasValues.byteLength, "layer bias");
-      const outputBuffer = tracker.allocate(outputBytes, "layer output");
-      const readBuffer = tracker.allocate(outputBytes, "layer readback", 0, BUFFER_USAGE_MAP_READ | BUFFER_USAGE_COPY_DST);
-      device.queue.writeBuffer(inBuffer.buffer, 0, input);
-      device.queue.writeBuffer(weightsBuffer.buffer, 0, weightValues);
-      device.queue.writeBuffer(biasBuffer.buffer, 0, biasValues);
-    const activation = layer.activation === "relu" ? "max(sum, 0.0)" : "sum";
-      const shader = device.createShaderModule({
-        label: "alter dense forward",
-        code: `
-          @group(0) @binding(0) var<storage, read> input_values: array<f32>;
-          @group(0) @binding(1) var<storage, read> weights: array<f32>;
-          @group(0) @binding(2) var<storage, read> bias: array<f32>;
-          @group(0) @binding(3) var<storage, read_write> output_values: array<f32>;
-          @compute @workgroup_size(64)
-          fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-            let row = id.x;
-            if (row >= ${layer.outputSize}u) { return; }
-            var sum = bias[row];
-            for (var column = 0u; column < ${layer.inputSize}u; column = column + 1u) {
-              sum = sum + weights[row * ${layer.inputSize}u + column] * input_values[column];
-            }
-            let value = ${activation};
-            output_values[row] = value * ${activationScale.toFixed(8)};
-          }
-        `,
-      });
-      const pipeline = device.createComputePipeline({ layout: "auto", compute: { module: shader, entryPoint: "main" } });
-      const bindGroup = device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(0),
-        entries: [inBuffer, weightsBuffer, biasBuffer, outputBuffer].map((item, binding) => ({ binding, resource: { buffer: item.buffer } })),
-      });
-      const encoder = device.createCommandEncoder();
-      const pass = encoder.beginComputePass();
-      pass.setPipeline(pipeline);
-      pass.setBindGroup(0, bindGroup);
-      pass.dispatchWorkgroups(Math.ceil(layer.outputSize / 64));
-      pass.end();
-      encoder.copyBufferToBuffer(outputBuffer.buffer, 0, readBuffer.buffer, 0, outputBytes);
-      device.queue.submit([encoder.finish()]);
-      await awaitWithSignal(readBuffer.buffer.mapAsync(MAP_MODE_READ), signal);
-      try {
+    const plan = planDenseMatrixTiles(layer.inputSize, layer.outputSize, maxBufferSize, maxStorageBindingSize, maxWorkgroups);
+    const output = new Float32Array(layer.outputSize);
+    const zeroBias = new Float32Array(plan.outputTileSize);
+    for (let rowStart = 0; rowStart < layer.outputSize; rowStart += plan.outputTileSize) {
+      const rowCount = Math.min(plan.outputTileSize, layer.outputSize - rowStart);
+      for (let columnStart = 0; columnStart < layer.inputSize; columnStart += plan.inputTileSize) {
         checkAvailable(signal);
-        return new Float32Array(readBuffer.buffer.getMappedRange().slice(0, outputBytes));
-      } finally {
-        readBuffer.buffer.unmap();
+        const columnCount = Math.min(plan.inputTileSize, layer.inputSize - columnStart);
+        const tileWeights = new Float32Array(rowCount * columnCount);
+        for (let row = 0; row < rowCount; row += 1) {
+          const sourceStart = (rowStart + row) * layer.inputSize + columnStart;
+          tileWeights.set(weightValues.subarray(sourceStart, sourceStart + columnCount), row * columnCount);
+        }
+        const inputTile = input.subarray(columnStart, columnStart + columnCount);
+        const biasTile = columnStart === 0 ? biasValues.subarray(rowStart, rowStart + rowCount) : zeroBias.subarray(0, rowCount);
+        const outputBytes = rowCount * 4;
+        try {
+          const inBuffer = tracker.allocate(inputTile.byteLength, "layer input tile");
+          const weightsBuffer = tracker.allocate(tileWeights.byteLength, "layer weight tile");
+          const biasBuffer = tracker.allocate(biasTile.byteLength, "layer bias tile");
+          const outputBuffer = tracker.allocate(outputBytes, "layer output tile");
+          const readBuffer = tracker.allocate(outputBytes, "layer readback tile", 0, BUFFER_USAGE_MAP_READ | BUFFER_USAGE_COPY_DST);
+          device.queue.writeBuffer(inBuffer.buffer, 0, inputTile);
+          device.queue.writeBuffer(weightsBuffer.buffer, 0, tileWeights);
+          device.queue.writeBuffer(biasBuffer.buffer, 0, biasTile);
+          const shader = device.createShaderModule({
+            label: "alter dense forward tile",
+            code: `
+              @group(0) @binding(0) var<storage, read> input_values: array<f32>;
+              @group(0) @binding(1) var<storage, read> weights: array<f32>;
+              @group(0) @binding(2) var<storage, read> bias: array<f32>;
+              @group(0) @binding(3) var<storage, read_write> output_values: array<f32>;
+              @compute @workgroup_size(64)
+              fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+                let row = id.x;
+                if (row >= ${rowCount}u) { return; }
+                var sum = bias[row];
+                for (var column = 0u; column < ${columnCount}u; column = column + 1u) {
+                  sum = sum + weights[row * ${columnCount}u + column] * input_values[column];
+                }
+                output_values[row] = sum;
+              }
+            `,
+          });
+          const pipeline = device.createComputePipeline({ layout: "auto", compute: { module: shader, entryPoint: "main" } });
+          const bindGroup = device.createBindGroup({
+            layout: pipeline.getBindGroupLayout(0),
+            entries: [inBuffer, weightsBuffer, biasBuffer, outputBuffer].map((item, binding) => ({ binding, resource: { buffer: item.buffer } })),
+          });
+          const encoder = device.createCommandEncoder();
+          const pass = encoder.beginComputePass();
+          pass.setPipeline(pipeline);
+          pass.setBindGroup(0, bindGroup);
+          pass.dispatchWorkgroups(Math.ceil(rowCount / 64));
+          pass.end();
+          encoder.copyBufferToBuffer(outputBuffer.buffer, 0, readBuffer.buffer, 0, outputBytes);
+          device.queue.submit([encoder.finish()]);
+          await awaitWithSignal(readBuffer.buffer.mapAsync(MAP_MODE_READ), signal);
+          try {
+            checkAvailable(signal);
+            const partial = new Float32Array(readBuffer.buffer.getMappedRange().slice(0, outputBytes));
+            for (let row = 0; row < rowCount; row += 1) {
+              const index = rowStart + row;
+              output[index] = Math.fround(output[index]! + partial[row]!);
+            }
+          } finally {
+            readBuffer.buffer.unmap();
+          }
+        } finally {
+          tracker.releaseAll();
+        }
       }
-    } finally {
-      tracker.releaseAll();
     }
+    for (let index = 0; index < output.length; index += 1) {
+      const value = layer.activation === "relu" ? Math.max(output[index]!, 0) : output[index]!;
+      output[index] = Math.fround(value * activationScale);
+    }
+    return output;
   };
 
   const forward = async (
