@@ -121,6 +121,7 @@ function validateNoise(value: unknown, path: string, errors: ValidationIssue[]):
       if (value.perDtypeDefaults[dtype] !== expected) add(errors, `${path}.perDtypeDefaults.${dtype}`, `must equal the documented ${expected} default`);
     }
   }
+  if (value.override !== undefined && typeof value.override === "number" && value.tau !== value.override) add(errors, `${path}.tau`, "must equal the explicit override when one is supplied");
   string(value.description, `${path}.description`, errors, 1, 2000);
   return true;
 }
@@ -372,6 +373,16 @@ function validateReportSummaryConsistency(summaryValue: unknown, limitsValue: un
   for (const [key, actual] of Object.entries(counted)) if (summaryValue[key] !== actual) add(errors, `$.summary.${key}`, `must equal tensor status count (${actual})`);
 }
 
+function validateNoiseFloorConsistency(policyValue: unknown, tensorsValue: unknown, errors: ValidationIssue[]): void {
+  if (!record(policyValue) || !Array.isArray(tensorsValue) || typeof policyValue.tau !== "number" || !Number.isFinite(policyValue.tau)) return;
+  const override = typeof policyValue.override === "number" ? policyValue.override : undefined;
+  for (const [index, tensor] of tensorsValue.entries()) {
+    if (!record(tensor) || typeof tensor.noiseFloorUsed !== "number" || !Number.isFinite(tensor.noiseFloorUsed)) continue;
+    if (override !== undefined && tensor.noiseFloorUsed !== override) add(errors, `$.tensors[${index}].noiseFloorUsed`, "must equal noiseFloorPolicy.override when an override is supplied");
+    else if (override === undefined && tensor.noiseFloorUsed > policyValue.tau) add(errors, `$.tensors[${index}].noiseFloorUsed`, "must not exceed the report-level maximum tau");
+  }
+}
+
 export function validateWeightDiffReport(input: unknown): ValidationResult<WeightDiffReport> {
   const errors: ValidationIssue[] = [];
   if (!record(input)) return { valid: false, errors: [{ path: "$", message: "must be an object" }] };
@@ -382,6 +393,7 @@ export function validateWeightDiffReport(input: unknown): ValidationResult<Weigh
   if (!Array.isArray(input.tensors) || input.tensors.length > 100000) add(errors, "$.tensors", "must be an array with at most 100000 entries");
   else input.tensors.forEach((tensor, index) => validateTensorDiff(tensor, `$.tensors[${index}]`, errors));
   validateReportSummaryConsistency(input.summary, input.limitsApplied, input.tensors, errors);
+  validateNoiseFloorConsistency(input.noiseFloorPolicy, input.tensors, errors);
   return errors.length ? { valid: false, errors } : { valid: true, value: input as unknown as WeightDiffReport, errors };
 }
 
@@ -395,5 +407,6 @@ export function validateConflictRadarReport(input: unknown): ValidationResult<Co
   if (!Array.isArray(input.tensors) || input.tensors.length > 100000) add(errors, "$.tensors", "must be an array with at most 100000 entries");
   else input.tensors.forEach((tensor, index) => validateTensorRadar(tensor, `$.tensors[${index}]`, errors));
   validateReportSummaryConsistency(input.summary, input.limitsApplied, input.tensors, errors);
+  validateNoiseFloorConsistency(input.noiseFloorPolicy, input.tensors, errors);
   return errors.length ? { valid: false, errors } : { valid: true, value: input as unknown as ConflictRadarReport, errors };
 }
