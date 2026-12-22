@@ -8,8 +8,6 @@ Browser execution is intentionally narrow. Safetensors are executable only when 
 
 The experiment runs a baseline forward pass and a modified pass with one hidden-layer activation scaling intervention, then compares the selected output's softmax probability. This demonstrates a controlled computation on the selected local weights; it does not claim broad language-model support or causal feature discovery.
 
-The WebGPU device probe reports adapter constraints and features with explicit unknown values. A separate fixed-workload benchmark measures F32 matmul throughput and a tiny synthetic causal-model prefill; neither result predicts the performance of a selected model. See [device probes and benchmarks](../browser/device-and-benchmarks.md) for the workload and verification limits.
-
 The hosting site only serves static assets. A production build emits a directly addressable `/alter-ai/workbench/` route and `/alter-ai/llms.txt`.
 
 See [workbench usage](../browser/workbench.md), [resource limits](../browser/resource-limits.md), and [research limitations](../research/limitations.md).

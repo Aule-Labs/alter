@@ -16,13 +16,8 @@ The browser applies separate caps to selected file size, metadata parsing, execu
 | Component scan candidates | 8 | Default profile ceiling. |
 | Forward passes | 16 | Default profile ceiling. |
 | Concurrent experiments | 1 | A second run is rejected while one is active. |
-| WebGPU runtime benchmark | 1,800 ms default; 10,000 ms maximum | Covers setup, warmup, matmul, and tiny reference-model prefill. |
-| Worker experiment duration | 120 seconds | Worker operation is cancelled on timeout. |
+| Operation duration | 120 seconds | Worker operation is cancelled on timeout. |
 
 Memory estimates account conservatively for weight copies and activation storage, but browsers cannot report all available RAM or VRAM and drivers may allocate opaque internal buffers. The 3 GB file cap is a hard selection limit; CPU/GPU estimates are separate safeguards, not guarantees that a device can execute every file below the cap.
 
 Cancellation stops worker-side loops and releases Alter-owned resources. Already submitted GPU commands may finish before the browser releases their resources.
-
-The runtime benchmark reports fixed-workload matmul and tiny prefill throughput.
-See [device probes and benchmarks](device-and-benchmarks.md) for its exact
-workload and interpretation limits.
