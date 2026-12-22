@@ -4,7 +4,7 @@
 
 A family adapter maps a local Transformers model implementation onto Alter's versioned, family-neutral `ModelSpec` and canonical hook vocabulary. It separates architecture-specific module paths from the labels used by analysis tools.
 
-The implementation and deterministic fixture suite are under review in [Alter PR #9](https://github.com/Aule-Labs/alter/pull/9), head `f3ca00f`. Its required JavaScript and native CI checks pass; the native suite reports 171 passed and 1 skipped. This evidence covers the deterministic synthetic fixture loader and hook comparisons only. The fixtures are not pretrained checkpoints, and this adapter layer does not enable native experiment metrics or interventions for Llama, Mistral, Qwen2, or GPT-NeoX/Pythia.
+The implementation and deterministic fixture suite are under review in [Alter PR #9](https://github.com/Aule-Labs/alter/pull/9), head `188f4bb`. Its required JavaScript and native CI checks pass; the native suite reports 171 passed and 1 skipped. This evidence covers the deterministic synthetic fixture loader and hook comparisons only. The fixtures are not pretrained checkpoints, and this adapter layer does not enable native experiment metrics or interventions for Llama, Mistral, Qwen2, or GPT-NeoX/Pythia.
 
 ## Contract
 
