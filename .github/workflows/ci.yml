@@ -33,6 +33,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install -e "packages/engine[native,test]"
+      - run: python -m pip install --no-deps --index-url https://download.pytorch.org/whl/cpu "torch==2.16.0"
+      - run: python -m pip install -c packages/engine/requirements-verification.txt -e "packages/engine[native,test]"
       - run: python -m ruff check packages/engine tests/native
       - run: python -m pytest tests/native -q

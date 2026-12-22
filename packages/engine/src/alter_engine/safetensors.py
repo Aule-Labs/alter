@@ -456,10 +456,23 @@ def _architecture(files: ModelFiles, tensors: dict[str, TensorInfo]) -> str:
     return "unknown"
 
 
-def inspect_model(path: str | os.PathLike[str], *, max_model_bytes: int = 10 * 1024**3) -> dict[str, Any]:
+def inspect_model(
+    path: str | os.PathLike[str],
+    *,
+    max_model_bytes: int = 10 * 1024**3,
+    max_header_bytes: int | None = None,
+    max_total_header_bytes: int | None = None,
+    max_config_bytes: int | None = None,
+) -> dict[str, Any]:
     if max_model_bytes <= 0:
         raise _error("INVALID_REQUEST", "max_model_bytes must be positive.")
-    files, tensors = _get_files(path, max_model_bytes)
+    files, tensors = _get_files(
+        path,
+        max_model_bytes,
+        max_header_bytes=max_header_bytes,
+        max_total_header_bytes=max_total_header_bytes,
+        max_config_bytes=max_config_bytes,
+    )
     model_type = files.config.get("model_type")
     supported = supported_operations(model_type)
     layer_count = files.config.get("n_layer", files.config.get("num_hidden_layers"))

@@ -73,6 +73,10 @@ def normalize_architecture(model_type: object) -> str:
         return "gpt-neox"
     if value == "llama" or value.startswith("llama-"):
         return "llama"
+    if value in {"mistral", "mixtral"} or value.startswith(("mistral-", "mixtral-")):
+        return "mistral" if value.startswith("mistral") else "mixtral"
+    if value in {"qwen2", "qwen2-moe"} or value.startswith(("qwen2-", "qwen2.")):
+        return "qwen2-moe" if "moe" in value else "qwen2"
     return value
 
 
@@ -105,7 +109,8 @@ def capabilities_for_architecture(model_type: object) -> AdapterCapabilities:
             limitations=common_limitations + (
                 "Native component hooks target GPT-2's transformer.h blocks and fused q/k/v attention layout.",
                 "Activation capture and patching support explicitly selected GPT-2 locations with bounded memory and token alignment.",
-                "CUDA and browser transformer-intervention execution are not verified by this adapter.",
+                "CUDA numerical parity is unverified; MPS passed only a tiny deterministic fixture, not a pretrained checkpoint.",
+                "Browser transformer-intervention execution is not verified by this adapter.",
             ),
         )
     if architecture == "gpt-neox":
@@ -120,14 +125,19 @@ def capabilities_for_architecture(model_type: object) -> AdapterCapabilities:
             metrics=(),
             tokenizer="not verified",
             precisions=(),
-            evidence="Inspection-only recognition; no native GPT-NeoX/Pythia execution adapter is implemented.",
+            evidence="Local loader and canonical hooks pass a deterministic GPT-NeoX fixture; native experiment execution and pretrained-checkpoint parity are unsupported.",
             limitations=common_limitations + (
-                "GPT-NeoX/Pythia baseline inference and interventions are unsupported, not merely untested.",
+                "GPT-NeoX/Pythia native experiment metrics and interventions are unsupported.",
             ),
         )
-    if architecture == "llama":
+    if architecture in {"llama", "mistral", "qwen2"}:
+        family_name = {
+            "llama": "Llama",
+            "mistral": "Mistral",
+            "qwen2": "Qwen2",
+        }[architecture]
         return AdapterCapabilities(
-            architecture="llama",
+            architecture=architecture,
             inspection=True,
             tensor_statistics=True,
             baseline_inference=False,
@@ -137,9 +147,26 @@ def capabilities_for_architecture(model_type: object) -> AdapterCapabilities:
             metrics=(),
             tokenizer="not verified",
             precisions=(),
-            evidence="Inspection-only recognition; no native Llama-family execution adapter is implemented.",
+            evidence=f"{family_name} fixture loader and canonical hooks pass a deterministic Transformers comparison; native experiment execution and pretrained-checkpoint parity are unsupported.",
             limitations=common_limitations + (
-                "Llama-family baseline inference and interventions are unsupported, including RMSNorm, RoPE, GQA, and gated-MLP layouts.",
+                f"{family_name} native experiment metrics and interventions are unsupported.",
+            ),
+        )
+    if architecture in {"mixtral", "qwen2-moe"}:
+        return AdapterCapabilities(
+            architecture=architecture,
+            inspection=True,
+            tensor_statistics=True,
+            baseline_inference=False,
+            activation_capture=False,
+            activation_patching=False,
+            interventions=(),
+            metrics=(),
+            tokenizer="not verified",
+            precisions=(),
+            evidence="Inspection-only recognition; no local loader or canonical hook fixture has been verified for this mixture-of-experts layout.",
+            limitations=common_limitations + (
+                "Mixture-of-experts baseline execution and interventions are unsupported.",
             ),
         )
     return AdapterCapabilities(
@@ -163,7 +190,7 @@ def capabilities_for_architecture(model_type: object) -> AdapterCapabilities:
 def capability_report() -> list[dict[str, Any]]:
     """Return the known adapter matrix for CLI/doctor output."""
 
-    return [capabilities_for_architecture(name).as_dict() for name in ("gpt2", "gpt-neox", "llama", "unknown")]
+    return [capabilities_for_architecture(name).as_dict() for name in ("gpt2", "gpt-neox", "llama", "mistral", "mixtral", "qwen2", "qwen2-moe", "unknown")]
 
 
 def supported_operations(model_type: object) -> list[str]:

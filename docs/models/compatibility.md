@@ -37,15 +37,21 @@ native adapter in this revision.
 | Architecture | Inspection | Baseline native inference | Activation capture | Interventions | Evidence status |
 | --- | --- | --- | --- | --- | --- |
 | GPT-2-compatible | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED for bounded explicit residual/attention/MLP locations | IMPLEMENTED: MLP channel, attention head, layer contribution, activation scaling, reversible weight masking, and explicit activation patching | PRETRAINED CHECKPOINT VERIFIED on CPU for bounded runs; CUDA and browser transformer execution NOT VERIFIED |
-| GPT-NeoX / Pythia | IMPLEMENTED when the Safetensors files are valid | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | NOT VERIFIED; no native adapter is registered |
-| Llama family | IMPLEMENTED when the Safetensors files are valid | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | NOT VERIFIED; no native adapter is registered |
+| GPT-NeoX / Pythia | IMPLEMENTED when the Safetensors files are valid | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | Synthetic Transformers fixture loader/hook parity only; no pretrained execution or native experiments |
+| Llama family | IMPLEMENTED when the Safetensors files are valid | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | Synthetic Transformers fixture loader/hook parity only; no pretrained execution or native experiments |
+| Mistral family | IMPLEMENTED when the Safetensors files are valid | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | Synthetic Transformers fixture loader/hook parity only; no pretrained execution or native experiments |
+| Qwen2 family | IMPLEMENTED when the Safetensors files are valid | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | Synthetic Transformers fixture loader/hook parity only; no pretrained execution or native experiments |
 | Other / unknown | IMPLEMENTED when the Safetensors files are valid | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | Inspection-only compatibility |
 
-The adapter registry is intentionally conservative. It recognizes common
-architecture labels for reporting, but recognition never enables execution.
-`alter doctor --json` reports the same capability records used by the native
-engine. The current implementation is in
-`packages/engine/src/alter_engine/adapters.py`.
+The runtime adapter registry is intentionally conservative. It advertises
+native execution only for GPT-2-compatible models. A separate loader/hook
+fixture harness checks canonical mappings for GPT-2, Llama, Mistral, Qwen2,
+and GPT-NeoX/Pythia against deterministic tiny Transformers fixtures. That
+fixture parity does not enable pretrained inference, metrics, activation
+capture, or interventions for those four additional families. `alter doctor --json`
+reports the runtime capability records used by the native engine.
+The runtime registry is in `packages/engine/src/alter_engine/adapters.py`;
+fixture adapters are in `packages/engine/src/alter_engine/family_adapters.py`.
 
 ## GPT-2 boundaries
 
@@ -63,9 +69,10 @@ cryptographic hash of every weight byte. For reproducible pretrained runs,
 record the model revision and an independently computed file hash alongside
 the Alter artifact.
 
-## Deferred adapter work
+## Deferred pretrained family execution
 
-GPT-NeoX/Pythia and Llama should be added only after each architecture has:
+Llama, Mistral, Qwen2, and GPT-NeoX/Pythia should be enabled for native
+experiments only after each architecture has:
 
 - an explicit module/layout adapter;
 - baseline parity against an independent Transformers calculation;
