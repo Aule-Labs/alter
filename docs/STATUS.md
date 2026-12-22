@@ -1,6 +1,6 @@
 # Alter capability status
 
-This source-oriented snapshot reflects the frontend redesign and LLM guide integrated through the final Alter source PR #6. The static site is published from the separate TaxCollector23/ranganbalaji repository.
+This source-oriented snapshot covers the frontend/LLM guide, Tier 0 metadata and native fixture adapters, runtime verdict, selection-aware statistics, and run receipts merged through source PRs #6–#19. The public site is published from the separate TaxCollector23/ranganbalaji repository.
 
 | Status | Capabilities |
 | --- | --- |
@@ -12,6 +12,8 @@ This source-oriented snapshot reflects the frontend redesign and LLM guide integ
 
 ## Evidence and discrepancies
 
+- Current integrated verification is recorded in [`docs/dev/test-counts.md`](dev/test-counts.md) and [`docs/dev/run-report.md`](dev/run-report.md). At source commit `5dbe62f0906016c93e4828acaaaa466b8500c57d`, the five-workspace build passed without TypeScript/Vite warnings; JavaScript tests passed 149/149, native pytest 218/218, lint and Ruff passed, and 12 local browser route/viewport cases passed Playwright/axe. Headless Chromium reported WebGPU and its fixed probe unavailable, so there is no physical-GPU claim.
+
 - `packages/engine/src/alter_engine/adapters.py` advertises runtime execution only for GPT-2. `family_adapters.py` has deterministic fixture-parity loaders for Llama, Mistral, Qwen2, and GPT-NeoX/Pythia; these are not pretrained inference adapters.
 - packages/webgpu/src/dense-safetensors.ts implements only the explicit Dense v1 config; worker protocol tests do not imply general model support.
 - `packages/shared/src/runtime-limits.v1.json` sets shared v1 bounds for per-header bytes, aggregate header bytes, config JSON bytes, JSON control requests, operation duration, and backend-specific model metadata caps (browser 64 shards/100,000 tensors; native 128/50,000). Browser and native metadata readers derive their parser caps from this contract and accept stricter per-call limits.
@@ -19,6 +21,7 @@ This source-oriented snapshot reflects the frontend redesign and LLM guide integ
 - The model report's Safetensors hashes cover each 8-byte prefix and JSON header, not the tensor payload. Unknown `model_type` values remain inspectable with `familyId: "unknown"` and `supportStatus: "not-yet-supported"`.
 - Canonical `embed` marks the embedding stream at the input to the first transformer layer; positional information may be combined with token embeddings or encoded in attention. The reader's default native remote path is killable at the outer operation deadline, while injected openers have cooperative in-process deadline checks. Browser Fetch can deliver one oversized chunk before JavaScript observes and cancels it; the reader bounds retained bytes but cannot preempt that allocation.
 - PR #11 merged at `b31b9c465d3d404702565b43c45d47245ebbac06`. Its final pushed head `62addc0c6c3b7a7535a31d3a001ba9d302dad5f8` passed GitHub CI run 51124383162; local verification at implementation commit `aa7c3da` passed all five workspace builds, JavaScript tests 135/135, native pytest 144/144, Ruff, and diff check. `npm run lint` exited 0 with one existing unused-import warning in `tests/browser/device-benchmark.test.ts`. Exact evidence is in the [model IR memo](memos/2026-12-21-model-ir-metadata.md).
+- PR #9 merged after rebase onto #11; its exact-head CI run 51127354079 passed, and local native pytest passed 184/184, including 24 fixture-parity cases. PRs #14 and #16 document the adapter and public support boundaries; PRs #18 and #19 add research statistics and reproducible receipts. Their exact evidence and current limitations are recorded in the run report.
 - Stacked source PRs [#1](https://github.com/Aule-Labs/alter/pull/1)–[#5](https://github.com/Aule-Labs/alter/pull/5) are merged into their dependency branches. Final integration PR [#6](https://github.com/Aule-Labs/alter/pull/6) brings the complete stack into `main`. Site PRs [#5](https://github.com/TaxCollector23/ranganbalaji/pull/5) and [#6](https://github.com/TaxCollector23/ranganbalaji/pull/6) are merged and deployed.
 
 ## Frontend redesign status

@@ -76,13 +76,9 @@ ceilings.
 - MCP README matches the service defaults at a high level. Tool schema string,
   input-element and per-tool bounds, plus bridge stdout/stderr and request
   timeout bounds, remain source-only details.
-- Test totals are a separate documentation discrepancy, not an admission
-  limit: `README.md:19` and the opening section of `docs/execution/STATUS.md:8`
-  still say 76/76; `docs/memos/2026-12-21-frontend-redesign.md:18` and
-  `docs/execution/alter-ui-notion-handoff.md:19` record 81/81; the latest
-  `docs/STATUS.md:17,27` and final section of `docs/execution/STATUS.md:61-66`
-  record 83/83. The coordinator owns reconciling the canonical test-count
-  source after integration; historical dated memos should remain historical.
+- Test totals are maintained in the single [`docs/dev/test-counts.md`](test-counts.md)
+  record. Earlier dated memos and handoffs retain the counts from their own
+  commits as historical evidence; they are not competing current totals.
 
 ## Research 001 count check
 
