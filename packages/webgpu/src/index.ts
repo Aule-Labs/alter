@@ -1,6 +1,7 @@
 export * from "./errors.js";
 export * from "./resource.js";
 export * from "./safetensors.js";
+export * from "./metadata-reader.js";
 export * from "./strict-json.js";
 export * from "./webgpu.js";
 export * from "./fixtures.js";

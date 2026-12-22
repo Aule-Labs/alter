@@ -1,0 +1,191 @@
+from __future__ import annotations
+
+import json
+import struct
+from pathlib import Path
+from typing import Self
+from urllib.request import Request
+
+import pytest
+from alter_engine.errors import EngineError
+from alter_engine.metadata_reader import (
+    inspect_model_metadata,
+    inspect_remote_model_metadata,
+)
+from alter_engine.runtime_limits import load_runtime_limits
+from test_safetensors import f32, write_safetensors
+
+
+def create_model(root: Path, model_type: str = "llama") -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "config.json").write_text(json.dumps({
+        "model_type": model_type,
+        "num_hidden_layers": 3,
+        "hidden_size": 16,
+        "num_attention_heads": 4,
+        "num_key_value_heads": 2,
+        "head_dim": 4,
+        "intermediate_size": 32,
+        "vocab_size": 100,
+        "torch_dtype": "float16",
+    }), encoding="utf-8")
+    write_safetensors(root / "model.safetensors", [
+        ("model.layers.0.attn.weight", "F16", [2], b"\0" * 4),
+        ("model.layers.0.mlp.weight", "F32", [2], f32(1, 2)),
+    ])
+    return root
+
+
+def write_index(root: Path, weight_map: dict[str, str]) -> None:
+    (root / "model.safetensors.index.json").write_text(json.dumps({"weight_map": weight_map}), encoding="utf-8")
+
+
+def test_runtime_limits_loader_reads_the_canonical_versioned_values() -> None:
+    root = Path(__file__).resolve().parents[2]
+    canonical = json.loads((root / "packages/shared/src/runtime-limits.v1.json").read_text(encoding="utf-8"))
+    packaged = json.loads((root / "packages/engine/src/alter_engine/runtime-limits.v1.json").read_text(encoding="utf-8"))
+    assert load_runtime_limits() == canonical == packaged
+    assert load_runtime_limits()["maxHeaderBytes"] == 16 * 1024 * 1024
+    assert load_runtime_limits()["maxTotalHeaderBytes"] == 32 * 1024 * 1024
+
+
+def test_metadata_report_counts_dtypes_and_reports_grouped_query_attention(tmp_path: Path) -> None:
+    model = create_model(tmp_path / "model")
+    report = inspect_model_metadata(model)
+    assert report["schemaVersion"] == "1.0"
+    assert report["layerCount"] == 3
+    assert report["attentionLayout"] == {"queryHeads": 4, "kvHeads": 2, "headDim": 4}
+    assert report["parameterCount"] == 4
+    assert report["bytesByDType"] == {"F16": 4, "F32": 8}
+    assert report["tensorBytes"] == 12
+    assert report["supportStatus"] == "not-yet-supported"
+    assert [item["scope"] for item in report["files"]] == ["config", "header"]
+    assert all(len(item["sha256"]) == 64 for item in report["files"])
+    assert "payload bytes were not read or hashed" in " ".join(report["warnings"])
+
+
+def test_unknown_model_type_is_a_non_crashing_unsupported_report(tmp_path: Path) -> None:
+    model = create_model(tmp_path / "model", "future-arch")
+    report = inspect_model_metadata(model)
+    assert report["spec"]["familyId"] == "unknown"
+    assert report["supportStatus"] == "not-yet-supported"
+    assert "future-arch is not recognized" in " ".join(report["warnings"])
+
+
+def test_shard_index_is_hashed_and_shard_and_tensor_caps_are_configurable(tmp_path: Path) -> None:
+    model = tmp_path / "sharded"
+    model.mkdir()
+    (model / "config.json").write_text(json.dumps({"model_type": "gpt2", "n_layer": 1, "n_head": 2, "n_embd": 4}), encoding="utf-8")
+    write_safetensors(model / "part-1.safetensors", [("a", "F32", [1], f32(1))])
+    write_safetensors(model / "part-2.safetensors", [("b", "F16", [1], b"\0\0")])
+    write_index(model, {"a": "part-1.safetensors", "b": "part-2.safetensors"})
+    report = inspect_model_metadata(model)
+    assert report["supportStatus"] == "supported"
+    assert report["attentionLayout"] == {"queryHeads": 2, "kvHeads": 2, "headDim": 2}
+    assert report["tensorCount"] == 2
+    assert report["files"][1]["name"] == "model.safetensors.index.json"
+    assert report["files"][1]["scope"] == "full"
+    with pytest.raises(EngineError, match="shard limit"):
+        inspect_model_metadata(model, max_shards=1)
+    with pytest.raises(EngineError, match="tensor limit"):
+        inspect_model_metadata(model, max_tensors=1)
+
+
+def test_missing_shard_index_and_missing_or_malformed_config_are_rejected(tmp_path: Path) -> None:
+    model = tmp_path / "missing-index"
+    model.mkdir()
+    (model / "config.json").write_text('{"model_type":"gpt2"}', encoding="utf-8")
+    write_safetensors(model / "part-1.safetensors", [("a", "F32", [1], f32(1))])
+    write_safetensors(model / "part-2.safetensors", [("b", "F32", [1], f32(2))])
+    with pytest.raises(EngineError, match="model.safetensors.index.json"):
+        inspect_model_metadata(model)
+    (model / "model.safetensors.index.json").write_text('{"weight_map":{"a":"part-1.safetensors","b":"part-2.safetensors"}}', encoding="utf-8")
+    (model / "config.json").write_text('{"model_type":"gpt2","model_type":"bert"}', encoding="utf-8")
+    with pytest.raises(EngineError, match="duplicate keys"):
+        inspect_model_metadata(model)
+
+
+@pytest.mark.parametrize("case", ["truncated", "oversized", "out-of-bounds", "overlap", "shape-dtype"])
+def test_metadata_reader_rejects_malformed_safetensors_headers(tmp_path: Path, case: str) -> None:
+    model = tmp_path / case
+    model.mkdir()
+    (model / "config.json").write_text('{"model_type":"gpt2"}', encoding="utf-8")
+    target = model / "model.safetensors"
+    if case == "truncated":
+        target.write_bytes(b"\x01\x02\x03")
+    elif case == "overlap":
+        header = json.dumps({
+            "a": {"dtype": "F32", "shape": [2], "data_offsets": [0, 8]},
+            "b": {"dtype": "F32", "shape": [2], "data_offsets": [4, 12]},
+        }, separators=(",", ":")).encode()
+        target.write_bytes(struct.pack("<Q", len(header)) + header + f32(1, 2, 3))
+    elif case == "shape-dtype":
+        header = json.dumps({"a": {"dtype": "F32", "shape": [2], "data_offsets": [0, 4]}}, separators=(",", ":")).encode()
+        target.write_bytes(struct.pack("<Q", len(header)) + header + f32(1))
+    elif case == "out-of-bounds":
+        header = json.dumps({"a": {"dtype": "F32", "shape": [1], "data_offsets": [0, 8]}}, separators=(",", ":")).encode()
+        target.write_bytes(struct.pack("<Q", len(header)) + header + f32(1))
+    else:
+        write_safetensors(target, [("a", "F32", [1], f32(1))])
+    if case == "oversized":
+        with pytest.raises(EngineError, match="header length"):
+            inspect_model_metadata(model, max_header_bytes=1)
+    else:
+        with pytest.raises(EngineError):
+            inspect_model_metadata(model)
+
+
+class _FakeResponse:
+    def __init__(self, status: int, body: bytes, headers: dict[str, str] | None = None) -> None:
+        self.status = status
+        self._body = body
+        self.headers = headers or {}
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def getcode(self) -> int:
+        return self.status
+
+    def read(self, size: int = -1) -> bytes:
+        return self._body if size < 0 else self._body[:size]
+
+
+def test_remote_reader_uses_range_requests_and_reads_no_weight_payload() -> None:
+    header = json.dumps({"weight": {"dtype": "BF16", "shape": [2], "data_offsets": [0, 4]}}, separators=(",", ":")).encode()
+    prefix = struct.pack("<Q", len(header))
+    model_bytes = prefix + header + b"\0" * 4
+    config_bytes = json.dumps({"model_type": "mistral", "num_hidden_layers": 2, "hidden_size": 8, "num_attention_heads": 2, "num_key_value_heads": 1, "head_dim": 4}).encode()
+    calls: list[tuple[str, str | None]] = []
+
+    def opener(request: Request, timeout: int = 15) -> _FakeResponse:
+        del timeout
+        url = request.full_url
+        range_header = request.get_header("Range")
+        calls.append((url, range_header))
+        if url.endswith("config.json"):
+            return _FakeResponse(200, config_bytes, {"Content-Length": str(len(config_bytes))})
+        if url.endswith("model.safetensors.index.json"):
+            return _FakeResponse(404, b"")
+        assert range_header is not None
+        start_text, end_text = range_header.removeprefix("bytes=").split("-")
+        start, end = int(start_text), int(end_text)
+        return _FakeResponse(206, model_bytes[start : end + 1], {"Content-Range": f"bytes {start}-{end}/{len(model_bytes)}"})
+
+    report = inspect_remote_model_metadata("https://example.test/model/config.json", opener=opener)
+    assert report["attentionLayout"] == {"queryHeads": 2, "kvHeads": 1, "headDim": 4}
+    assert report["bytesByDType"] == {"BF16": 4}
+    weight_calls = [(url, value) for url, value in calls if url.endswith("model.safetensors")]
+    assert [value for _, value in weight_calls] == ["bytes=0-7", f"bytes=8-{7 + len(header)}"]
+    assert sum(int(value[6:].split("-")[1]) - int(value[6:].split("-")[0]) + 1 for _, value in weight_calls if value) == 8 + len(header)
+
+
+def test_remote_reader_rejects_embedded_credentials_before_network_access() -> None:
+    def opener(_request: Request, **_kwargs: object) -> _FakeResponse:
+        pytest.fail("credentialed URLs must be rejected before opening a connection")
+
+    with pytest.raises(EngineError, match="config_url must be an absolute"):
+        inspect_remote_model_metadata("https://user:secret@example.test/model/config.json", opener=opener)

@@ -9,6 +9,29 @@ Alter has two separate compatibility layers:
    Safetensors file is not evidence that native inference or interventions are
    supported.
 
+## Tier 0 metadata report
+
+`ModelSpec` and `ModelReport` v1.0 describe config-derived model dimensions and
+header-derived tensor counts and storage. The browser reader is exported as
+`inspectModelMetadata` and `inspectRemoteModelMetadata` from `@alter/webgpu`;
+the Python reader is `alter_engine.inspect_model_metadata` and
+`alter_engine.inspect_remote_model_metadata`. Local inspection requires
+`config.json`. A sharded checkpoint requires `model.safetensors.index.json`.
+
+The remote readers fetch config and index JSON under a byte cap, then read
+only the 8-byte prefix and Safetensors JSON header from each shard with HTTP
+Range requests. They reject servers that return a full weight file instead of
+the requested byte range. File digests label their scope: config JSON,
+complete index JSON, or Safetensors prefix plus header. They do not hash
+weights.
+
+The report exposes `layerCount` and attention query/KV heads plus head
+dimension. It counts each validated tensor descriptor once. An unknown
+`model_type` is retained in `ModelSpec.modelType`, maps to `familyId: "unknown"`,
+and yields `supportStatus: "not-yet-supported"` with a warning. Recognizing a
+known family does not enable execution; only the GPT-2 path has a supported
+native adapter in this revision.
+
 ## Current evidence-backed matrix
 
 | Architecture | Inspection | Baseline native inference | Activation capture | Interventions | Evidence status |

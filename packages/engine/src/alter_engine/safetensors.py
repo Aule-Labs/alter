@@ -155,7 +155,19 @@ def _read_json(path: Path, max_bytes: int, label: str) -> dict[str, Any]:
     return parsed
 
 
-def _safe_model_files(path: str | os.PathLike[str], max_model_bytes: int) -> ModelFiles:
+def _safe_model_files(
+    path: str | os.PathLike[str],
+    max_model_bytes: int,
+    *,
+    max_shards: int | None = None,
+    max_tensors: int | None = None,
+    max_config_bytes: int | None = None,
+) -> ModelFiles:
+    max_shards = MAX_SHARDS if max_shards is None else max_shards
+    max_tensors = MAX_TENSORS if max_tensors is None else max_tensors
+    max_config_bytes = MAX_CONFIG_BYTES if max_config_bytes is None else max_config_bytes
+    if any(type(value) is not int or value <= 0 for value in (max_shards, max_tensors, max_config_bytes)):
+        raise _error("INVALID_REQUEST", "Metadata shard, tensor, and config limits must be positive integers.")
     selected = Path(path).expanduser()
     if not selected.exists():
         raise _error("MODEL_INVALID", "The model path does not exist.")
@@ -174,12 +186,12 @@ def _safe_model_files(path: str | os.PathLike[str], max_model_bytes: int) -> Mod
         if index_path.is_file():
             if index_path.is_symlink():
                 raise _error("MODEL_INVALID", "Safetensors index must not be a symbolic link.")
-            index = _read_json(index_path, MAX_CONFIG_BYTES, "Safetensors index")
+            index = _read_json(index_path, max_config_bytes, "Safetensors index")
             weight_map = index.get("weight_map")
             if not isinstance(weight_map, dict) or not weight_map:
                 raise _error("MODEL_INVALID", "The Safetensors index has no valid weight_map.")
-            if len(weight_map) > MAX_TENSORS:
-                raise _error("MODEL_INVALID", f"The Safetensors index exceeds the {MAX_TENSORS} tensor limit.", tensorCount=len(weight_map), maxTensors=MAX_TENSORS)
+            if len(weight_map) > max_tensors:
+                raise _error("MODEL_INVALID", f"The Safetensors index exceeds the {max_tensors} tensor limit.", tensorCount=len(weight_map), maxTensors=max_tensors)
             expected_weight_map = {}
             names = set()
             for tensor_name, filename in weight_map.items():
@@ -192,8 +204,8 @@ def _safe_model_files(path: str | os.PathLike[str], max_model_bytes: int) -> Mod
                     raise _error("MODEL_INVALID", "A Safetensors shard path escapes the model directory.") from exc
                 names.add(candidate)
                 expected_weight_map[tensor_name] = filename.replace("\\", "/")
-            if len(names) > MAX_SHARDS:
-                raise _error("MODEL_INVALID", f"The model exceeds the {MAX_SHARDS} shard limit.", shardCount=len(names), maxShards=MAX_SHARDS)
+            if len(names) > max_shards:
+                raise _error("MODEL_INVALID", f"The model exceeds the {max_shards} shard limit.", shardCount=len(names), maxShards=max_shards)
             files = tuple(sorted(names, key=lambda item: str(item).casefold()))
         else:
             singles = sorted(root.glob("*.safetensors"), key=lambda item: item.name.casefold())
@@ -203,8 +215,8 @@ def _safe_model_files(path: str | os.PathLike[str], max_model_bytes: int) -> Mod
     else:
         raise _error("MODEL_INVALID", "The model path must be a regular file or directory.")
 
-    if len(files) > MAX_SHARDS:
-        raise _error("MODEL_INVALID", f"The model exceeds the {MAX_SHARDS} shard limit.", shardCount=len(files), maxShards=MAX_SHARDS)
+    if len(files) > max_shards:
+        raise _error("MODEL_INVALID", f"The model exceeds the {max_shards} shard limit.", shardCount=len(files), maxShards=max_shards)
 
     total = 0
     for shard in files:
@@ -218,7 +230,7 @@ def _safe_model_files(path: str | os.PathLike[str], max_model_bytes: int) -> Mod
         total += shard.stat().st_size
     config: dict[str, Any] = {}
     if selected.is_dir():
-        config = _read_json(root / "config.json", MAX_CONFIG_BYTES, "model config.json")
+        config = _read_json(root / "config.json", max_config_bytes, "model config.json")
         counted = {path.resolve() for path in files}
         related_names = ("config.json", "model.safetensors.index.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "vocab.json", "merges.txt", "added_tokens.json")
         for related_name in related_names:
@@ -244,9 +256,18 @@ def infer_component(name: str) -> tuple[int | None, str | None]:
     return layer, component
 
 
-def _preflight_shard_headers(shards: tuple[Path, ...]) -> tuple[tuple[Path, int, int], ...]:
-    if len(shards) > MAX_SHARDS:
-        raise _error("MODEL_INVALID", f"The model exceeds the {MAX_SHARDS} shard limit.", shardCount=len(shards), maxShards=MAX_SHARDS)
+def _preflight_shard_headers(
+    shards: tuple[Path, ...],
+    *,
+    max_shards: int | None = None,
+    max_header_bytes: int | None = None,
+    max_total_header_bytes: int | None = None,
+) -> tuple[tuple[Path, int, int], ...]:
+    max_shards = MAX_SHARDS if max_shards is None else max_shards
+    max_header_bytes = MAX_HEADER_BYTES if max_header_bytes is None else max_header_bytes
+    max_total_header_bytes = MAX_TOTAL_HEADER_BYTES if max_total_header_bytes is None else max_total_header_bytes
+    if len(shards) > max_shards:
+        raise _error("MODEL_INVALID", f"The model exceeds the {max_shards} shard limit.", shardCount=len(shards), maxShards=max_shards)
     plans = []
     total_header_bytes = 0
     for path in shards:
@@ -259,17 +280,17 @@ def _preflight_shard_headers(shards: tuple[Path, ...]) -> tuple[tuple[Path, int,
         if len(prefix) != 8:
             raise _error("MODEL_INVALID", "Safetensors file is shorter than its header prefix.", file=path.name)
         header_length = struct.unpack("<Q", prefix)[0]
-        if header_length > MAX_HEADER_BYTES or header_length > size - 8:
+        if header_length > max_header_bytes or header_length > size - 8:
             raise _error("MODEL_INVALID", "Safetensors header length is invalid or exceeds the parsing limit.", file=path.name, headerBytes=header_length)
-        if header_length > MAX_TOTAL_HEADER_BYTES:
-            raise _error("MODEL_INVALID", "A Safetensors header exceeds the combined parsing limit.", file=path.name, headerBytes=header_length, maxHeaderBytes=MAX_TOTAL_HEADER_BYTES)
+        if header_length > max_total_header_bytes:
+            raise _error("MODEL_INVALID", "A Safetensors header exceeds the combined parsing limit.", file=path.name, headerBytes=header_length, maxHeaderBytes=max_total_header_bytes)
         total_header_bytes += header_length
-        if total_header_bytes > MAX_TOTAL_HEADER_BYTES:
+        if total_header_bytes > max_total_header_bytes:
             raise _error(
                 "MODEL_INVALID",
-                f"Combined Safetensors headers exceed the {MAX_TOTAL_HEADER_BYTES} byte parsing limit.",
+                f"Combined Safetensors headers exceed the {max_total_header_bytes} byte parsing limit.",
                 headerBytes=total_header_bytes,
-                maxHeaderBytes=MAX_TOTAL_HEADER_BYTES,
+                maxHeaderBytes=max_total_header_bytes,
             )
         plans.append((path, size, header_length))
     return tuple(plans)
@@ -281,7 +302,11 @@ def _parse_shard(
     expected_size: int | None = None,
     expected_header_length: int | None = None,
     tensor_count_offset: int = 0,
+    max_tensors: int | None = None,
+    max_header_bytes: int | None = None,
 ) -> tuple[dict[str, TensorInfo], int]:
+    max_tensors = MAX_TENSORS if max_tensors is None else max_tensors
+    max_header_bytes = MAX_HEADER_BYTES if max_header_bytes is None else max_header_bytes
     try:
         size = path.stat().st_size
         with path.open("rb") as handle:
@@ -289,7 +314,7 @@ def _parse_shard(
             if len(prefix) != 8:
                 raise _error("MODEL_INVALID", "Safetensors file is shorter than its header prefix.", file=path.name)
             header_length = struct.unpack("<Q", prefix)[0]
-            if header_length > MAX_HEADER_BYTES or header_length > size - 8:
+            if header_length > max_header_bytes or header_length > size - 8:
                 raise _error("MODEL_INVALID", "Safetensors header length is invalid or exceeds the parsing limit.", file=path.name, headerBytes=header_length)
             if (
                 expected_size is not None and size != expected_size
@@ -316,10 +341,10 @@ def _parse_shard(
                 raise _error("MODEL_INVALID", "Safetensors metadata must be a string-to-string object.", file=path.name)
             continue
         tensor_count += 1
-        if tensor_count > MAX_TENSORS:
-            raise _error("MODEL_INVALID", f"Safetensors shard exceeds the {MAX_TENSORS} tensor limit.", file=path.name, tensorCount=tensor_count, maxTensors=MAX_TENSORS)
-        if tensor_count_offset + tensor_count > MAX_TENSORS:
-            raise _error("MODEL_INVALID", f"The model exceeds the {MAX_TENSORS} tensor limit.", tensorCount=tensor_count_offset + tensor_count, maxTensors=MAX_TENSORS)
+        if tensor_count > max_tensors:
+            raise _error("MODEL_INVALID", f"Safetensors shard exceeds the {max_tensors} tensor limit.", file=path.name, tensorCount=tensor_count, maxTensors=max_tensors)
+        if tensor_count_offset + tensor_count > max_tensors:
+            raise _error("MODEL_INVALID", f"The model exceeds the {max_tensors} tensor limit.", tensorCount=tensor_count_offset + tensor_count, maxTensors=max_tensors)
         if not isinstance(name, str) or not name or not isinstance(value, dict):
             raise _error("MODEL_INVALID", "Safetensors tensor entry is malformed.", file=path.name)
         dtype = value.get("dtype")
@@ -352,14 +377,32 @@ def _parse_shard(
     return tensors, size
 
 
-def _load_tensors(files: ModelFiles) -> dict[str, TensorInfo]:
+def _load_tensors(
+    files: ModelFiles,
+    *,
+    max_shards: int | None = None,
+    max_tensors: int | None = None,
+    max_header_bytes: int | None = None,
+    max_total_header_bytes: int | None = None,
+) -> dict[str, TensorInfo]:
+    max_shards = MAX_SHARDS if max_shards is None else max_shards
+    max_tensors = MAX_TENSORS if max_tensors is None else max_tensors
+    max_header_bytes = MAX_HEADER_BYTES if max_header_bytes is None else max_header_bytes
+    max_total_header_bytes = MAX_TOTAL_HEADER_BYTES if max_total_header_bytes is None else max_total_header_bytes
     result: dict[str, TensorInfo] = {}
-    for shard, expected_size, expected_header_length in _preflight_shard_headers(files.shards):
+    for shard, expected_size, expected_header_length in _preflight_shard_headers(
+        files.shards,
+        max_shards=max_shards,
+        max_header_bytes=max_header_bytes,
+        max_total_header_bytes=max_total_header_bytes,
+    ):
         tensors, _ = _parse_shard(
             shard,
             expected_size=expected_size,
             expected_header_length=expected_header_length,
             tensor_count_offset=len(result),
+            max_tensors=max_tensors,
+            max_header_bytes=max_header_bytes,
         )
         duplicates = result.keys() & tensors.keys()
         if duplicates:
@@ -377,9 +420,29 @@ def _load_tensors(files: ModelFiles) -> dict[str, TensorInfo]:
     return result
 
 
-def _get_files(path: str | os.PathLike[str], max_model_bytes: int) -> tuple[ModelFiles, dict[str, TensorInfo]]:
-    files = _safe_model_files(path, max_model_bytes)
-    return files, _load_tensors(files)
+def _get_files(
+    path: str | os.PathLike[str],
+    max_model_bytes: int,
+    *,
+    max_shards: int | None = None,
+    max_tensors: int | None = None,
+    max_header_bytes: int | None = None,
+    max_total_header_bytes: int | None = None,
+    max_config_bytes: int | None = None,
+) -> tuple[ModelFiles, dict[str, TensorInfo]]:
+    max_shards = MAX_SHARDS if max_shards is None else max_shards
+    max_tensors = MAX_TENSORS if max_tensors is None else max_tensors
+    max_header_bytes = MAX_HEADER_BYTES if max_header_bytes is None else max_header_bytes
+    max_total_header_bytes = MAX_TOTAL_HEADER_BYTES if max_total_header_bytes is None else max_total_header_bytes
+    max_config_bytes = MAX_CONFIG_BYTES if max_config_bytes is None else max_config_bytes
+    files = _safe_model_files(path, max_model_bytes, max_shards=max_shards, max_tensors=max_tensors, max_config_bytes=max_config_bytes)
+    return files, _load_tensors(
+        files,
+        max_shards=max_shards,
+        max_tensors=max_tensors,
+        max_header_bytes=max_header_bytes,
+        max_total_header_bytes=max_total_header_bytes,
+    )
 
 
 def _architecture(files: ModelFiles, tensors: dict[str, TensorInfo]) -> str:

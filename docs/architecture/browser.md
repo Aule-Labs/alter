@@ -1,6 +1,6 @@
 # Browser architecture
 
-The browser application is a static React/Vite site. It loads selected files from the user's device through file inputs. It does not upload model files to the website or call a hosted inference service.
+The browser application is a static React/Vite site. It loads selected files from the user's device through file inputs. It does not upload model files to the website or call a hosted inference service. The Tier 0 metadata reader can also inspect an explicitly supplied HTTP or HTTPS URL by fetching bounded config/index JSON and Safetensors headers with Range requests; it rejects servers that ignore the byte ranges and never downloads tensor payloads.
 
 `@alter/webgpu` validates Safetensors headers and tensor metadata, estimates memory, and owns the WebGPU runner. Long file parsing and experiment work run in a Web Worker. The worker reports bounded progress and accepts cancellation. GPU buffers are tracked and released through a single allocation tracker.
 

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alter.aulelabs.dev/schemas/runtime-limits.v1.schema.json",
+  "title": "Alter Runtime Limits v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "maxHeaderBytes", "maxTotalHeaderBytes", "maxConfigJsonBytes", "maxRequestBytes", "maxOperationMs"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "maxHeaderBytes": { "type": "integer", "minimum": 1 },
+    "maxTotalHeaderBytes": { "type": "integer", "minimum": 1 },
+    "maxConfigJsonBytes": { "type": "integer", "minimum": 1 },
+    "maxRequestBytes": { "type": "integer", "minimum": 1 },
+    "maxOperationMs": { "type": "integer", "minimum": 1 }
+  }
+}

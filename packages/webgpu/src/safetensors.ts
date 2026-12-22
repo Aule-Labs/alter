@@ -44,13 +44,34 @@ export interface ParsedSafetensorsFile {
   metadata?: Record<string, string>;
 }
 
+/** Minimal random-access source used by local Blobs and explicit HTTP range readers. */
+export interface SafetensorsByteSource {
+  readonly name?: string;
+  readonly size: number;
+  readRange(start: number, end: number): Promise<ArrayBuffer>;
+}
+
+type SafetensorsInput = (Blob & { name?: string }) | SafetensorsByteSource;
+
+function isByteSource(file: SafetensorsInput): file is SafetensorsByteSource {
+  return "readRange" in file && typeof file.readRange === "function";
+}
+
+async function readRange(file: SafetensorsInput, start: number, end: number): Promise<ArrayBuffer> {
+  return isByteSource(file) ? file.readRange(start, end) : file.slice(start, end).arrayBuffer();
+}
+
 interface HeaderTensor {
   dtype: string;
   shape: number[];
   data_offsets: [number, number];
 }
 
-async function preflightSafetensorsHeaders(files: readonly (Blob & { name?: string })[]): Promise<number[]> {
+async function preflightSafetensorsHeaders(
+  files: readonly SafetensorsInput[],
+  maxHeaderBytes = MAX_SAFETENSORS_HEADER_BYTES,
+  maxCombinedHeaderBytes = MAX_COMBINED_SAFETENSORS_HEADER_BYTES,
+): Promise<number[]> {
   if (files.length === 0) throw new AlterBrowserError("MODEL_INVALID", "Select at least one Safetensors file.");
   if (files.length > MAX_SAFETENSORS_SHARDS) {
     throw new AlterBrowserError("MODEL_TOO_LARGE", `Selected Safetensors shards exceed the ${MAX_SAFETENSORS_SHARDS}-file limit.`);
@@ -61,19 +82,19 @@ async function preflightSafetensorsHeaders(files: readonly (Blob & { name?: stri
     if (!Number.isSafeInteger(file.size) || file.size < 8) {
       throw new AlterBrowserError("MODEL_INVALID", `${file.name ?? "File"} is shorter than a Safetensors header.`);
     }
-    const prefix = await file.slice(0, 8).arrayBuffer();
+    const prefix = await readRange(file, 0, 8);
     if (prefix.byteLength !== 8) throw new AlterBrowserError("MODEL_INVALID", `${file.name ?? "File"} has a truncated Safetensors prefix.`);
     const headerBytes = new DataView(prefix).getBigUint64(0, true);
-    if (headerBytes <= 0n || headerBytes > BigInt(MAX_SAFETENSORS_HEADER_BYTES)) {
-      throw new AlterBrowserError("MODEL_INVALID", "Safetensors header length is invalid or exceeds the 16 MiB per-file header limit.");
+    if (headerBytes <= 0n || headerBytes > BigInt(maxHeaderBytes)) {
+      throw new AlterBrowserError("MODEL_INVALID", `Safetensors header length is invalid or exceeds the ${maxHeaderBytes}-byte per-file header limit.`);
     }
     if (headerBytes > BigInt(file.size - 8)) {
       throw new AlterBrowserError("MODEL_INVALID", "Safetensors header extends beyond the selected file.");
     }
     const size = Number(headerBytes);
     combinedHeaderBytes += size;
-    if (combinedHeaderBytes > MAX_COMBINED_SAFETENSORS_HEADER_BYTES) {
-      throw new AlterBrowserError("MODEL_INVALID", "Combined Safetensors headers exceed the 32 MiB parsing limit.");
+    if (combinedHeaderBytes > maxCombinedHeaderBytes) {
+      throw new AlterBrowserError("MODEL_INVALID", `Combined Safetensors headers exceed the ${maxCombinedHeaderBytes}-byte parsing limit.`);
     }
     headerSizes.push(size);
   }
@@ -81,12 +102,13 @@ async function preflightSafetensorsHeaders(files: readonly (Blob & { name?: stri
 }
 
 async function parseSafetensorsHeaderWithSize(
-  file: Blob & { name?: string },
+  file: SafetensorsInput,
   headerSize: number,
   tensorLimit = MAX_SAFETENSORS_TENSORS,
 ): Promise<ParsedSafetensorsFile> {
   if (file.size < 8) throw new AlterBrowserError("MODEL_INVALID", `${file.name ?? "File"} is shorter than a Safetensors header.`);
-  const headerBuffer = await file.slice(8, 8 + headerSize).arrayBuffer();
+  const headerBuffer = await readRange(file, 8, 8 + headerSize);
+  if (headerBuffer.byteLength !== headerSize) throw new AlterBrowserError("MODEL_INVALID", `${file.name ?? "File"} has a truncated Safetensors header.`);
   let parsed: unknown;
   try {
     parsed = parseJsonRejectingDuplicateKeys(new TextDecoder("utf-8", { fatal: true }).decode(headerBuffer));
@@ -107,7 +129,7 @@ async function parseSafetensorsHeaderWithSize(
     if (Object.hasOwn(header, name) && name !== "__metadata__") headerTensorCount += 1;
   }
   if (headerTensorCount > tensorLimit) {
-    throw new AlterBrowserError("MODEL_TOO_LARGE", `Selected Safetensors shards exceed the ${MAX_SAFETENSORS_TENSORS}-tensor limit.`);
+    throw new AlterBrowserError("MODEL_TOO_LARGE", `Safetensors header exceeds the configured ${tensorLimit} tensor limit.`);
   }
 
   for (const [name, raw] of Object.entries(header)) {
@@ -172,8 +194,24 @@ async function parseSafetensorsHeaderWithSize(
 }
 
 export async function parseSafetensorsHeader(file: Blob & { name?: string }): Promise<ParsedSafetensorsFile> {
-  const [headerSize] = await preflightSafetensorsHeaders([file]);
-  return parseSafetensorsHeaderWithSize(file, headerSize!);
+  return parseSafetensorsHeaderSource(file);
+}
+
+export interface ParseSafetensorsSourceOptions {
+  tensorLimit?: number;
+  maxHeaderBytes?: number;
+  maxCombinedHeaderBytes?: number;
+}
+
+export async function parseSafetensorsHeaderSource(file: SafetensorsInput, options: ParseSafetensorsSourceOptions = {}): Promise<ParsedSafetensorsFile> {
+  const tensorLimit = options.tensorLimit ?? MAX_SAFETENSORS_TENSORS;
+  const maxHeaderBytes = options.maxHeaderBytes ?? MAX_SAFETENSORS_HEADER_BYTES;
+  const maxCombinedHeaderBytes = options.maxCombinedHeaderBytes ?? MAX_COMBINED_SAFETENSORS_HEADER_BYTES;
+  if (!Number.isSafeInteger(tensorLimit) || tensorLimit < 0) throw new TypeError("tensorLimit must be a non-negative safe integer.");
+  if (!Number.isSafeInteger(maxHeaderBytes) || maxHeaderBytes <= 0) throw new TypeError("maxHeaderBytes must be a positive safe integer.");
+  if (!Number.isSafeInteger(maxCombinedHeaderBytes) || maxCombinedHeaderBytes <= 0) throw new TypeError("maxCombinedHeaderBytes must be a positive safe integer.");
+  const [headerSize] = await preflightSafetensorsHeaders([file], maxHeaderBytes, maxCombinedHeaderBytes);
+  return parseSafetensorsHeaderWithSize(file, headerSize!, tensorLimit);
 }
 
 export interface InspectSafetensorsOptions {
