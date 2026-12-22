@@ -13,7 +13,9 @@
     "test": "node --test tests/contracts/contracts.test.mjs tests/contracts/run-receipts.test.mjs tests/research/research.test.mjs && npm test --workspaces --if-present"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "oxlint": "^1.98.0",
+    "playwright": "1.66.1",
     "typescript": "^5.9.3"
   },
   "description": "Reverse-engineer neural networks.",

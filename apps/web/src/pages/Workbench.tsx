@@ -8,12 +8,14 @@ import { downloadBlob } from "../lib/download.js";
 import { LatestRequestGuard } from "../lib/latest-request.js";
 import { runFixtureIfAvailable } from "../lib/fixture-action.js";
 import { BrandMark } from "../components/BrandMark.js";
-import type { BrowserWorkerResponse, DenseExecutionInfo, DenseExperimentResult, ExperimentModelReference } from "@alter/webgpu";
-import { DENSE_SAFETENSORS_MODEL_TYPE, DETERMINISTIC_DENSE_FIXTURE, DETERMINISTIC_DENSE_INPUT, MAX_CONFIG_JSON_BYTES, MAX_MODEL_BYTES } from "@alter/webgpu";
-import type { ModelManifest, TensorDescriptor } from "@alter/shared";
+import type { BrowserWorkerResponse, DenseExecutionInfo, DenseExperimentResult, ExperimentModelReference, ProbeValue } from "@alter/webgpu";
+import { CONSERVATIVE_GPU_BUDGET_BYTES, conservativeBrowserProfile, DENSE_SAFETENSORS_MODEL_TYPE, DETERMINISTIC_DENSE_FIXTURE, DETERMINISTIC_DENSE_INPUT, MAX_COMBINED_SAFETENSORS_HEADER_BYTES, MAX_CONFIG_JSON_BYTES, MAX_DENSE_SAFETENSORS_DIMENSION, MAX_DENSE_SAFETENSORS_LAYERS, MAX_DENSE_SAFETENSORS_WEIGHT_BYTES, MAX_MODEL_BYTES, MAX_SAFETENSORS_HEADER_BYTES, MAX_SAFETENSORS_SHARDS, MAX_SAFETENSORS_TENSORS, MAX_TENSOR_DIMENSION } from "@alter/webgpu";
+import type { MemoryEstimate, ModelManifest, ModelReport, TensorDescriptor } from "@alter/shared";
+import { assessBrowserModel } from "../lib/browser-runtime-assessment.js";
 import "../styles/Workbench.css";
 
 type Capability = Extract<BrowserWorkerResponse, { type: "CAPABILITIES" }>["capabilities"];
+type RuntimeProfile = Extract<BrowserWorkerResponse, { type: "RUNTIME_PROFILE" }>;
 type DenseArtifact = {
   schemaVersion: "1.0";
   format: "alter-browser-dense-experiment";
@@ -36,6 +38,37 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
   return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
 }
+
+function sourceValue<T>(probeValue: ProbeValue<T>, format: (value: T) => string = String): string {
+  return probeValue.value === null ? "Unknown" : format(probeValue.value);
+}
+
+function SourceTag({ source }: { source: ProbeValue<unknown>["source"] }) {
+  return <span className={"runtime-source runtime-source-" + source}>{source}</span>;
+}
+
+function RuntimeMetric<T>({ label, value, format }: { label: string; value: ProbeValue<T>; format?: (value: T) => string }) {
+  const display = value.value === null
+    ? "Unknown"
+    : format
+      ? format(value.value)
+      : String(value.value);
+  return <div><dt>{label}</dt><dd><span>{display}</span><SourceTag source={value.source} /></dd></div>;
+}
+
+function formatDeviceLimit(name: string, bytes: number): string {
+  return /size|buffer/i.test(name) ? formatBytes(bytes) : FORMATTER.format(bytes);
+}
+
+const VERDICT_LABELS = {
+  runs_in_browser: "Estimated to fit in browser",
+  needs_native: "Use the native runner",
+  needs_smaller_context: "Reduce context length",
+  needs_quantization: "Smaller precision needed",
+  does_not_fit: "Exceeds the current guard",
+  unknown_device: "Device fit is unknown",
+  metadata_only: "Metadata inspection only",
+} as const;
 
 function isDenseArtifact(value: unknown): value is DenseArtifact {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -201,6 +234,173 @@ function TensorHistogram({ values }: { values: number[] }) {
   );
 }
 
+function MetadataOverview({ report, selectedBytes }: { report: ModelReport; selectedBytes: number }) {
+  const architecture = report.spec.modelType ?? report.spec.familyId;
+  const attention = report.attentionLayout;
+  return (
+    <section className="model-overview metadata-overview" aria-label="Metadata-only model summary">
+      <div className="overview-line"><span>Architecture</span><strong>{architecture}</strong></div>
+      <div className="overview-line"><span>Parameters</span><strong>{report.parameterCount === null ? "Unknown" : FORMATTER.format(report.parameterCount)}</strong></div>
+      <div className="overview-line"><span>Layers</span><strong>{report.layerCount === null ? "Unknown" : FORMATTER.format(report.layerCount)}</strong></div>
+      <div className="overview-line"><span>Tensors</span><strong>{FORMATTER.format(report.tensorCount)}</strong></div>
+      <div className="overview-line"><span>Selected files</span><strong>{formatBytes(selectedBytes)}</strong></div>
+      <div className="overview-line"><span>Model family report</span><strong>{report.supportStatus}</strong></div>
+      <div className="architecture-facts">
+        <span>Query heads <b>{attention.queryHeads === null ? "Unknown" : FORMATTER.format(attention.queryHeads)}</b></span>
+        <span>KV heads <b>{attention.kvHeads === null ? "Unknown" : FORMATTER.format(attention.kvHeads)}</b></span>
+        <span>Head width <b>{attention.headDim === null ? "Unknown" : FORMATTER.format(attention.headDim)}</b></span>
+        <span>Tensor storage bytes <b>{report.tensorBytes === null ? "Unknown" : formatBytes(report.tensorBytes)}</b></span>
+      </div>
+      <p className="limitation-line">Metadata-only. Alter read config and Safetensors headers; it did not read weight payloads.</p>
+      <p className="limitation-line">A family report status does not establish that browser execution is supported or tested for this model.</p>
+      {report.warnings.map((warning) => <p key={warning} className="limitation-line">{warning}</p>)}
+    </section>
+  );
+}
+
+function MemoryEstimateRows({ estimate }: { estimate: MemoryEstimate }) {
+  const terms = [
+    ["Weights", estimate.weights],
+    ["KV cache", estimate.kvCache],
+    ["Activations", estimate.activations],
+    ["Hooks", estimate.hooks],
+    ["Overhead", estimate.overhead],
+  ] as const;
+  return (
+    <dl className="runtime-memory-terms" aria-label="Estimated memory terms">
+      {terms.map(([label, term]) => <div key={label}><dt>{label}</dt><dd>{term.bytes === null ? "Unknown" : formatBytes(term.bytes)} · {term.confidence}</dd></div>)}
+    </dl>
+  );
+}
+
+export function MemoryEstimateAssumptions({ estimate, batchSize, contextLength }: {
+  estimate: MemoryEstimate;
+  batchSize: number;
+  contextLength: number;
+}) {
+  const terms = [
+    ["Weights", estimate.weights],
+    ["KV cache", estimate.kvCache],
+    ["Activations", estimate.activations],
+    ["Hooks", estimate.hooks],
+    ["Overhead", estimate.overhead],
+  ] as const;
+  const hasTermAssumptions = terms.some(([, term]) => term.assumptions.length > 0);
+  const overallAssumptions = estimate.assumptions.length > 0
+    ? estimate.assumptions.join(" ")
+    : "No overall assumptions were reported.";
+
+  return (
+    <>
+      <p className="runtime-estimate-visible-summary">
+        Planning estimate for batch {FORMATTER.format(batchSize)} and context {FORMATTER.format(contextLength)} tokens; not measured device capacity or a fit guarantee. {overallAssumptions}
+      </p>
+      <details className="runtime-limits runtime-estimate-assumptions">
+        <summary>How this estimate is calculated</summary>
+        <ul aria-label="Memory estimate assumptions">
+          {estimate.assumptions.map((assumption, index) => <li key={`overall-${index}`}><strong>Overall:</strong> {assumption}</li>)}
+          {terms.flatMap(([label, term]) => term.assumptions.map((assumption, index) => (
+            <li key={`${label}-${index}`}><strong>{label}:</strong> {assumption}</li>
+          )))}
+          {estimate.assumptions.length === 0 && !hasTermAssumptions && <li>No additional assumptions were reported.</li>}
+        </ul>
+      </details>
+    </>
+  );
+}
+
+function RuntimePanel({ profile, manifest, modelReport, memoryEstimate, metadataWarning, metadataOnlyReason, denseExecution, denseExecutionReason }: {
+  profile: RuntimeProfile | null;
+  manifest: ModelManifest | null;
+  modelReport: ModelReport | null;
+  memoryEstimate: MemoryEstimate | null;
+  metadataWarning: string | null;
+  metadataOnlyReason: string | null;
+  denseExecution: DenseExecutionInfo | null;
+  denseExecutionReason: string | null;
+}) {
+  const estimate = modelReport ? memoryEstimate?.totalBytes ?? null : null;
+  const hasModel = manifest !== null || modelReport !== null;
+  const browserExecutionAvailable = denseExecution !== null && metadataOnlyReason === null;
+  const verdict = assessBrowserModel(profile, estimate, browserExecutionAvailable);
+  const verdictLabel = metadataOnlyReason || (hasModel && !browserExecutionAvailable)
+    ? "Metadata only"
+    : verdict ? VERDICT_LABELS[verdict.code] : estimate === null ? "Incomplete estimate" : "Waiting for browser probe";
+  const verdictReason = metadataOnlyReason
+    ?? (hasModel && !browserExecutionAvailable ? denseExecutionReason ?? "No browser execution adapter is supported for this model." : verdict?.reason ?? denseExecutionReason ?? (profile ? "Alter has not produced a complete model estimate." : "Enable browser testing to query adapter availability and per-resource limits."));
+  return (
+    <section className="runtime-panel" aria-labelledby="runtime-panel-title">
+      <div className="section-title-row">
+        <div><p className="field-label">DEVICE AND MODEL FIT</p><h3 id="runtime-panel-title">Browser runtime report</h3></div>
+      </div>
+      {hasModel ? (
+        <div className="runtime-model-assessment" role="status" aria-live="polite">
+          <div><span>Model-specific memory estimate</span><strong>{estimate === null ? "Unknown" : formatBytes(estimate)}</strong><span className={"runtime-source runtime-source-" + (estimate === null ? "unknown" : "estimate")}>{estimate === null ? "unknown" : "estimate"}</span></div>
+          <div><span>Browser verdict</span><strong>{verdictLabel}</strong></div>
+          <p>{verdictReason}</p>
+          {modelReport && memoryEstimate && <>
+            <MemoryEstimateRows estimate={memoryEstimate} />
+            <MemoryEstimateAssumptions
+              estimate={memoryEstimate}
+              batchSize={1}
+              contextLength={Math.min(modelReport.spec.maxPositionEmbeddings ?? conservativeBrowserProfile.maxContextTokens, conservativeBrowserProfile.maxContextTokens)}
+            />
+          </>}
+          {!modelReport && <p>A complete ModelSpec-based memory estimate requires a selected config.json; Alter does not substitute a device-capacity guess.</p>}
+          {metadataWarning && <p>{metadataWarning}</p>}
+        </div>
+      ) : (
+        <p className="muted-copy runtime-intro">Load a local model to see its memory estimate and browser verdict. Device details appear after you enable browser testing.</p>
+      )}
+      {profile ? (
+        <>
+          <dl className="runtime-metrics">
+            <RuntimeMetric label="WebGPU availability" value={profile.probe.available} format={(available) => available ? "Available" : "Unavailable"} />
+            <RuntimeMetric label="Adapter vendor" value={profile.probe.adapterInfo.vendor} />
+            <RuntimeMetric label="Adapter architecture" value={profile.probe.adapterInfo.architecture} />
+            <RuntimeMetric label="shader-f16" value={profile.probe.features.shaderF16} format={(enabled) => enabled ? "Reported" : "Not reported"} />
+            <RuntimeMetric label="Adapter probe time" value={profile.probe.elapsedMs} format={(milliseconds) => `${milliseconds.toFixed(1)} ms`} />
+          </dl>
+          <details className="runtime-limits">
+            <summary>Reported per-resource limits and WebGPU specification defaults</summary>
+            <dl>
+              {Object.entries(profile.probe.limits).sort(([a], [b]) => a.localeCompare(b)).map(([name, reported]) => {
+                const specificationDefault = profile.probe.specDefaults[name];
+                return (
+                  <div key={name}>
+                    <dt>{name}</dt>
+                    <dd>
+                      <span>Adapter: {sourceValue(reported, (value) => formatDeviceLimit(name, value))}</span><SourceTag source={reported.source} />
+                      <span>Spec default: {specificationDefault ? sourceValue(specificationDefault, (value) => formatDeviceLimit(name, value)) : "Not listed"}</span>
+                      {specificationDefault && <SourceTag source={specificationDefault.source} />}
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+          </details>
+          {profile.benchmark?.status === "completed" ? (
+            <p className="runtime-benchmark" role="status" aria-live="polite">
+              Fixed {profile.benchmark.config.matmulSize}×{profile.benchmark.config.matmulSize} matmul: <strong>{profile.benchmark.matmul.gflops.value?.toFixed(3) ?? "Unknown"} GFLOP/s</strong> <SourceTag source={profile.benchmark.matmul.gflops.source} />.
+              Tiny causal prefill ({profile.benchmark.forward.tokens} tokens): <strong>{profile.benchmark.forward.tokensPerSecond.value?.toFixed(2) ?? "Unknown"} tokens/s</strong> <SourceTag source={profile.benchmark.forward.tokensPerSecond.source} />.
+              {profile.benchmark.cached ? " Cached for this browser session." : " Measured in this browser session."} These rates describe fixed generated workloads and do not predict performance for the selected model.
+            </p>
+          ) : (
+            <p className="runtime-benchmark" role="status" aria-live="polite">
+              Fixed WebGPU benchmark {profile.benchmark?.status ?? "unavailable"}: {profile.benchmark?.reason ?? profile.benchmarkReason ?? "No WebGPU device was probed."}
+            </p>
+          )}
+          <p className="runtime-caveat">
+            WebGPU reports per-resource limits, not total free GPU memory. Alter does not convert these limits into a VRAM capacity claim. This static workbench does not query whether the local native runner is installed or how much system, CUDA, or MPS memory is available.
+          </p>
+        </>
+      ) : (
+        <p className="runtime-caveat">No device probe has run. Select “Enable browser testing” below to inspect WebGPU and run the fixed matmul probe. No model file is uploaded. WebGPU does not reveal total free GPU memory.</p>
+      )}
+    </section>
+  );
+}
+
 export function Workbench() {
   const filePicker = useRef<HTMLInputElement>(null);
   const importPicker = useRef<HTMLInputElement>(null);
@@ -209,11 +409,16 @@ export function Workbench() {
   const tensorRequestGuard = useRef(new LatestRequestGuard());
   const [workerReady, setWorkerReady] = useState(false);
   const [capabilities, setCapabilities] = useState<Capability | null>(null);
+  const [runtimeProfile, setRuntimeProfile] = useState<RuntimeProfile | null>(null);
   const [executionEnabled, setExecutionEnabled] = useState(false);
   const [checkingGpu, setCheckingGpu] = useState(false);
   const [modelFiles, setModelFiles] = useState<File[]>([]);
   const [fixtureSelected, setFixtureSelected] = useState(false);
   const [manifest, setManifest] = useState<ModelManifest | null>(null);
+  const [modelReport, setModelReport] = useState<ModelReport | null>(null);
+  const [memoryEstimate, setMemoryEstimate] = useState<MemoryEstimate | null>(null);
+  const [metadataWarning, setMetadataWarning] = useState<string | null>(null);
+  const [metadataOnlyReason, setMetadataOnlyReason] = useState<string | null>(null);
   const [denseExecution, setDenseExecution] = useState<DenseExecutionInfo | null>(null);
   const [denseExecutionReason, setDenseExecutionReason] = useState<string | null>(null);
   const [selectedTensor, setSelectedTensor] = useState<TensorDescriptor | null>(null);
@@ -248,9 +453,13 @@ export function Workbench() {
   }, [history]);
 
   const combinedBytes = modelFiles.reduce((sum, file) => sum + file.size, 0);
-  const estimate = manifest?.estimatedExecutionBytes;
-  const gpuBudget = capabilities?.available ? capabilities.profileGpuBudgetBytes : null;
-  const canInspect = workerReady && modelFiles.some((file) => file.name.toLowerCase().endsWith(".safetensors"));
+  const hasInspectableModel = manifest !== null || modelReport !== null;
+  const modelDisplayName = manifest?.displayName ?? modelFiles.find((file) => file.name.toLowerCase().endsWith(".safetensors"))?.name ?? null;
+  const hasWeights = modelFiles.some((file) => file.name.toLowerCase().endsWith(".safetensors"));
+  const hasConfig = modelFiles.some((file) => file.name.toLowerCase() === "config.json");
+  const shardCount = modelFiles.filter((file) => file.name.toLowerCase().endsWith(".safetensors")).length;
+  const hasIndex = modelFiles.some((file) => file.name.toLowerCase() === "model.safetensors.index.json");
+  const canInspect = workerReady && hasWeights && (combinedBytes <= MAX_MODEL_BYTES || (hasConfig && (shardCount <= 1 || hasIndex)));
   const setFailure = (reason: unknown) => {
     setError(reason instanceof BrowserWorkerError ? `${reason.code}: ${reason.message}` : reason instanceof Error ? reason.message : "The operation failed.");
     setBusy(null);
@@ -266,6 +475,10 @@ export function Workbench() {
     setError(null);
     setStatistics(null);
     setManifest(null);
+    setModelReport(null);
+    setMemoryEstimate(null);
+    setMetadataWarning(null);
+    setMetadataOnlyReason(null);
     setDenseExecution(null);
     setDenseExecutionReason(null);
     setFixtureSelected(false);
@@ -273,24 +486,25 @@ export function Workbench() {
     setTensorQuery("");
     setModelFiles(files);
 
-    // Reject combined files before reading any headers or allocating content buffers.
-    const bytes = files.reduce((sum, file) => sum + file.size, 0);
-    if (!Number.isSafeInteger(bytes) || bytes > MAX_MODEL_BYTES) {
-      setError("Combined selected files exceed the 3,000,000,000 byte model limit.");
-      return;
-    }
     const weights = files.filter((file) => file.name.toLowerCase().endsWith(".safetensors"));
     const configs = files.filter((file) => file.name.toLowerCase() === "config.json");
-    const unsupported = files.filter((file) => !file.name.toLowerCase().endsWith(".safetensors") && file.name.toLowerCase() !== "config.json");
-    if (unsupported.length || configs.length > 1 || weights.length === 0) {
-      setError("Choose one or more .safetensors shards and optionally one config.json file.");
+    const indexes = files.filter((file) => file.name.toLowerCase() === "model.safetensors.index.json");
+    const unsupported = files.filter((file) => !file.name.toLowerCase().endsWith(".safetensors") && file.name.toLowerCase() !== "config.json" && file.name.toLowerCase() !== "model.safetensors.index.json");
+    if (indexes.length > 0 && configs.length === 0) {
+      setError("model.safetensors.index.json requires a config.json for metadata validation.");
       return;
     }
-    if (configs[0]) {
-      if (configs[0].size > MAX_CONFIG_JSON_BYTES) {
-        setError("config.json exceeds the 1 MiB metadata limit.");
-        return;
-      }
+    if (unsupported.length || configs.length > 1 || indexes.length > 1 || weights.length === 0) {
+      setError("Choose one or more .safetensors shards, one config.json, and optionally one model.safetensors.index.json.");
+      return;
+    }
+    if (configs[0] && configs[0].size > MAX_CONFIG_JSON_BYTES) {
+      setError("config.json exceeds the 1 MiB metadata limit.");
+      return;
+    }
+    if (indexes[0] && indexes[0].size > MAX_CONFIG_JSON_BYTES) {
+      setError("model.safetensors.index.json exceeds the 1 MiB metadata limit.");
+      return;
     }
     const client = clientRef.current;
     if (!client) return;
@@ -302,9 +516,25 @@ export function Workbench() {
         files: weights,
         displayName: weights[0]!.name.replace(/(?:\.safetensors)$/i, ""),
         ...(configs[0] ? { configurationFile: configs[0] } : {}),
+        ...(indexes[0] ? { indexFile: indexes[0] } : {}),
       });
+      if (response.type === "MODEL_METADATA_ONLY") {
+        setModelReport(response.modelReport);
+        setMemoryEstimate(response.memoryEstimate);
+        setMetadataWarning(response.memoryEstimateWarning ?? null);
+        setMetadataOnlyReason(response.reason);
+        setDenseExecution(null);
+        setDenseExecutionReason(response.reason);
+        setError(null);
+        setBusy(null);
+        return;
+      }
       if (response.type !== "MODEL_LOADED") throw new Error("The worker returned an unexpected response while inspecting the model.");
       setManifest(response.manifest);
+      setModelReport(response.modelReport ?? null);
+      setMemoryEstimate(response.memoryEstimate ?? null);
+      setMetadataWarning(response.metadataWarning ?? null);
+      setMetadataOnlyReason(null);
       setDenseExecution(response.denseExecution.available ? response.denseExecution.info : null);
       setDenseExecutionReason(response.denseExecution.available ? null : response.denseExecution.reason);
       setError(null);
@@ -374,8 +604,9 @@ export function Workbench() {
     setCheckingGpu(true);
     setError(null);
     try {
-      const response = await clientRef.current.request({ id: requestId(), type: "GET_CAPABILITIES" });
-      if (response.type !== "CAPABILITIES") throw new Error("The browser returned an unexpected WebGPU response.");
+      const response = await clientRef.current.request({ id: requestId(), type: "GET_RUNTIME_PROFILE" });
+      if (response.type !== "RUNTIME_PROFILE") throw new Error("The browser returned an unexpected runtime profile response.");
+      setRuntimeProfile(response);
       setCapabilities(response.capabilities);
       setExecutionEnabled(response.capabilities.available);
       if (!response.capabilities.available) setError(response.capabilities.reason ?? "WebGPU is unavailable.");
@@ -432,7 +663,7 @@ export function Workbench() {
     : capabilities.available
       ? denseExecution
         ? "WebGPU adapter found"
-        : manifest
+        : hasInspectableModel
           ? "Inspection only · this model cannot run here"
           : "WebGPU adapter found"
       : "Inspection only · WebGPU unavailable";
@@ -454,11 +685,11 @@ export function Workbench() {
       <div className="workbench-main">
         <aside className="model-rail" aria-label="Model files and tensor navigation">
           <div className="rail-heading">
-            <div><p className="field-label">LOCAL MODEL</p><strong title={manifest?.displayName}>{manifest?.displayName ?? (fixtureSelected ? "Bundled Dense fixture" : "No model loaded")}</strong></div>
+            <div><p className="field-label">LOCAL MODEL</p><strong title={modelDisplayName ?? undefined}>{modelDisplayName ?? (fixtureSelected ? "Bundled Dense fixture" : "No model loaded")}</strong></div>
           </div>
-          <input ref={filePicker} className="visually-hidden" type="file" tabIndex={-1} multiple accept=".safetensors,.json" onChange={selectModelFiles} aria-label="Select Safetensors model files and optional config" />
+          <input ref={filePicker} className="visually-hidden" type="file" tabIndex={-1} multiple accept=".safetensors,.json" onChange={selectModelFiles} aria-label="Select Safetensors model files, optional config.json, and optional model.safetensors.index.json" />
           <button className="rail-select" type="button" disabled={busy !== null} onClick={() => filePicker.current?.click()}>
-            {manifest ? "Choose another model" : "Choose model files"}
+            {hasInspectableModel ? "Choose another model" : "Choose model files"}
           </button>
           <p className="rail-limit"><span className="privacy-check" aria-hidden="true">✓</span> Browser-local file access</p>
 
@@ -481,30 +712,54 @@ export function Workbench() {
               </label>
               <ArchitectureTree manifest={manifest} query={tensorQuery} {...(selectedTensor ? { selectedTensor: selectedTensor.name } : {})} onSelect={(tensor) => void inspectStats(tensor)} />
             </div>
+          ) : modelReport ? (
+            <div className="model-tree-wrap metadata-tree-note">
+              <div className="model-summary"><span className="architecture-chip">{modelReport.spec.modelType ?? modelReport.spec.familyId}</span><span>{FORMATTER.format(modelReport.tensorCount)} tensors</span></div>
+              <p>This selection was read from config and headers only. Tensor browsing, payload sampling, and browser execution are unavailable above the file-size safety cap.</p>
+            </div>
           ) : (
             <div className="rail-empty">{fixtureSelected ? "The bundled fixture is separate from local model files." : "Choose a model file to see its parts."}</div>
           )}
 
           <div className="rail-resource">
-            <p className="field-label">SAFETY LIMITS</p>
-            <dl>
-              <div><dt>Model files</dt><dd>3.00 GB</dd></div>
-              <div><dt>Execution weights</dt><dd>32 MiB</dd></div>
-              <div><dt>GPU budget</dt><dd>512 MiB</dd></div>
-              <div><dt>Batch</dt><dd>1</dd></div>
-            </dl>
+            <details>
+              <summary className="field-label">CURRENT SAFETY GUARDS</summary>
+              <p>These fixed execution and parsing guards apply to their listed paths. They are not device measurements.</p>
+              <dl>
+                <div><dt><code>MAX_MODEL_BYTES</code></dt><dd>{formatBytes(MAX_MODEL_BYTES)}</dd></div>
+                <div><dt><code>MAX_CONFIG_JSON_BYTES</code></dt><dd>{formatBytes(MAX_CONFIG_JSON_BYTES)}</dd></div>
+                <div><dt><code>MAX_COMBINED_SAFETENSORS_HEADER_BYTES</code></dt><dd>{formatBytes(MAX_COMBINED_SAFETENSORS_HEADER_BYTES)}</dd></div>
+                <div><dt><code>MAX_TENSOR_DIMENSION</code></dt><dd>{FORMATTER.format(MAX_TENSOR_DIMENSION)}</dd></div>
+                <div><dt><code>MAX_DENSE_SAFETENSORS_LAYERS</code></dt><dd>{FORMATTER.format(MAX_DENSE_SAFETENSORS_LAYERS)}</dd></div>
+                <div><dt><code>MAX_DENSE_SAFETENSORS_DIMENSION</code></dt><dd>{FORMATTER.format(MAX_DENSE_SAFETENSORS_DIMENSION)}</dd></div>
+                <div><dt><code>MAX_DENSE_SAFETENSORS_WEIGHT_BYTES</code></dt><dd>{formatBytes(MAX_DENSE_SAFETENSORS_WEIGHT_BYTES)}</dd></div>
+                <div><dt><code>CONSERVATIVE_GPU_BUDGET_BYTES</code></dt><dd>{formatBytes(CONSERVATIVE_GPU_BUDGET_BYTES)}</dd></div>
+                <div><dt><code>MAX_SAFETENSORS_HEADER_BYTES</code></dt><dd>{formatBytes(MAX_SAFETENSORS_HEADER_BYTES)}</dd></div>
+                <div><dt><code>MAX_SAFETENSORS_SHARDS</code></dt><dd>{FORMATTER.format(MAX_SAFETENSORS_SHARDS)}</dd></div>
+                <div><dt><code>MAX_SAFETENSORS_TENSORS</code></dt><dd>{FORMATTER.format(MAX_SAFETENSORS_TENSORS)}</dd></div>
+                <div><dt><code>maxCpuBytes</code></dt><dd>{formatBytes(conservativeBrowserProfile.maxCpuBytes)}</dd></div>
+                <div><dt><code>maxGpuBytes</code></dt><dd>{formatBytes(conservativeBrowserProfile.maxGpuBytes)}</dd></div>
+                <div><dt><code>maxContextTokens</code></dt><dd>{FORMATTER.format(conservativeBrowserProfile.maxContextTokens)}</dd></div>
+                <div><dt><code>maxBatchSize</code></dt><dd>{FORMATTER.format(conservativeBrowserProfile.maxBatchSize)}</dd></div>
+                <div><dt><code>maxCandidateComponents</code></dt><dd>{FORMATTER.format(conservativeBrowserProfile.maxCandidateComponents)}</dd></div>
+                <div><dt><code>maxEvaluationExamples</code></dt><dd>{FORMATTER.format(conservativeBrowserProfile.maxEvaluationExamples)}</dd></div>
+                <div><dt><code>maxForwardPasses</code></dt><dd>{FORMATTER.format(conservativeBrowserProfile.maxForwardPasses)}</dd></div>
+                <div><dt><code>maxOperationMs</code></dt><dd>{FORMATTER.format(conservativeBrowserProfile.maxOperationMs)} ms</dd></div>
+                <div><dt><code>maxConcurrentExperiments</code></dt><dd>{FORMATTER.format(conservativeBrowserProfile.maxConcurrentExperiments)}</dd></div>
+              </dl>
+            </details>
           </div>
         </aside>
 
         <main className="workbench-content">
           <div className="workbench-content-head">
-            <div><p className="field-label">INSPECTION / {manifest ? manifest.displayName : fixtureSelected ? "BUNDLED FIXTURE" : "NO MODEL"}</p><h2>{manifest ? "Model structure" : fixtureSelected ? "Explore the bundled fixture" : "Inspect a local model"}</h2></div>
-            <span role="status" className={`capability-label${capabilities?.available && (!manifest || denseExecution) ? " is-available" : capabilities ? " is-unavailable" : ""}`}>
+            <div><p className="field-label">INSPECTION / {modelDisplayName ?? (fixtureSelected ? "BUNDLED FIXTURE" : "NO MODEL")}</p><h2>{manifest ? "Model structure" : modelReport ? "Metadata-only model report" : fixtureSelected ? "Explore the bundled fixture" : "Inspect a local model"}</h2></div>
+            <span role="status" className={`capability-label${capabilities?.available && (!hasInspectableModel || denseExecution) ? " is-available" : capabilities ? " is-unavailable" : ""}`}>
               {capabilityLabel}
             </span>
           </div>
 
-          {!manifest && !fixtureSelected ? (
+          {!manifest && !modelReport && !fixtureSelected ? (
             <section className="empty-workspace">
               <div className="empty-workspace-mark" aria-hidden="true"><span /><span /><span /><span /><span /><span /><span /><span /><b /></div>
               <span className="empty-kicker">LOCAL INSPECTION · NO UPLOAD</span>
@@ -533,11 +788,10 @@ export function Workbench() {
                   {Object.entries(manifest.architectureDetails).map(([key, value]) => <span key={key}>{key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)} <b>{FORMATTER.format(value)}</b></span>)}
                 </div>
               )}
-              {estimate !== undefined && <p className={`estimate-line${gpuBudget !== null && estimate > gpuBudget ? " estimate-warning" : ""}`}>
-                Estimated execution memory {formatBytes(estimate)}{gpuBudget !== null ? ` · ${formatBytes(gpuBudget)} tracked GPU budget` : ""}. This estimate includes decoded weights, activations, readback, and conservative runtime overhead.
-              </p>}
               {manifest.limitations.map((limitation) => <p key={limitation} className="limitation-line">{limitation}</p>)}
             </section>
+          ) : modelReport ? (
+            <MetadataOverview report={modelReport} selectedBytes={combinedBytes} />
           ) : (
             <section className="model-overview fixture-overview" aria-label="Bundled fixture summary">
               <div className="overview-line"><span>Model</span><strong>{DETERMINISTIC_DENSE_FIXTURE.displayName}</strong></div>
@@ -547,6 +801,8 @@ export function Workbench() {
               <p className="estimate-line">This fixture is included with Alter. It is separate from local model files and is not a pretrained model result.</p>
             </section>
           )}
+
+          <RuntimePanel profile={runtimeProfile} manifest={manifest} modelReport={modelReport} memoryEstimate={memoryEstimate} metadataWarning={metadataWarning} metadataOnlyReason={metadataOnlyReason} denseExecution={denseExecution} denseExecutionReason={denseExecutionReason} />
 
           <section className="tensor-section" aria-label="Selected tensor details">
             <div className="section-title-row"><div><p className="field-label">NUMBERS IN THIS PART</p><h3>{selectedTensor?.name ?? "Choose a part"}</h3></div>
@@ -626,7 +882,7 @@ export function Workbench() {
 
           {busy === "Reading model file" && <p className="operation-status" role="status">{busy}</p>}
           {error && <div className="error-message" role="alert"><span>{error}</span><button className="text-button" onClick={() => setError(null)} type="button">Dismiss</button></div>}
-          {modelFiles.length > 0 && !manifest && <p className="selection-summary">{modelFiles.length} selected file{modelFiles.length === 1 ? "" : "s"} · {formatBytes(combinedBytes)}{canInspect ? " · ready to inspect" : ""}</p>}
+          {modelFiles.length > 0 && !hasInspectableModel && <p className="selection-summary">{modelFiles.length} selected file{modelFiles.length === 1 ? "" : "s"} · {formatBytes(combinedBytes)}{canInspect ? " · ready to inspect" : ""}</p>}
         </main>
       </div>
     </div>

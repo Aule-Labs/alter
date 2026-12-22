@@ -1,5 +1,18 @@
 # Alter execution status
 
+## Current integrated snapshot — 2026-12-22
+
+The source integration tree at `81560d8dcf886bbff028585897108009ae912068` passed the full local matrix. The canonical counts, exact commands, test grouping, and headless browser limitations are in [`docs/dev/test-counts.md`](../dev/test-counts.md); the release sequence is in [`docs/dev/run-report.md`](../dev/run-report.md).
+
+- Five-workspace `npm run build`: passed without TypeScript or Vite warnings.
+- `npm test`: 149/149 (contracts/research 33, CLI 5, WebGPU 89, web guide 3, MCP 19).
+- Native pytest: 218/218; Ruff check and format check passed; `npm run lint` passed; `git diff --check` passed.
+- Playwright/axe: 12 Landing/Workbench route-width cases passed with no WCAG A/AA violations, overflow, clipped controls, runtime errors, or external requests. Headless Chromium had no WebGPU adapter; the fixed matmul/prefill probe was unavailable.
+- PRs #9, #11, #14, #16, #18, and #19 are merged. Source PR #20 is open at `81560d8dcf886bbff028585897108009ae912068`; both required checks passed on exact-head run `51139316949`. The static-site Head 10 correction still needs a Vercel preview and production check.
+- No Render MCP service or npm package deployment is included. Pretrained Llama/Mistral/Qwen2/GPT-NeoX/Pythia inference, CUDA, physical WebGPU execution, MLX, and browser transformer interventions remain unsupported or unverified as specified in the capability matrix.
+
+## Historical frontend integration snapshot — 2026-12-21
+
 Updated 2026-12-21 after final frontend integration checks and site deployment.
 
 ## Verified in this workspace

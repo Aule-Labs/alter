@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { installBrowserAnalysisWorker, type AnalysisWorkerOptions } from "../../packages/webgpu/src/worker/analysis.worker.js";
 import { validateBrowserWorkerRequest } from "../../packages/webgpu/src/worker/protocol.js";
 import type { BrowserWorkerResponse } from "../../packages/webgpu/src/worker/protocol.js";
-import type { DenseExperimentResult, DenseIntervention, DenseNetworkModel, WebGpuEngine } from "../../packages/webgpu/src/webgpu.js";
+import type { DenseExperimentResult, DenseIntervention, DenseNetworkModel, GPUAdapterLike, WebGpuEngine } from "../../packages/webgpu/src/webgpu.js";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -74,6 +74,55 @@ function makeSafetensorsFile(): File {
   return new File([prefix, header, new Float32Array([1])], "weights.safetensors");
 }
 
+class HeaderOnlyLargeBlob extends Blob {
+  readonly name = "large-model.safetensors";
+  private readonly prefixAndHeader: Uint8Array;
+  readonly declaredSize: number;
+  readonly headerEnd: number;
+  readonly sliceRanges: Array<[number, number]> = [];
+  payloadWasRead = false;
+
+  constructor() {
+    super([]);
+    const targetSize = 3_000_000_100;
+    let headerBytes = new Uint8Array();
+    let dataBytes = 0;
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      dataBytes = Math.floor((targetSize - 8 - headerBytes.byteLength) / 4) * 4;
+      const elementCount = dataBytes / 4;
+      const nextHeader = new TextEncoder().encode(JSON.stringify({
+        veryLargeWeight: { dtype: "F32", shape: [elementCount], data_offsets: [0, dataBytes] },
+      }));
+      if (nextHeader.byteLength === headerBytes.byteLength && headerBytes.byteLength > 0) {
+        headerBytes = nextHeader;
+        break;
+      }
+      headerBytes = nextHeader;
+    }
+    this.declaredSize = 8 + headerBytes.byteLength + dataBytes;
+    const prefix = new Uint8Array(8);
+    new DataView(prefix.buffer).setBigUint64(0, BigInt(headerBytes.byteLength), true);
+    this.prefixAndHeader = new Uint8Array(prefix.byteLength + headerBytes.byteLength);
+    this.prefixAndHeader.set(prefix);
+    this.prefixAndHeader.set(headerBytes, prefix.byteLength);
+    this.headerEnd = this.prefixAndHeader.byteLength;
+  }
+
+  override get size(): number { return this.declaredSize; }
+
+  override slice(start = 0, end = this.size, contentType = ""): Blob {
+    this.sliceRanges.push([start, end]);
+    const left = Math.max(0, Math.min(start, this.prefixAndHeader.byteLength));
+    const right = Math.max(left, Math.min(end, this.prefixAndHeader.byteLength));
+    return new Blob([this.prefixAndHeader.slice(left, right)], { type: contentType });
+  }
+
+  override async arrayBuffer(): Promise<ArrayBuffer> {
+    this.payloadWasRead = true;
+    throw new Error("The large tensor payload must never be read for metadata-only inspection.");
+  }
+}
+
 class DeferredBlob extends Blob {
   constructor(blob: Blob, private readonly gate: Promise<unknown>, private readonly onRead: () => void) {
     super([blob]);
@@ -138,10 +187,67 @@ async function waitUntil(predicate: () => boolean): Promise<void> {
 describe("browser worker protocol validation", () => {
   it("requires request IDs and validates stats limits", () => {
     expect(validateBrowserWorkerRequest({ type: "GET_CAPABILITIES" })).toBe(false);
+    expect(validateBrowserWorkerRequest({ id: "probe", type: "GET_RUNTIME_PROFILE" })).toBe(true);
     expect(validateBrowserWorkerRequest({ id: "model", type: "INSPECT_MODEL", files: [new Blob(["weights"])], configurationFile: new Blob(["{}"], { type: "application/json" }) })).toBe(true);
+    expect(validateBrowserWorkerRequest({ id: "model-index", type: "INSPECT_MODEL", files: [new Blob(["weights"])], configurationFile: new Blob(["{}"]), indexFile: new Blob(["{}"] ) })).toBe(true);
+    expect(validateBrowserWorkerRequest({ id: "index-without-config", type: "INSPECT_MODEL", files: [new Blob(["weights"])], indexFile: new Blob(["{}"] ) })).toBe(false);
     expect(validateBrowserWorkerRequest({ id: "legacy", type: "INSPECT_MODEL", files: [new Blob(["weights"])], configurationFile: new Blob(["{}"]), additionalFileBytes: 0 })).toBe(false);
     expect(validateBrowserWorkerRequest({ id: "a", type: "GET_TENSOR_STATS", tensorName: "weight", maxElements: 32_768 })).toBe(true);
     expect(validateBrowserWorkerRequest({ id: "b", type: "GET_TENSOR_STATS", tensorName: "weight", maxElements: 1_000_000 })).toBe(false);
+  });
+
+  it("returns source-tagged WebGPU limits and a clear benchmark failure when device creation is unavailable", async () => {
+    const adapter = {
+      limits: {
+        maxBufferSize: 8_388_608,
+        maxStorageBufferBindingSize: 4_194_304,
+        maxComputeWorkgroupStorageSize: 16_384,
+        maxComputeInvocationsPerWorkgroup: 256,
+        maxComputeWorkgroupsPerDimension: 65_535,
+      },
+      features: new Set(["shader-f16"]),
+      requestDevice: async () => { throw new Error("synthetic device creation failure"); },
+    } satisfies GPUAdapterLike;
+    const { dispatch, responses } = createWorkerHarness({ gpuApi: () => ({ requestAdapter: async () => adapter }) });
+
+    await dispatch({ id: "runtime-profile", type: "GET_RUNTIME_PROFILE" });
+
+    const response = responses.find((item) => item.id === "runtime-profile" && item.type === "RUNTIME_PROFILE");
+    expect(response).toMatchObject({
+      type: "RUNTIME_PROFILE",
+      capabilities: { available: true },
+      probe: {
+        available: { value: true, source: "measured" },
+        limits: {
+          maxStorageBufferBindingSize: { value: 4_194_304, source: "reported" },
+        },
+        specDefaults: {
+          maxStorageBufferBindingSize: { value: 134_217_728, source: "default" },
+        },
+        features: { shaderF16: { value: true, source: "reported" } },
+      },
+      benchmark: null,
+      benchmarkReason: "synthetic device creation failure",
+    });
+  });
+
+  it("reports WebGPU unavailability without fabricating limits", async () => {
+    const { dispatch, responses } = createWorkerHarness({ gpuApi: () => null });
+
+    await dispatch({ id: "runtime-unavailable", type: "GET_RUNTIME_PROFILE" });
+
+    const response = responses.find((item) => item.id === "runtime-unavailable" && item.type === "RUNTIME_PROFILE");
+    expect(response).toMatchObject({
+      capabilities: { available: false },
+      probe: {
+        available: { value: false, source: "reported" },
+        limits: {
+          maxBufferSize: { value: null, source: "unknown" },
+          maxStorageBufferBindingSize: { value: null, source: "unknown" },
+        },
+      },
+      benchmark: null,
+    });
   });
 
   it("rejects malformed experiment inputs", () => {
@@ -162,7 +268,38 @@ describe("browser worker protocol validation", () => {
     expect(response).toMatchObject({
       type: "MODEL_LOADED",
       manifest: { architecture: "custom-dense", totalFileBytes: weights.size + configurationFile.size },
+      modelReport: { spec: { modelType: "custom-dense" }, tensorCount: 1 },
+      memoryEstimate: { weights: { bytes: 4, confidence: "exact" }, totalBytes: null },
     });
+  });
+
+  it("returns a header-only metadata report above 3 GB and keeps that selection non-executable", async () => {
+    const weights = new HeaderOnlyLargeBlob();
+    const configurationFile = new File([JSON.stringify({
+      model_type: "gpt2",
+      n_layer: 2,
+      n_head: 2,
+      n_embd: 4,
+      n_inner: 8,
+      n_positions: 32,
+      vocab_size: 10,
+    })], "config.json");
+    expect(weights.size).toBeGreaterThan(3_000_000_000);
+    const { dispatch, responses } = createWorkerHarness();
+
+    await dispatch({ id: "large-metadata", type: "INSPECT_MODEL", files: [weights], configurationFile });
+
+    const response = responses.find((item) => item.id === "large-metadata" && item.type === "MODEL_METADATA_ONLY");
+    expect(response).toMatchObject({
+      type: "MODEL_METADATA_ONLY",
+      modelReport: { spec: { modelType: "gpt2" }, parameterCount: expect.any(Number), tensorBytes: expect.any(Number) },
+      reason: expect.stringContaining("Metadata-only inspection"),
+    });
+    expect(weights.payloadWasRead).toBe(false);
+    expect(weights.sliceRanges.length).toBeGreaterThan(0);
+    expect(weights.sliceRanges.every(([, end]) => end <= weights.headerEnd)).toBe(true);
+    await dispatch({ id: "large-run", type: "RUN_INSPECTED_DENSE_MODEL", intervention: { kind: "activation_scale", layer: 0, scale: 1 } });
+    expect(responses).toContainEqual(expect.objectContaining({ id: "large-run", type: "ERROR", code: "MODEL_ARCHITECTURE_UNSUPPORTED" }));
   });
 
   it("lets only the latest overlapping model inspection install a selection", async () => {

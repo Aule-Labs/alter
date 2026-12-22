@@ -15,7 +15,7 @@ The native execution path accepts local Hugging Face GPT-2-compatible causal lan
 
 `alter-engine-runner` provides the local JSON-lines native interface on stdin/stdout. Its versioned protocol accepts local model paths and returns package versions, requested/actual device, loaded parameter dtype, per-file SHA-256 digests, and the manifest fingerprint. It opens no network listener and Transformers loading stays `local_files_only=True` with `trust_remote_code=False`.
 
-`alter_engine.family_adapters` maps GPT-2, Llama, Mistral, Qwen2, and GPT-NeoX/Pythia module names to the canonical hook vocabulary and can compare a local load with a Transformers reference. The Llama, Mistral, Qwen2, and GPT-NeoX/Pythia entries currently pass deterministic tiny-fixture hook/logit parity only. They are not enabled for native experiment metrics or interventions, and they are not pretrained-checkpoint verified. The GPT-2 experiment boundary above remains the only one enabled for interventions.
+`alter_engine.family_adapters` maps GPT-2, Llama, Mistral, Qwen2, and GPT-NeoX/Pythia module names to the canonical hook vocabulary and can compare a local load with a Transformers reference. The Llama, Mistral, Qwen2, and GPT-NeoX/Pythia entries currently pass deterministic tiny-fixture hook/logit parity only. They are not enabled for native experiment metrics or interventions, and no pretrained-checkpoint results are available for them. The GPT-2 experiment boundary above remains the only one enabled for interventions.
 
 Mixtral and Qwen2 MoE remain inspection-only; their routing and mixture-of-experts module layouts do not yet have an adapter fixture.
 

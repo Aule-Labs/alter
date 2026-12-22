@@ -4,7 +4,7 @@ This document reports repository evidence, not a roadmap promise. See the
 capability matrix in `docs/testing/verification-matrix.md` for the detailed
 status of each operation.
 
-## Current verified surface
+## Current evidence-backed surface
 
 - Safetensors inspection and bounded tensor metadata: implemented and covered
   by native and browser tests.
@@ -15,7 +15,7 @@ status of each operation.
   independently checked against the Hub.
 - Local GPT-2-compatible MPS inference: one deterministic tiny-fixture run
   completed on the current host with a reported `mps:0` device and float32
-  parameters. This does not upgrade pretrained MPS verification.
+  parameters. This does not establish pretrained MPS support.
 - Local native JSON-lines runner: protocol `1.0` over stdio, with local-only
   checkpoint loading and model file digests in every response.
 - The runner and Tier 0 native metadata reader consume the shared versioned
@@ -25,7 +25,7 @@ status of each operation.
 - Canonical family adapter fixtures: GPT-2, Llama, Mistral, Qwen2, and
   GPT-NeoX/Pythia loader and hook parity pass against deterministic
   Transformers fixtures. The added families do not yet support native
-  experiments or have pretrained-checkpoint verification.
+  experiments or pretrained-checkpoint evidence.
 - Target probability, logit difference, cross-entropy, and one-token
   perplexity: implemented; independent/reference coverage is maintained by the
   numerical validation suite.

@@ -14,9 +14,9 @@ Alter is a local-first workbench for inspecting model weights and measuring how 
 - Discover MCP tools and submit bounded local-engine jobs through the MCP bridge.
 - Validate versioned experiment artifacts through `@alter/sdk`.
 
-The native engine is exercised by deterministic GPT-2 tests and bounded CPU runs on an explicitly supplied local GPT-2 checkpoint. Its local weight-file SHA-256 is recorded; the revision string was operator-supplied and was not verified against the Hub. The CLI uses local files and never downloads weights automatically. CUDA inference, browser transformer interventions, GPT-NeoX/Pythia execution, and Llama execution remain unsupported or unverified. See the [verification matrix](docs/testing/verification-matrix.md) for evidence levels.
+The native engine is exercised by deterministic GPT-2 tests and bounded CPU runs on an explicitly supplied local GPT-2 checkpoint. Its local weight-file SHA-256 is recorded; the revision string is operator-supplied and was not checked with the Hub. The CLI uses local files and never downloads weights automatically. CUDA inference, browser transformer interventions, GPT-NeoX/Pythia execution, and Llama execution remain unsupported or not exercised. See the [capability evidence matrix](docs/testing/verification-matrix.md) for evidence levels.
 
-The current local verification run passed `npm test` 76/76 (contracts and research 18, CLI 4, browser/WebGPU 35, MCP 19), native pytest 98/98, build, lint, and `git diff --check`. The full 96-example attention-head scan is being rerun after balancing candidate mention order.
+The current integrated verification run passed 149 JavaScript tests and 218 native Python tests, with the five-workspace build, lint, Ruff, formatting, and 12-case browser/axe matrix. The complete count and exact commands are maintained in [the canonical test-count record](docs/dev/test-counts.md). Research 001's balanced 96-example scan is complete; Head 10 is the largest-magnitude pooled task mean selected from 12 candidates, without multiple-comparison correction or held-out prompt evidence.
 
 ## Repository and deployment
 

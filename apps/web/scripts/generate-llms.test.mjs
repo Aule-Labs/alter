@@ -17,7 +17,20 @@ test("public llms.txt is generated from the maintained product guide", async () 
   assert.match(generated, /https:\/\/github\.com\/Aule-Labs\/alter/);
   assert.match(generated, /## Browser workbench: support and data flow/);
   assert.match(generated, /## Maintenance and generated output/);
+  assert.match(generated, /selected from 12\s+candidate heads/);
+  assert.match(generated, /prompt-level outcome values are not\s+available/);
+  assert.match(generated, /no multiple-comparison\s+correction/i);
   assert.doesNotMatch(generated, /Private source repository/);
+});
+
+test("landing copy states the local-file boundary and selection context", async () => {
+  const landing = await readFile(path.join(workspaceDirectory, "src", "pages", "Landing.tsx"), "utf8");
+  assert.match(landing, /measure behavioral change in the browser or local engine/);
+  assert.match(landing, /Model files stay on your device/);
+  assert.match(landing, /Selected from 12 candidate heads/);
+  assert.match(landing, /prompt-level outcomes are unavailable/);
+  assert.match(landing, /no multiple-comparison correction/);
+  assert.doesNotMatch(landing, /No cloud upload/);
 });
 
 test("generator normalizes line endings and requires the guide headings", () => {

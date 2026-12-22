@@ -1,35 +1,56 @@
-# Blockers and remaining verification
+# Current release gates
 
-Updated 2026-12-19.
+Updated 2026-12-22. This file lists gates that can still prevent the current
+integrated source and website release. Product capabilities that are explicitly
+unsupported are listed separately so they are not mistaken for completed work.
 
-## Deployment blocker
+## Release gates
 
-Render MCP is not deployed. The repository has `autoDeployTrigger: off`, no
-verified Render service connection, and no configured `RENDER_API_KEY` or
-production `ALTER_MCP_API_KEY` in this environment. Deployment requires a
-production key to be configured securely in Render and matched by the local
-bridge. Do not claim the hosted MCP service is live or invent a secret. Source
-and static-site deployment can proceed independently.
+1. **Integrated Alter source PR:** PR #20 is open from
+   `codex/alter-product-rebased` at head `81560d8dcf886bbff028585897108009ae912068`.
+   Both required CI jobs passed on exact-head run `51139316949`. Merge through
+   GitHub after the current docs-only follow-up is rechecked. The original
+   dirty checkout `/Users/rangan/Desktop/Code/Alter` must remain untouched.
+2. **Static-site release:** after source `main` includes the integrated tree,
+   rebuild and copy the exact merged Workbench bundle into the separate
+   `TaxCollector23/ranganbalaji` site branch. Its local bundle already has the
+   Head 10 “selected from 12 candidates” qualifier. Open a site PR, verify its
+   Vercel preview routes/assets and Playwright/axe results, merge, then repeat
+   route, crawler, and browser checks against production.
+3. **Final records:** after the two release gates pass, update the canonical
+   run report and engineering memo, regenerate and visually inspect the Full
+   Summary PDF, and sync the final evidence to the Alter AIOS Notion page.
 
-## Unsupported or unverified capabilities
+## Resolved upstream gates
 
-- Native execution is implemented and verified for GPT-2-compatible models on
-  CPU. GPT-NeoX/Pythia and Llama-family native execution are unsupported; adding
-  them requires architecture-specific implementation, local checkpoints, and
-  independent numerical verification.
-- CUDA has not been tested.
-- Browser transformer interventions are unsupported. The browser workbench
-  inspects supported Safetensors data and offers only its explicitly bounded
-  dense-format experiment path.
-- Physical browser GPU and manual selected-file picker/download behavior have
-  not been verified in this final pass. Automated browser tests use a mocked
-  adapter.
-- The remote MCP service has session and job limits but no application-level
-  request-rate limiter. Add one before broad hosted use; the service is not
-  deployed.
+- PR #11's shared runtime contract and backend-specific shard/tensor caps are
+  merged; Tier 0 `alter inspect` is available and covered by the integrated
+  tests.
+- PR #9 is rebased onto #11 and merged. Its non-GPT-2 family adapters establish
+  synthetic fixture parity only; they do not enable pretrained inference.
+- PRs #14 and #16 align adapter contracts and public support boundaries.
+- PR #17's reduced-context runtime verdict fix is merged. The browser does not
+  report total free memory; a fit verdict stays unknown when evidence is
+  incomplete.
+- PRs #18 and #19 add selection-aware statistics and reproducible run receipts.
+- One canonical test-count record is now at `docs/dev/test-counts.md` and is
+  tied to one exact source commit. The run report is `docs/dev/run-report.md`.
 
-## Release boundaries
+## Separate deployment and product boundaries
 
-- npm packages remain unpublished by design.
-- The research case study is exploratory and does not establish a complete
-  circuit, generalization, or a novel finding.
+- The public static site serves browser assets only. GPTBot, OAI-SearchBot,
+  ChatGPT-User, and general crawlers are allowed by the live root policy; this
+  does not make search indexing immediate or guaranteed.
+- The Render MCP service remains separate and undeployed. Its manifest keeps
+  automatic deployment disabled; no verified production Render service/key was
+  used for this static-site release. Do not copy a key into the repository or
+  Notion.
+- npm packages remain unpublished.
+- Pretrained Llama, Mistral, Qwen2, and GPT-NeoX/Pythia execution, CUDA/MLX
+  parity, physical-WebGPU execution, and browser transformer interventions are
+  unsupported or unverified. The verified execution boundaries remain native
+  GPT-2 CPU and browser Dense v1.
+- Browser adapter limits are per-resource bounds, not total free VRAM. Memory
+  estimates are admission guidance and not peak-memory guarantees.
+- Research 001 is exploratory. Head 10 is selected from 12 candidate heads;
+  no multiple-comparison correction or held-out prompt validation is claimed.
