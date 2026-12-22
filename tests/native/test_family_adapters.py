@@ -25,6 +25,13 @@ from alter_engine.family_adapters import (
 )
 from test_safetensors import f32, write_safetensors
 
+PARAMETER_INITIALIZATION_V1 = {
+    "id": "integer-formula-v1",
+    "phaseFormula": "(i*97 + i*i*17 + parameterIndex*193 + seed*271) % 8191",
+    "valueFormula": "(phase - 4095) / 131072",
+    "normWeightAdjustment": "add 1.0 when name ends in weight and contains norm, .ln_, or layernorm (case-insensitive)",
+}
+
 
 def test_gpt2_adapter_detects_typed_and_serialized_model_specs() -> None:
     spec = {"familyId": "gpt2", "modelType": "gpt2"}
@@ -77,6 +84,23 @@ def _hook_sample(name: str, value: object) -> list[float]:
     return [float(item) for item in sample.tolist()]
 
 
+def _initialize_reference_parameters_deterministically(model: object, seed: int, torch: object) -> None:
+    """Assign synthetic reference weights independently of platform RNG kernels."""
+    norm_markers = ("norm", ".ln_", "layernorm")
+    with torch.no_grad():
+        for parameter_index, (name, parameter) in enumerate(model.named_parameters()):
+            count = parameter.numel()
+            values = [
+                (((index * 97 + index * index * 17 + parameter_index * 193 + seed * 271) % 8191) - 4095)
+                / 131072.0
+                for index in range(count)
+            ]
+            if name.endswith("weight") and any(marker in name.casefold() for marker in norm_markers):
+                values = [value + 1.0 for value in values]
+            deterministic = torch.tensor(values, dtype=parameter.dtype, device=parameter.device).reshape(parameter.shape)
+            parameter.copy_(deterministic)
+
+
 @pytest.mark.parametrize("fixture_id", [
     "gpt2",
     "llama-bias-off",
@@ -94,6 +118,7 @@ def test_family_loader_matches_stored_transformers_reference_fixture(tmp_path: P
     assert sys.version_info[:2] >= (3, 12)
     assert manifest["pythonVersion"] == "3.12"
     assert manifest["referenceSource"].startswith("Hugging Face Transformers AutoModelForCausalLM")
+    assert manifest["parameterInitialization"] == PARAMETER_INITIALIZATION_V1
     assert torch.__version__.partition("+")[0] == manifest["torchVersion"]
     assert torch.version.cuda is None
     assert manifest["torchVersionPolicy"] == "CPU-only 2.16.0 release; local wheel build suffix may be absent"
@@ -119,8 +144,8 @@ def test_family_loader_matches_stored_transformers_reference_fixture(tmp_path: P
     adapter = adapter_by_family[fixture["familyId"]]
     config = getattr(transformers, config_by_family[fixture["familyId"]])(**fixture["config"])
     config._attn_implementation = "eager"
-    torch.manual_seed(fixture["seed"])
     reference = transformers.AutoModelForCausalLM.from_config(config).eval()
+    _initialize_reference_parameters_deterministically(reference, fixture["seed"], torch)
     model_path = tmp_path / fixture_id
     model_path.mkdir()
     reference.save_pretrained(model_path, safe_serialization=True)

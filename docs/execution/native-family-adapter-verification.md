@@ -42,30 +42,40 @@ assert `torch.version.cuda is None`),
 Transformers 4.57.6, Safetensors 0.8.0, and tokenizers 0.22.2. The full native
 verification suite requires Python 3.12 or newer; the engine package itself
 continues to declare Python 3.11 or newer.
-Each row uses a seeded, randomly initialized one-layer Transformers
-model saved locally as Safetensors (GPT-2 uses two layers), then compares the
-local adapter against the in-memory Transformers reference on token IDs
+Each row uses a synthetic one-layer Transformers model assigned fixed
+parameters by `integer-formula-v1`, then saved locally as Safetensors (GPT-2
+uses two layers). This avoids PyTorch RNG differences across CPU wheel builds
+and machine architectures while preserving strict golden file hashes. For
+each parameter in Transformers `named_parameters()` order, the initializer
+computes `phase = (i*97 + i*i*17 + parameter_index*193 + seed*271) % 8191`
+and sets `value = (phase - 4095) / 131072`. For parameters whose name ends in
+`weight` and contains `norm`, `.ln_`, or `layernorm` (case-insensitive), it
+adds `1.0` to each value. The division is an exact binary fraction. The seed
+remains recorded per fixture and affects every assigned value. The local
+adapter is compared with the in-memory Transformers reference on token IDs
 `[1, 2, 3, 4]`. Top-5 token sets must agree at every output position. The
 absolute tolerance is `1e-6` for logits and all captured hooks.
 
 | Family | Safetensors SHA-256 | Hooks captured | Max logit error | Top-5 agreement | Max hook error |
 | --- | --- | ---: | ---: | ---: | ---: |
-| GPT-2, 2 layers | `6e4b5ac6c6d156c1b20b4df64f28260da3d272b37affb59ab0072689372ffc5d` | 17 | 0.0 | 1.0 | 0.0 |
-| Llama, `attention_bias=false` | `1c554e14bc3840200b1a960d13d5ec448f288a7576670a1a710c0972b9e3c58b` | 10 | 0.0 | 1.0 | 0.0 |
-| Llama, `attention_bias=true` | `8aead792df90aa4a51857dbc77c068c007705e7a4d7e72e844c6cf7b8d461b9b` | 10 | 0.0 | 1.0 | 0.0 |
-| Mistral, bias-free Q/K/V | `1c554e14bc3840200b1a960d13d5ec448f288a7576670a1a710c0972b9e3c58b` | 10 | 0.0 | 1.0 | 0.0 |
-| Qwen2, GQA, `rope_theta=10,000` | `50cb85299a73623ba2553519f26efc42d5d5587bf7bc172dfa14600175e14800` | 10 | 0.0 | 1.0 | 0.0 |
-| Qwen2, GQA, `rope_theta=50,000` | `50cb85299a73623ba2553519f26efc42d5d5587bf7bc172dfa14600175e14800` | 10 | 0.0 | 1.0 | 0.0 |
-| GPT-NeoX (`gpt_neox`) | `3a87165f8ab8ee9348f8f158d87664ec9f630d05b66a97f395ea0190cf23fbf7` | 10 | 0.0 | 1.0 | 0.0 |
+| GPT-2, 2 layers | `1a93c6ba8191b38d2d28640b07d4712a159340106890171878bdecbaf9d1e2c0` | 17 | 0.0 | 1.0 | 0.0 |
+| Llama, `attention_bias=false` | `152cf6e8790a6b8fcbafc42e57302924b9d3d2e0ac9f1f569df6563a570675ff` | 10 | 0.0 | 1.0 | 0.0 |
+| Llama, `attention_bias=true` | `7058d24440a084f61ac7535b40025d3f3361e38da2421501a827154b3ec777e0` | 10 | 0.0 | 1.0 | 0.0 |
+| Mistral, bias-free Q/K/V | `152cf6e8790a6b8fcbafc42e57302924b9d3d2e0ac9f1f569df6563a570675ff` | 10 | 0.0 | 1.0 | 0.0 |
+| Qwen2, GQA, `rope_theta=10,000` | `0c73735147c4509bea7b7f88e9e24fecb653eadc22e3c094ecdad9bc5a1e25eb` | 10 | 0.0 | 1.0 | 0.0 |
+| Qwen2, GQA, `rope_theta=50,000` | `0c73735147c4509bea7b7f88e9e24fecb653eadc22e3c094ecdad9bc5a1e25eb` | 10 | 0.0 | 1.0 | 0.0 |
+| GPT-NeoX (`gpt_neox`) | `9967b39c6253b4fc4ad5fb78c447796bcded9c20e3e75a1c2e00d074e863d79d` | 10 | 0.0 | 1.0 | 0.0 |
 
 The pinned test fixture file is
 `tests/native/fixtures/family-adapter-reference.v1.json`. It stores the
 library versions, config and weight hashes, generated fixture revision hash,
-seeded config, explicit prompt token IDs (no tokenizer is used), final
-position logits, and selected hidden-state values at every canonical hook.
+seeded config, the full `integer-formula-v1` definition, explicit prompt token
+IDs (no tokenizer is used), final position logits, and selected hidden-state
+values at every canonical hook.
 The expected outputs were generated from the Hugging Face Transformers
 reference in the pinned environment. Tolerance is `1e-6`: these are float32
-CPU comparisons of the same seeded reference model and its Safetensors reload,
+CPU comparisons of the same deterministically initialized reference model and
+its Safetensors reload,
 so the test allows small serialization/operation round-off while remaining far
 tighter than fp16 tolerances. All named hook errors are zero in this run.
 GPT-2 captures the
@@ -97,9 +107,12 @@ without PyTorch MPS. Ruff passed for the changed native modules and tests;
 
 The same CPU-index install sequence was also run in a fresh local Python 3.12
 environment at `/tmp/alter-cpu-verification`. It installed Torch `2.16.0` with
-`torch.version.cuda is None`; the seven golden family fixture hashes and
-parities passed (`test_family_adapters.py`: **21 passed**) and the full native
-suite passed (**161 passed**).
+`torch.version.cuda is None`; the seven regenerated golden family fixture
+hashes and parities passed (`test_family_adapters.py`: **21 passed**) after
+switching from RNG initialization to the deterministic integer formula. CI
+run `50945839084` showed that CPU-only wheel selection by itself did not make
+RNG-based serialized weights portable across CPU architectures. The new
+formula removes that source of variation; Linux CI confirmation is pending.
 
 ## MPS and MLX boundary
 

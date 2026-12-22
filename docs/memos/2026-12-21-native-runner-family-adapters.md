@@ -24,8 +24,10 @@
   the post-conversion guard as a second check. Adapter fixture evidence remains
   separate from pretrained and intervention support.
 - Reused the shared Python `CANONICAL_HOOK_NAMES` in the family adapter
-  registry and pinned CI to the CPU-only Torch 2.16.0 wheel index. Tests reject
-  CUDA builds because their RNG output differed from the CPU fixture references.
+  registry and pinned CI to the CPU-only Torch 2.16.0 wheel index. Replaced
+  RNG-based synthetic parameters with a recorded integer formula so the
+  seven Safetensors fixture hashes do not depend on PyTorch RNG behavior or
+  CPU architecture.
 - Added an explicit Python 3.12+ guard to the full native test suite. The
   package itself still declares support for Python 3.11+.
 
@@ -51,8 +53,12 @@
 - GitHub Actions run `50944836459` ran 164 passed, 1 skipped, and 7 failed:
   every failure was a seeded family fixture weight-hash mismatch from a CUDA
   wheel. CI now installs Torch from the official CPU-only index and the fixture
-  asserts `torch.version.cuda is None`. The exact install sequence passed
-  locally; a fresh CI run for that workflow change is still required.
+  asserts `torch.version.cuda is None`. A follow-up CPU-only Linux run,
+  `50945839084`, still differed from the seeded local hashes because CPU
+  architecture affected RNG initialization. The family fixtures now use the
+  integer initializer and `test_family_adapters.py` passes **21/21** in the
+  exact local CPU-only environment. Full-suite and fresh CI confirmation for
+  this last fix are pending.
 - The first local `npm test` used the system Python 3.9 and failed the CLI and
   MCP subprocess checks. Re-running with the verified Python 3.12 environment
   first on `PATH` passed all 101 JavaScript/workspace tests.
@@ -75,6 +81,7 @@ account for the shared dependency commits when reviewing the final tree diff.
 
 ## Next action
 
-Commit and push the runner/adapter integration to PR #9, wait for both CI jobs,
-then have the coordinator review the combined tree against metadata PR #11.
-Keep PR #9 draft until the branch dependency and final CI result are clear.
+Run the full native and workspace verification matrix after the fixture
+initializer change, commit and push to PR #9, then wait for both CI jobs.
+Have the coordinator review the combined tree against metadata PR #11 and keep
+PR #9 draft until the branch dependency and final CI result are clear.
