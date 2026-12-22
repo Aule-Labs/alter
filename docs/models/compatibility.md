@@ -58,6 +58,10 @@ fixture adapters are in `packages/engine/src/alter_engine/family_adapters.py`.
 The fixture path accepts local files only, disables model-supplied code, and
 does not download weights.
 
+## GPT-2 execution boundary
+
+The native GPT-2 path uses local model and tokenizer files, disables model-supplied code, and targets GPT-2 `transformer.h` blocks with fused Q/K/V attention projections. It provides target-token probability, logit difference, cross-entropy, and perplexity measurements; MLP channel, attention-head, layer-contribution, activation-scaling, and reversible weight-mask interventions; and explicitly located activation capture and patching. These operations are GPT-2-specific and do not become generic transformer operations when another family passes fixture parity. Patch results are measurements; they do not modify or export a checkpoint. The manifest fingerprint describes configuration and tensor layout, not a cryptographic digest of every weight byte.
+
 ## What the fixture checks mean
 
 The suite builds small deterministic reference models with pinned Transformers
