@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { probeWebGpuDevice, WEBGPU_SPEC_DEFAULT_LIMITS, type WebGpuApiProbeLike } from "../../packages/webgpu/src/device-probe.js";
+import { describeWebGpuAdapter, probeWebGpuDevice, WEBGPU_SPEC_DEFAULT_LIMITS, type WebGpuApiProbeLike } from "../../packages/webgpu/src/device-probe.js";
 
 describe("browser WebGPU device probe", () => {
   it("keeps absent API data unknown and separates spec defaults from adapter limits", async () => {
@@ -31,6 +31,19 @@ describe("browser WebGPU device probe", () => {
     expect(report.specDefaults.maxBufferSize).toEqual({ value: 256 * 1024 * 1024, source: "default" });
     expect(report.features.shaderF16).toEqual({ value: true, source: "reported" });
     expect(report.features.names.value).toEqual(["shader-f16"]);
+  });
+
+  it("describes an adapter already acquired by the worker", () => {
+    const adapter = {
+      limits: { maxBufferSize: 512 * 1024 * 1024 },
+      features: new Set(["shader-f16"]),
+    };
+    const report = describeWebGpuAdapter(adapter, 12.5);
+
+    expect(report.available.value).toBe(true);
+    expect(report.limits.maxBufferSize.value).toBe(512 * 1024 * 1024);
+    expect(report.features.shaderF16.value).toBe(true);
+    expect(report.elapsedMs.value).toBe(12.5);
   });
 
   it("reports a null adapter as measured unavailable", async () => {

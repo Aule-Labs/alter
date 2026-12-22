@@ -127,31 +127,9 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   });
 }
 
-/** Query the browser's WebGPU adapter without creating a device or allocating model buffers. */
-export async function probeWebGpuDevice(
-  gpu: WebGpuApiProbeLike | null | undefined,
-  options: { timeoutMs?: number; now?: () => number } = {},
-): Promise<BrowserDeviceProbe> {
-  const timeoutMs = options.timeoutMs ?? 1_000;
-  const now = options.now ?? (() => performance.now());
-  const started = now();
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    return unavailable("The probe timeout must be a positive finite number.", "unknown", Math.max(0, now() - started));
-  }
-  if (!gpu || typeof gpu.requestAdapter !== "function") {
-    return unavailable("navigator.gpu is unavailable in this browser context.", "reported", Math.max(0, now() - started));
-  }
-
-  let adapter: WebGpuAdapterProbeLike | null;
-  try {
-    adapter = await withTimeout(gpu.requestAdapter(), timeoutMs);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : "The browser failed to query a WebGPU adapter.";
-    return unavailable(detail, "unknown", Math.max(0, now() - started));
-  }
-  const elapsedMs = Math.max(0, now() - started);
-  if (adapter === null) return unavailable("No WebGPU adapter was returned by the browser.", "measured", elapsedMs);
-
+/** Describe an adapter already acquired by a worker, avoiding a second requestAdapter call. */
+export function describeWebGpuAdapter(adapter: WebGpuAdapterProbeLike | null, elapsedMs = 0): BrowserDeviceProbe {
+  if (adapter === null) return unavailable("No WebGPU adapter was returned by the browser.", "measured", Math.max(0, elapsedMs));
   let featureNames: string[] | null = null;
   try {
     featureNames = adapter.features ? [...adapter.features].sort() : null;
@@ -176,8 +154,34 @@ export async function probeWebGpuDevice(
         ? unknown("The browser did not expose adapter features.")
         : value(featureNames.includes("shader-f16"), "reported"),
     },
-    elapsedMs: value(elapsedMs, "measured"),
+    elapsedMs: value(Math.max(0, elapsedMs), "measured"),
     notes: ["Adapter limits are per-resource constraints; WebGPU does not expose total free GPU memory."],
   };
+}
+
+/** Query the browser's WebGPU adapter without creating a device or allocating model buffers. */
+export async function probeWebGpuDevice(
+  gpu: WebGpuApiProbeLike | null | undefined,
+  options: { timeoutMs?: number; now?: () => number } = {},
+): Promise<BrowserDeviceProbe> {
+  const timeoutMs = options.timeoutMs ?? 1_000;
+  const now = options.now ?? (() => performance.now());
+  const started = now();
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return unavailable("The probe timeout must be a positive finite number.", "unknown", Math.max(0, now() - started));
+  }
+  if (!gpu || typeof gpu.requestAdapter !== "function") {
+    return unavailable("navigator.gpu is unavailable in this browser context.", "reported", Math.max(0, now() - started));
+  }
+
+  let adapter: WebGpuAdapterProbeLike | null;
+  try {
+    adapter = await withTimeout(gpu.requestAdapter(), timeoutMs);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "The browser failed to query a WebGPU adapter.";
+    return unavailable(detail, "unknown", Math.max(0, now() - started));
+  }
+  const elapsedMs = Math.max(0, now() - started);
+  return describeWebGpuAdapter(adapter, elapsedMs);
 }
 
