@@ -51,11 +51,13 @@ test data and does not represent a pretrained model.
 
 ## Browser workbench: support and data flow
 
-The browser app reads files selected through the browser file picker. Selected
-model files are processed on the device and are not uploaded to the static site
-host. Static hosting serves application assets only. The app does not claim
-browser transformer inference. Valid Safetensors files outside the executable
-subset can still be inspected when their headers pass validation.
+The browser app reads files selected through the browser file picker. Model
+files stay on the user's device; they are not uploaded to the static site host.
+Static hosting serves application assets only. Optional MCP is a separate
+configured service boundary that can receive bounded requests and results; it
+does not receive the selected model files from the browser. The app does not
+claim browser transformer inference. Valid Safetensors files outside the
+executable subset can still be inspected when their headers pass validation.
 
 Browser inspection reports validated tensor metadata and bounded sampled
 statistics. Statistics are samples when the tensor is larger than the configured
@@ -138,15 +140,18 @@ groups. The 192 cells are 12 heads by 16 groups (144 task and 48 control).
 The displayed metric is target-minus-alternative logit difference, with effect
 defined as modified minus baseline. The landing figure shows all 12 heads and
 per-template results. Head 10 has the largest-magnitude pooled task mean at
--1.621 logits across 72 prompts; this is a selection from 12 candidates and no
-multiple-comparison correction was applied.
+-1.621 logits across 72 prompts, selected from 12 candidate heads. The control
+mean shown there is +0.595 logits over 24 prompts. The 192 comparisons have no
+multiple-comparison correction.
 
 These results depend on prompt templates and name groups. The explicit-name
-condition is a positive control, not a matched neutral-context control. The
-comparisons have no multiple-comparison correction. They do not reproduce a
-complete IOI circuit, establish a unique mechanism, or justify a general claim
-about model behavior. Read the linked methodology, limitations, and reproduction
-record before interpreting the figures.
+condition is a positive control, not a matched neutral-context control. Only
+group-level summaries are retained; prompt-level outcome values are not
+available for a new analysis. The comparisons have no multiple-comparison
+correction. They do not reproduce a complete IOI circuit, establish a unique
+mechanism, or justify a general claim about model behavior. Read the linked
+methodology, limitations, and reproduction record before interpreting the
+figures.
 
 ## Optional MCP service and SDK
 

@@ -72,7 +72,7 @@ export function Landing() {
           <div className="landing-hero-inner">
             <div className="landing-hero-copy">
               <h1>Look inside<br />the <em>weights.</em></h1>
-              <p className="landing-intro">Inspect neural network weights, apply controlled ablations, and measure behavioral change. Completely in your browser and local engine. No cloud upload.</p>
+              <p className="landing-intro">Inspect neural network weights, apply controlled ablations, and measure behavioral change in the browser or local engine. Model files stay on your device.</p>
               <p className="landing-boundary">The browser reads files on your device. Dense v1 and the bundled fixture are the only browser execution paths.</p>
               <div className="landing-actions">
                 <a className="landing-primary" href={workbenchHref}>Open the workbench <span aria-hidden="true">↗</span></a>
@@ -120,8 +120,8 @@ export function Landing() {
               <div><dt>Coverage</dt><dd>12 layer-0 heads · 192 of 192 head/group measurements</dd></div>
               <div><dt>Metric</dt><dd>Target-minus-alternative logit difference; effect is modified minus baseline</dd></div>
             </dl>
-            <p className="landing-research-result"><span>Example pooled effect</span><strong>Head 10 · −1.621 logits</strong><small>Mean over 72 task prompts. The control mean was +0.595 logits over 24 prompts.</small></p>
-            <p className="landing-research-limit">This is an exploratory conditional measurement, not a complete IOI-circuit reproduction or evidence of a unique mechanism. The 192 comparisons have no multiple-comparison correction; results vary by template and name group.</p>
+            <p className="landing-research-result"><span>Example pooled effect</span><strong>Head 10 · −1.621 logits</strong><small>Selected from 12 candidate heads. Mean over 72 task prompts. The control mean was +0.595 logits over 24 prompts.</small></p>
+            <p className="landing-research-limit">This is an exploratory conditional measurement, not a complete IOI-circuit reproduction or evidence of a unique mechanism. Only group-level summaries are retained; prompt-level outcomes are unavailable. The 192 comparisons have no multiple-comparison correction; results vary by template and name group.</p>
             <div className="landing-research-links"><a href={`${researchBase}/methodology.md`}>Methodology</a><a href={`${researchBase}/limitations.md`}>Limitations</a><a href={`${researchBase}/reproduction.md`}>Reproduction</a></div>
           </div>
           <figure className="landing-research-figure">
