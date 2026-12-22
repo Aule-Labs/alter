@@ -19,6 +19,7 @@ Usage:
 
 Commands:
   doctor                         Check Python engine and supported compute devices
+  inspect <path>                 Read config and tensor headers without loading weights
   model inspect <path>           Inspect a Safetensors model manifest
   model tensors <path>           List bounded tensor metadata
   model stats <path>             Calculate statistics for one tensor
@@ -34,6 +35,7 @@ Options:
   -V, --version                  Show CLI version
 
 Example:
+  alter inspect ./model --json
   alter model inspect ./model --json
   alter experiment run ./model --prompt "The capital of France is" --target-token " Paris" \\
   --intervention mlp-channel-ablation --layer 0 --channel 12 --output experiment.alter.json
@@ -46,6 +48,7 @@ From a source checkout, install the native backend separately so Alter does not 
 function printCommandHelp(command) {
   const helps = {
     doctor: "Usage: alter doctor [--json]\nCheck Python, PyTorch, Transformers, Safetensors, CUDA, and explicit architecture adapter capabilities.",
+    inspect: "Usage: alter inspect <path> [--json] [--max-model-bytes <n>]\nRead local config and Safetensors headers only. Tensor payloads are not loaded.",
     "model inspect": "Usage: alter model inspect <path> [--json] [--max-model-bytes <n>]\nValidate local Safetensors headers and report model metadata.",
     "model tensors": "Usage: alter model tensors <path> [--name <text>] [--layer <n>] [--component attn|mlp] [--dtype <dtype>] [--limit <n>] [--json]\nList bounded tensor metadata without dumping weight values.",
     "model stats": "Usage: alter model stats <path> --tensor <name> [--max-elements <n>] [--json]\nCalculate actual statistics, using a deterministic stride when sampling large tensors.",
@@ -61,7 +64,7 @@ function printCommandHelp(command) {
 
 if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
   if (args.length > 0 && args[0] !== "--help" && args[0] !== "-h") {
-    const command = args.slice(0, 2).join(" ");
+    const command = args[0] === "model" || args[0] === "experiment" ? args.slice(0, 2).join(" ") : args[0];
     printCommandHelp(command);
   } else {
     printHelp();

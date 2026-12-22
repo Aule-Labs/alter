@@ -14,13 +14,15 @@ from typing import Any
 
 from .adapters import supported_operations
 from .errors import EngineError
+from .runtime_limits import model_metadata_limits
 
 _fstat = os.fstat
 
 MAX_HEADER_BYTES = 16 * 1024 * 1024
 MAX_TOTAL_HEADER_BYTES = 32 * 1024 * 1024
-MAX_SHARDS = 128
-MAX_TENSORS = 50_000
+_NATIVE_METADATA_LIMITS = model_metadata_limits("native")
+MAX_SHARDS = _NATIVE_METADATA_LIMITS["maxShards"]
+MAX_TENSORS = _NATIVE_METADATA_LIMITS["maxTensors"]
 MAX_CONFIG_BYTES = 2 * 1024 * 1024
 MAX_DIMENSION = (1 << 63) - 1
 

@@ -70,6 +70,11 @@ describe("Safetensors browser inspector", () => {
     await expect(parseSafetensorsHeader(hugeShape)).rejects.toMatchObject({ code: "TENSOR_INVALID" });
   });
 
+  it("rejects a direct header tensor-limit override above the browser parser cap", async () => {
+    await expect(parseSafetensorsHeaderSource(new File([], "empty.safetensors"), { tensorLimit: MAX_SAFETENSORS_TENSORS + 1 }))
+      .rejects.toThrow(`tensorLimit cannot exceed the browser parser cap of ${MAX_SAFETENSORS_TENSORS}`);
+  });
+
   it("rejects overlapping tensor ranges", async () => {
     const file = fileWithTensors({
       a: { dtype: "F32", shape: [2], data_offsets: [0, 8] },

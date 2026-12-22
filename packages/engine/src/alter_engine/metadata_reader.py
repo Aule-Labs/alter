@@ -44,6 +44,14 @@ def _invalid(message: str, **details: Any) -> EngineError:
     return EngineError("MODEL_INVALID", message, details or None)
 
 
+def _source_count_limit(value: int, maximum: int, label: str) -> int:
+    if type(value) is not int or value <= 0:
+        raise EngineError("INVALID_REQUEST", f"{label} must be a positive integer.")
+    if value > maximum:
+        raise EngineError("INVALID_REQUEST", f"{label} cannot exceed the native parser cap of {maximum}.")
+    return value
+
+
 def _read_limited(path: Path, maximum: int, label: str) -> bytes:
     try:
         if path.is_symlink() or not path.is_file():
@@ -156,6 +164,8 @@ def inspect_model_metadata(
     max_config_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Inspect a local model directory, including only config/index/header bytes."""
+    max_shards = _source_count_limit(max_shards, MAX_SHARDS, "max_shards")
+    max_tensors = _source_count_limit(max_tensors, MAX_TENSORS, "max_tensors")
     max_header_bytes = _shared_limit(max_header_bytes, "maxHeaderBytes", "max_header_bytes")
     max_total_header_bytes = _shared_limit(max_total_header_bytes, "maxTotalHeaderBytes", "max_total_header_bytes")
     max_config_bytes = _shared_limit(max_config_bytes, "maxConfigJsonBytes", "max_config_bytes")
@@ -468,6 +478,8 @@ def _inspect_remote_model_metadata(
     max_operation_ms: int | None = None,
 ) -> dict[str, Any]:
     """Inspect an explicitly named remote model using config/index GETs and weight-header Range requests."""
+    max_shards = _source_count_limit(max_shards, MAX_SHARDS, "max_shards")
+    max_tensors = _source_count_limit(max_tensors, MAX_TENSORS, "max_tensors")
     max_header_bytes = _shared_limit(max_header_bytes, "maxHeaderBytes", "max_header_bytes")
     max_total_header_bytes = _shared_limit(max_total_header_bytes, "maxTotalHeaderBytes", "max_total_header_bytes")
     max_config_bytes = _shared_limit(max_config_bytes, "maxConfigJsonBytes", "max_config_bytes")
@@ -639,8 +651,8 @@ def inspect_remote_model_metadata(
             max_operation_ms=max_operation_ms,
         )
 
-    if any(type(value) is not int or value <= 0 for value in (max_shards, max_tensors)):
-        raise EngineError("INVALID_REQUEST", "Metadata shard and tensor limits must be positive integers.")
+    max_shards = _source_count_limit(max_shards, MAX_SHARDS, "max_shards")
+    max_tensors = _source_count_limit(max_tensors, MAX_TENSORS, "max_tensors")
     bounded_header_bytes = _shared_limit(max_header_bytes, "maxHeaderBytes", "max_header_bytes")
     bounded_total_header_bytes = _shared_limit(max_total_header_bytes, "maxTotalHeaderBytes", "max_total_header_bytes")
     bounded_config_bytes = _shared_limit(max_config_bytes, "maxConfigJsonBytes", "max_config_bytes")

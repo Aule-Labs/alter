@@ -6,6 +6,8 @@ Tier 0 metadata inspection is also available for an explicitly supplied
 remote HTTP or HTTPS model URL. It fetches bounded config/index JSON and uses
 HTTP Range requests for Safetensors prefixes and headers only; it never
 downloads tensor payloads. Native execution continues to require local files.
+For local files, `alter inspect <path>` exposes the same metadata-only reader
+at the CLI; `alter model inspect <path>` remains the execution-manifest path.
 
 ## Supported checkpoint path
 

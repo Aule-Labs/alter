@@ -23,6 +23,8 @@ MODEL_SPEC_KEYS = (
     "numExperts", "expertsPerToken", "configSha256",
 )
 KNOWN_MODEL_TYPES = {"gpt2", "gpt_neox", "pythia", "llama", "mistral", "mixtral", "qwen2", "qwen2_moe"}
+KV_HEADS_DEFAULT_TO_QUERY = {"gpt2", "gpt_neox", "pythia", "llama"}
+KV_HEADS_FIXED_DEFAULT = {"mistral": 8, "mixtral": 8, "qwen2": 32}
 SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 
 HOOK_DEFINITIONS: tuple[dict[str, Any], ...] = (
@@ -196,9 +198,23 @@ def model_spec_from_config(config: dict[str, Any], config_sha256: str) -> ModelS
     num_layers = _config_int(config, ("num_hidden_layers", "n_layer", "num_layers", "n_layers"))
     hidden_size = _config_int(config, ("hidden_size", "n_embd", "d_model"))
     num_attention_heads = _config_int(config, ("num_attention_heads", "n_head", "n_heads"))
-    num_kv_heads = _config_int(config, ("num_key_value_heads", "num_kv_heads", "n_head_kv"))
-    if num_kv_heads is None and normalized_type == "gpt2":
-        num_kv_heads = num_attention_heads
+    kv_head_keys = ("num_key_value_heads", "num_kv_heads", "n_head_kv")
+    configured_kv_heads = _config_int(config, kv_head_keys)
+    has_invalid_configured_kv_heads = any(config.get(key) is not None for key in kv_head_keys) and configured_kv_heads is None
+    if has_invalid_configured_kv_heads:
+        candidate_kv_heads = None
+    elif configured_kv_heads is None:
+        if normalized_type in KV_HEADS_DEFAULT_TO_QUERY:
+            candidate_kv_heads = num_attention_heads
+        else:
+            candidate_kv_heads = KV_HEADS_FIXED_DEFAULT.get(normalized_type)
+    else:
+        candidate_kv_heads = configured_kv_heads
+    num_kv_heads = candidate_kv_heads
+    if num_kv_heads is not None and num_attention_heads is not None and (
+        num_kv_heads > num_attention_heads or num_attention_heads % num_kv_heads != 0
+    ):
+        num_kv_heads = None
     head_dim = _config_int(config, ("head_dim", "kv_channels"))
     if head_dim is None and hidden_size and num_attention_heads and hidden_size % num_attention_heads == 0:
         head_dim = hidden_size // num_attention_heads

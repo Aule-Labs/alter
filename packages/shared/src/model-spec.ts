@@ -186,6 +186,8 @@ export function validateModelSpec(value: unknown): asserts value is ModelSpec {
 }
 
 const KNOWN_MODEL_TYPES = new Set(["gpt2", "gpt_neox", "pythia", "llama", "mistral", "mixtral", "qwen2", "qwen2_moe"]);
+const KV_HEADS_DEFAULT_TO_QUERY = new Set(["gpt2", "gpt_neox", "pythia", "llama"]);
+const KV_HEADS_FIXED_DEFAULT: Readonly<Record<string, number>> = { mistral: 8, mixtral: 8, qwen2: 32 };
 
 function configInteger(config: Record<string, unknown>, keys: readonly string[]): number | null {
   for (const key of keys) {
@@ -212,8 +214,15 @@ export function modelSpecFromConfig(config: Record<string, unknown>, configSha25
   const numLayers = configInteger(config, ["num_hidden_layers", "n_layer", "num_layers", "n_layers"]);
   const hiddenSize = configInteger(config, ["hidden_size", "n_embd", "d_model"]);
   const numAttentionHeads = configInteger(config, ["num_attention_heads", "n_head", "n_heads"]);
-  const numKvHeads = configInteger(config, ["num_key_value_heads", "num_kv_heads", "n_head_kv"])
-    ?? (normalizedType === "gpt2" ? numAttentionHeads : null);
+  const kvHeadKeys = ["num_key_value_heads", "num_kv_heads", "n_head_kv"] as const;
+  const configuredKvHeads = configInteger(config, kvHeadKeys);
+  const hasInvalidConfiguredKvHeads = kvHeadKeys.some((key) => config[key] !== undefined && config[key] !== null) && configuredKvHeads === null;
+  const candidateKvHeads = hasInvalidConfiguredKvHeads ? null : configuredKvHeads
+    ?? (KV_HEADS_DEFAULT_TO_QUERY.has(normalizedType) ? numAttentionHeads : KV_HEADS_FIXED_DEFAULT[normalizedType] ?? null);
+  const numKvHeads = candidateKvHeads !== null && numAttentionHeads !== null
+    && (candidateKvHeads > numAttentionHeads || numAttentionHeads % candidateKvHeads !== 0)
+    ? null
+    : candidateKvHeads;
   const configuredHeadDim = configInteger(config, ["head_dim", "kv_channels"]);
   const headDim = configuredHeadDim ?? (hiddenSize && numAttentionHeads && hiddenSize % numAttentionHeads === 0 ? hiddenSize / numAttentionHeads : null);
   const dtype = configDType(config);

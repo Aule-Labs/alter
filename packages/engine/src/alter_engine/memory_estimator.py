@@ -66,24 +66,105 @@ def _tensor_storage(tensor: dict[str, Any]) -> tuple[int | None, str]:
     return math.ceil(_product(shape, f"Tensor {tensor.get('name', '?')} shape") * size), "exact"
 
 
-def _estimate_weights(tensors: list[dict[str, Any]]) -> dict[str, Any]:
+def _validate_alias_graph(tensors: list[dict[str, Any]], by_name: dict[str, dict[str, Any]]) -> None:
+    for tensor in tensors:
+        if "tiedTo" not in tensor:
+            continue
+        target = tensor["tiedTo"]
+        if not isinstance(target, str) or not target:
+            raise ValueError(f"Tensor {tensor.get('name', '?')} tiedTo must name a tensor.")
+        if target == tensor.get("name"):
+            raise ValueError(f"Tensor {target} cannot alias itself.")
+
+    state: dict[str, str] = {}
+    for start in by_name:
+        current: str | None = start
+        path: list[str] = []
+        while current is not None:
+            current_state = state.get(current)
+            if current_state == "visiting":
+                raise ValueError("Tied-weight alias graph contains a cycle.")
+            if current_state == "done":
+                break
+            state[current] = "visiting"
+            path.append(current)
+            target = by_name[current].get("tiedTo")
+            current = target if isinstance(target, str) and target in by_name else None
+        for name in path:
+            state[name] = "done"
+
+
+def _expected_tied_embedding_names(spec: dict[str, Any]) -> tuple[str, str] | None:
+    if spec.get("tiedEmbeddings") is not True:
+        return None
+    family_id = spec.get("familyId")
+    if family_id == "gpt2":
+        return ("transformer.wte.weight", "lm_head.weight")
+    if family_id in {"gpt_neox", "pythia"}:
+        return ("gpt_neox.embed_in.weight", "embed_out.weight")
+    if family_id in {"llama", "mistral", "qwen2"}:
+        return ("model.embed_tokens.weight", "lm_head.weight")
+    return None
+
+
+def _alias_path_reaches(start: str, target: str, by_name: dict[str, dict[str, Any]]) -> bool:
+    current: str | None = start
+    while current is not None and current in by_name:
+        if current == target:
+            return True
+        next_target = by_name[current].get("tiedTo")
+        current = next_target if isinstance(next_target, str) and next_target in by_name else None
+    return False
+
+
+def _estimate_weights(tensors: list[dict[str, Any]], spec: dict[str, Any]) -> dict[str, Any]:
+    assumptions: list[str] = []
     if not tensors:
-        return {"bytes": None, "confidence": "unknown", "assumptions": ["No tensor descriptors were supplied."]}
+        if spec.get("tiedEmbeddings") is True:
+            assumptions.append("The model declares tied embeddings, but named embedding and output tensors were unavailable; no alias bytes were subtracted.")
+        return {"bytes": None, "confidence": "unknown", "assumptions": ["No tensor descriptors were supplied.", *assumptions]}
     by_name = {tensor.get("name"): tensor for tensor in tensors if isinstance(tensor.get("name"), str)}
     if len(by_name) != len(tensors):
         raise ValueError("Tensor names must be unique non-empty strings.")
+    _validate_alias_graph(tensors, by_name)
     total = 0
     confidences: list[str] = []
-    assumptions: list[str] = []
+    inferred_output_name: str | None = None
+    pair = _expected_tied_embedding_names(spec)
+    if pair is not None:
+        input_name, output_name = pair
+        input_tensor = by_name.get(input_name)
+        output_tensor = by_name.get(output_name)
+        matches = (
+            input_tensor is not None
+            and output_tensor is not None
+            and input_tensor.get("dtype") == output_tensor.get("dtype")
+            and input_tensor.get("shape") == output_tensor.get("shape")
+        )
+        output_alias_is_compatible = output_tensor is not None and (
+            "tiedTo" not in output_tensor or output_tensor.get("tiedTo") == input_name
+        )
+        if matches and output_alias_is_compatible:
+            output_explicitly_aliases_input = output_tensor.get("tiedTo") == input_name if output_tensor is not None and "tiedTo" in output_tensor else False
+            if not _alias_path_reaches(input_name, output_name, by_name) and not output_explicitly_aliases_input:
+                inferred_output_name = output_name
+                assumptions.append(f"Weight bytes assume config tie_word_embeddings is honored as a parameter alias between {input_name} and {output_name}; metadata cannot verify resident parameter aliasing.")
+        else:
+            assumptions.append(f"The model declares tied embeddings, but {input_name} and {output_name} were not both present with matching shape and dtype; counted available tensor bytes separately.")
+    elif spec.get("tiedEmbeddings") is True:
+        assumptions.append(f"The model declares tied embeddings, but no name pair is defined for family {spec.get('familyId')}; counted tensor bytes separately.")
+
     for tensor in tensors:
         name = tensor.get("name")
         dtype = tensor.get("dtype")
         shape = tensor.get("shape")
         if not isinstance(name, str) or not name or not isinstance(dtype, str) or not isinstance(shape, list):
             raise ValueError("Each tensor needs a name, dtype, and shape.")
-        target_name = tensor.get("tiedTo")
-        if target_name is not None:
-            target = by_name.get(target_name)
+        if name == inferred_output_name:
+            continue
+        if "tiedTo" in tensor:
+            target_name = tensor["tiedTo"]
+            target = by_name.get(target_name) if isinstance(target_name, str) else None
             if target and target.get("dtype") == dtype and target.get("shape") == shape:
                 continue
             assumptions.append(f"Could not apply tied-weight alias for {name}; counted it separately.")
@@ -212,7 +293,7 @@ def estimate_model_memory(
     spec = _spec_dict(model_spec)
     tensor_list = list(tensors)
     hook_list = list(hooks)
-    weights = _estimate_weights(tensor_list)
+    weights = _estimate_weights(tensor_list, spec)
     kv_cache = _estimate_kv(spec, context_length, batch_size, kv_cache_dtype)
     activations = _estimate_activations(spec, context_length, batch_size, activation_dtype)
     hook_memory = _estimate_hooks(spec, hook_list, context_length, batch_size, activation_dtype)

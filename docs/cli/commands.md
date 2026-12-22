@@ -24,6 +24,17 @@ until their adapters are independently verified.
 ## Inspect models
 
 ```sh
+node packages/cli/bin/alter.js inspect <model-path> [--json] [--max-model-bytes <bytes>]
+```
+
+`inspect` is the Tier 0 metadata-only path. It reads local config, an optional
+Safetensors index, and validated Safetensors headers; it does not load tensor
+payloads or download a model. Its `ModelReport` includes the recognized family,
+architecture dimensions, parameter/tensor counts, support status, and warnings.
+Unknown or unverified model families remain inspectable without implying
+execution support.
+
+```sh
 node packages/cli/bin/alter.js model inspect <model-path> [--json] [--max-model-bytes <bytes>]
 node packages/cli/bin/alter.js model tensors <model-path> [--name <text>] [--layer <n>] [--component attn|mlp] [--dtype <dtype>] [--limit <n>] [--json]
 node packages/cli/bin/alter.js model stats <model-path> --tensor <name> [--max-elements <n>] [--seed <n>] [--json]

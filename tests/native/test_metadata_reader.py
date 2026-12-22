@@ -18,7 +18,7 @@ from alter_engine.metadata_reader import (
     inspect_model_metadata,
     inspect_remote_model_metadata,
 )
-from alter_engine.runtime_limits import load_runtime_limits
+from alter_engine.runtime_limits import load_runtime_limits, model_metadata_limits
 from test_safetensors import f32, write_safetensors
 
 
@@ -53,6 +53,14 @@ def test_runtime_limits_loader_reads_the_canonical_versioned_values() -> None:
     assert load_runtime_limits() == canonical == packaged
     assert load_runtime_limits()["maxHeaderBytes"] == 16 * 1024 * 1024
     assert load_runtime_limits()["maxTotalHeaderBytes"] == 32 * 1024 * 1024
+    assert load_runtime_limits()["modelMetadata"] == {
+        "browser": {"maxShards": 64, "maxTensors": 100_000},
+        "native": {"maxShards": 128, "maxTensors": 50_000},
+    }
+    assert metadata_reader.MAX_SHARDS == load_runtime_limits()["modelMetadata"]["native"]["maxShards"]
+    assert metadata_reader.MAX_TENSORS == load_runtime_limits()["modelMetadata"]["native"]["maxTensors"]
+    assert model_metadata_limits("browser") == {"maxShards": 64, "maxTensors": 100_000}
+    assert model_metadata_limits("native") == {"maxShards": 128, "maxTensors": 50_000}
 
 
 def test_metadata_reader_shared_limits_are_hard_ceilings(tmp_path: Path) -> None:
@@ -66,6 +74,13 @@ def test_metadata_reader_shared_limits_are_hard_ceilings(tmp_path: Path) -> None
         with pytest.raises(EngineError, match="cannot exceed the shared runtime limit v1 ceiling"):
             inspect_model_metadata(model, **kwargs)
 
+    for kwargs in (
+        {"max_shards": metadata_reader.MAX_SHARDS + 1},
+        {"max_tensors": metadata_reader.MAX_TENSORS + 1},
+    ):
+        with pytest.raises(EngineError, match="cannot exceed the native parser cap"):
+            inspect_model_metadata(model, **kwargs)
+
     def should_not_open(_request: Request, **_kwargs: object) -> _FakeResponse:
         pytest.fail("shared limit overrides must be rejected before network access")
 
@@ -77,6 +92,17 @@ def test_metadata_reader_shared_limits_are_hard_ceilings(tmp_path: Path) -> None
     ):
         with pytest.raises(EngineError, match="cannot exceed the shared runtime limit v1 ceiling"):
             inspect_remote_model_metadata("https://example.test/model/config.json", opener=should_not_open, **kwargs)
+    for kwargs in (
+        {"max_shards": metadata_reader.MAX_SHARDS + 1},
+        {"max_tensors": metadata_reader.MAX_TENSORS + 1},
+    ):
+        with pytest.raises(EngineError, match="cannot exceed the native parser cap"):
+            inspect_remote_model_metadata("https://example.test/model/config.json", opener=should_not_open, **kwargs)
+
+
+def test_native_metadata_reader_keeps_its_own_configured_shard_and_tensor_caps() -> None:
+    assert metadata_reader.MAX_SHARDS == 128
+    assert metadata_reader.MAX_TENSORS == 50_000
 
 
 def test_default_remote_reader_validates_all_numeric_limits_before_spawning(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -89,6 +115,8 @@ def test_default_remote_reader_validates_all_numeric_limits_before_spawning(monk
     invalid_cases = (
         {"max_shards": 0},
         {"max_tensors": False},
+        {"max_shards": metadata_reader.MAX_SHARDS + 1},
+        {"max_tensors": metadata_reader.MAX_TENSORS + 1},
         {"max_header_bytes": limits["maxHeaderBytes"] + 1},
         {"max_total_header_bytes": limits["maxTotalHeaderBytes"] + 1},
         {"max_config_bytes": limits["maxConfigJsonBytes"] + 1},

@@ -4,5 +4,9 @@
   "maxTotalHeaderBytes": 33554432,
   "maxConfigJsonBytes": 1048576,
   "maxRequestBytes": 262144,
-  "maxOperationMs": 120000
+  "maxOperationMs": 120000,
+  "modelMetadata": {
+    "browser": { "maxShards": 64, "maxTensors": 100000 },
+    "native": { "maxShards": 128, "maxTensors": 50000 }
+  }
 }

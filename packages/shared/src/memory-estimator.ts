@@ -30,7 +30,9 @@ function tensorBytes(tensor: ModelTensorStorage): { bytes: number | null; confid
 }
 
 function checkTensor(tensor: ModelTensorStorage): void {
-  if (!tensor.name || !tensor.dtype || !Array.isArray(tensor.shape)) throw new TypeError("Each model tensor needs a name, dtype, and shape.");
+  if (typeof tensor.name !== "string" || tensor.name.length === 0 || typeof tensor.dtype !== "string" || tensor.dtype.length === 0 || !Array.isArray(tensor.shape)) {
+    throw new TypeError("Each model tensor needs a name, dtype, and shape.");
+  }
   if (tensor.shape.some((size) => !Number.isSafeInteger(size) || size <= 0)) throw new TypeError(`Tensor ${tensor.name} shape dimensions must be positive safe integers.`);
 }
 
@@ -45,21 +47,104 @@ function addEstimate(current: number, next: number, label: string): number {
   return current + next;
 }
 
-function confidenceOf(values: Array<"exact" | "estimate" | "unknown">): "exact" | "estimate" | "unknown" {
+function confidenceOf(values: Array<"exact" | "estimate" | "unknown">, hasUnresolvedAssumption = false): "exact" | "estimate" | "unknown" {
   if (values.includes("unknown")) return "unknown";
-  return values.includes("estimate") ? "estimate" : "exact";
+  return values.includes("estimate") || hasUnresolvedAssumption ? "estimate" : "exact";
 }
 
-function estimateWeights(tensors: readonly ModelTensorStorage[]): MemoryTermEstimate {
-  if (tensors.length === 0) return { bytes: null, confidence: "unknown", assumptions: ["No tensor descriptors were supplied."] };
-  const names = new Map(tensors.map((tensor) => [tensor.name, tensor]));
-  let bytes = 0;
-  let confidence: Array<"exact" | "estimate" | "unknown"> = [];
+function validateAliasGraph(tensors: readonly ModelTensorStorage[], names: ReadonlyMap<string, ModelTensorStorage>): void {
+  for (const tensor of tensors) {
+    if (!Object.hasOwn(tensor, "tiedTo")) continue;
+    const target = (tensor as { tiedTo?: unknown }).tiedTo;
+    if (typeof target !== "string" || target.length === 0) throw new TypeError(`Tensor ${tensor.name} tiedTo must name a tensor.`);
+    if (target === tensor.name) throw new TypeError(`Tensor ${tensor.name} cannot alias itself.`);
+  }
+
+  const state = new Map<string, "visiting" | "done">();
+  for (const start of names.keys()) {
+    let current: string | undefined = start;
+    const path: string[] = [];
+    while (current !== undefined) {
+      const currentState = state.get(current);
+      if (currentState === "visiting") throw new TypeError("Tied-weight alias graph contains a cycle.");
+      if (currentState === "done") break;
+      state.set(current, "visiting");
+      path.push(current);
+      const tensor = names.get(current);
+      const target = tensor && Object.hasOwn(tensor, "tiedTo") ? (tensor as { tiedTo?: unknown }).tiedTo : undefined;
+      current = typeof target === "string" && names.has(target) ? target : undefined;
+    }
+    for (const name of path) state.set(name, "done");
+  }
+}
+
+function expectedTiedEmbeddingNames(spec: MemoryEstimateInput["spec"]): readonly [string, string] | null {
+  if (spec.tiedEmbeddings !== true) return null;
+  switch (spec.familyId) {
+    case "gpt2": return ["transformer.wte.weight", "lm_head.weight"];
+    case "gpt_neox":
+    case "pythia": return ["gpt_neox.embed_in.weight", "embed_out.weight"];
+    case "llama":
+    case "mistral":
+    case "qwen2": return ["model.embed_tokens.weight", "lm_head.weight"];
+    default: return null;
+  }
+}
+
+function aliasPathReaches(start: string, target: string, names: ReadonlyMap<string, ModelTensorStorage>): boolean {
+  let current: string | undefined = start;
+  while (current !== undefined && names.has(current)) {
+    if (current === target) return true;
+    const tensor = names.get(current);
+    const next = tensor && Object.hasOwn(tensor, "tiedTo") ? (tensor as { tiedTo?: unknown }).tiedTo : undefined;
+    current = typeof next === "string" && names.has(next) ? next : undefined;
+  }
+  return false;
+}
+
+function estimateWeights(tensors: readonly ModelTensorStorage[], spec: MemoryEstimateInput["spec"]): MemoryTermEstimate {
   const assumptions: string[] = [];
+  if (tensors.length === 0) {
+    if (spec.tiedEmbeddings === true) assumptions.push("The model declares tied embeddings, but named embedding and output tensors were unavailable; no alias bytes were subtracted.");
+    return { bytes: null, confidence: "unknown", assumptions: ["No tensor descriptors were supplied.", ...assumptions] };
+  }
+  const names = new Map<string, ModelTensorStorage>();
   for (const tensor of tensors) {
     checkTensor(tensor);
-    if (tensor.tiedTo) {
-      const target = names.get(tensor.tiedTo);
+    if (names.has(tensor.name)) throw new TypeError(`Tensor name ${tensor.name} must be unique for memory estimation.`);
+    names.set(tensor.name, tensor);
+  }
+  validateAliasGraph(tensors, names);
+
+  let bytes = 0;
+  let confidence: Array<"exact" | "estimate" | "unknown"> = [];
+  let inferredOutputName: string | null = null;
+  const pair = expectedTiedEmbeddingNames(spec);
+  if (pair) {
+    const [inputName, outputName] = pair;
+    const input = names.get(inputName);
+    const output = names.get(outputName);
+    const shapeAndDTypeMatch = input && output && input.dtype === output.dtype && JSON.stringify(input.shape) === JSON.stringify(output.shape);
+    const outputAliasIsCompatible = output && (!Object.hasOwn(output, "tiedTo") || output.tiedTo === inputName);
+    const inputAlreadyAliasesOutput = shapeAndDTypeMatch && aliasPathReaches(inputName, outputName, names);
+    if (shapeAndDTypeMatch && outputAliasIsCompatible) {
+      const outputExplicitlyAliasesInput = Object.hasOwn(output, "tiedTo") && output.tiedTo === inputName;
+      if (!inputAlreadyAliasesOutput && !outputExplicitlyAliasesInput) {
+        inferredOutputName = outputName;
+        assumptions.push(`Weight bytes assume config tie_word_embeddings is honored as a parameter alias between ${inputName} and ${outputName}; metadata cannot verify resident parameter aliasing.`);
+      }
+    } else {
+      assumptions.push(`The model declares tied embeddings, but ${inputName} and ${outputName} were not both present with matching shape and dtype; counted available tensor bytes separately.`);
+    }
+  } else if (spec.tiedEmbeddings === true) {
+    assumptions.push(`The model declares tied embeddings, but no name pair is defined for family ${spec.familyId}; counted tensor bytes separately.`);
+  }
+
+  for (const tensor of tensors) {
+    if (tensor.name === inferredOutputName) continue;
+    if (Object.hasOwn(tensor, "tiedTo")) {
+      const targetName = (tensor as { tiedTo?: unknown }).tiedTo;
+      const target = typeof targetName === "string" ? names.get(targetName) : undefined;
       if (target && target.dtype === tensor.dtype && JSON.stringify(target.shape) === JSON.stringify(tensor.shape)) {
         continue;
       }
@@ -71,7 +156,7 @@ function estimateWeights(tensors: readonly ModelTensorStorage[]): MemoryTermEsti
     bytes = addEstimate(bytes, estimate.bytes, "Weight storage estimate");
   }
   if (confidence.length === 0) confidence = ["unknown"];
-  const resultConfidence = confidenceOf(confidence);
+  const resultConfidence = confidenceOf(confidence, assumptions.length > 0);
   return {
     bytes: resultConfidence === "unknown" ? null : bytes,
     confidence: resultConfidence,
@@ -160,7 +245,7 @@ export function estimateModelMemory(input: MemoryEstimateInput): MemoryEstimate 
     if (!Number.isSafeInteger(bytes)) throw new RangeError("Activation estimate exceeds safe integer arithmetic.");
     activations = { bytes, confidence: "estimate", assumptions: ["Estimates one layer's residual, Q/K/V, MLP intermediate, and dense attention-score workspace at the selected context; implementation-specific workspace may differ."] };
   }
-  const weights = estimateWeights(input.tensors);
+  const weights = estimateWeights(input.tensors, input.spec);
   const kvCache = estimateKvCache(input, batchSize);
   const hooks = estimateHooks(input, batchSize, activationDType);
   const baseTerms = { weights, kvCache, activations, hooks };

@@ -19,6 +19,7 @@ test("CLI reports its version without Python", () => {
 
 test("CLI top-level help documents available command groups", () => {
   const output = run(["--help"]);
+  assert.match(output, /inspect <path>/);
   assert.match(output, /model inspect/);
   assert.match(output, /experiment run/);
   assert.match(output, /experiment patch/);
@@ -28,6 +29,8 @@ test("CLI top-level help documents available command groups", () => {
 });
 
 test("CLI subcommand help does not load the native engine", () => {
+  assert.match(run(["inspect", "--help"]), /Tensor payloads are not loaded/);
+  assert.match(run(["doctor", "--help"]), /Check Python, PyTorch/);
   assert.match(run(["model", "inspect", "--help"]), /Validate local Safetensors headers/);
   assert.match(run(["experiment", "run", "--help"]), /activation-scaling/);
   assert.match(run(["experiment", "scan", "--help"]), /max-components/);
@@ -41,6 +44,36 @@ test("CLI subcommand help does not load the native engine", () => {
   assert.match(patchHelp, /--source-positions/);
   const datasetHelp = run(["experiment", "dataset", "--help"]);
   assert.match(datasetHelp, /failedExamples/);
+});
+
+test("top-level inspect returns Tier 0 metadata without loading tensor payloads", () => {
+  const directory = mkdtempSync(join(tmpdir(), "alter-cli-metadata-"));
+  const model = join(directory, "model.safetensors");
+  try {
+    writeFileSync(join(directory, "config.json"), JSON.stringify({
+      model_type: "gpt2", n_layer: 1, n_head: 2, n_embd: 4, n_inner: 8,
+      vocab_size: 10, n_positions: 16, torch_dtype: "float32",
+    }));
+    const tensorHeader = Buffer.from(JSON.stringify({
+      values: { dtype: "F32", shape: [4], data_offsets: [0, 16] },
+    }));
+    const paddedHeader = Buffer.concat([
+      tensorHeader,
+      Buffer.alloc((8 - (tensorHeader.length % 8)) % 8, 0x20),
+    ]);
+    const prefix = Buffer.alloc(8);
+    prefix.writeBigUInt64LE(BigInt(paddedHeader.length));
+    writeFileSync(model, Buffer.concat([prefix, paddedHeader, Buffer.alloc(16)]));
+
+    const report = JSON.parse(run(["inspect", directory, "--json"]));
+    assert.equal(report.spec.familyId, "gpt2");
+    assert.equal(report.layerCount, 1);
+    assert.equal(report.tensorCount, 1);
+    assert.equal(report.tensorBytes, 16);
+    assert.equal(report.files.find((file) => file.name === "model.safetensors").scope, "header");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("CLI adapter returns numerically correct Safetensors statistics", () => {

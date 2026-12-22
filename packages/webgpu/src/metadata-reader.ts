@@ -2,10 +2,8 @@ import { modelSpecFromConfig, RUNTIME_LIMITS_V1, type ModelFileDigest, type Mode
 import { AlterBrowserError } from "./errors.js";
 import { parseJsonRejectingDuplicateKeys } from "./strict-json.js";
 import { parseSafetensorsHeaderSource, type ParsedSafetensorsFile, type SafetensorsByteSource } from "./safetensors.js";
-import {
-  MAX_SAFETENSORS_SHARDS,
-  MAX_SAFETENSORS_TENSORS,
-} from "./resource.js";
+const MAX_SAFETENSORS_SHARDS = RUNTIME_LIMITS_V1.modelMetadata.browser.maxShards;
+const MAX_SAFETENSORS_TENSORS = RUNTIME_LIMITS_V1.modelMetadata.browser.maxTensors;
 
 export interface ModelMetadataReadLimits {
   maxShards?: number;
@@ -64,10 +62,16 @@ function sharedLimit(value: number | undefined, maximum: number, name: string): 
   return result;
 }
 
+function configuredParserLimit(value: number | undefined, maximum: number, name: string): number {
+  const result = positiveLimit(value, maximum, name);
+  if (result > maximum) throw new TypeError(`${name} cannot exceed the browser parser cap of ${maximum}.`);
+  return result;
+}
+
 function resolveLimits(options: ModelMetadataReadLimits): ResolvedLimits {
   return {
-    maxShards: positiveLimit(options.maxShards, MAX_SAFETENSORS_SHARDS, "maxShards"),
-    maxTensors: positiveLimit(options.maxTensors, MAX_SAFETENSORS_TENSORS, "maxTensors"),
+    maxShards: configuredParserLimit(options.maxShards, MAX_SAFETENSORS_SHARDS, "maxShards"),
+    maxTensors: configuredParserLimit(options.maxTensors, MAX_SAFETENSORS_TENSORS, "maxTensors"),
     maxHeaderBytes: sharedLimit(options.maxHeaderBytes, RUNTIME_LIMITS_V1.maxHeaderBytes, "maxHeaderBytes"),
     maxCombinedHeaderBytes: sharedLimit(options.maxCombinedHeaderBytes, RUNTIME_LIMITS_V1.maxTotalHeaderBytes, "maxCombinedHeaderBytes"),
     maxConfigBytes: sharedLimit(options.maxConfigBytes, RUNTIME_LIMITS_V1.maxConfigJsonBytes, "maxConfigBytes"),

@@ -92,6 +92,44 @@ the passing runs. One initial Vitest command passed runner flags through npm
 incorrectly and discovered Node test files as Vitest suites; the direct Vitest
 command listed above passed.
 
+## Estimator and cap audit follow-up
+
+The memory estimator now rejects tied-weight self-links and cycles, counts
+valid alias chains once, and recognizes only explicit matching name pairs for
+the families whose tied embedding layout is defined. Missing or mismatched
+pairs and aggregate-only descriptors keep all supplied bytes and lower the
+weight confidence to `estimate`. Missing KV-head fields use the pinned
+Transformers 4.57.6 defaults documented in `docs/models/memory-estimator.md`;
+unknown or incompatible layouts stay unknown.
+
+The shared runtime-limits JSON now records the unchanged backend caps under
+`modelMetadata.browser` (64 shards, 100,000 tensors) and
+`modelMetadata.native` (128 shards, 50,000 tensors). The TypeScript browser
+metadata reader and Python native parser consume those values. Adding these
+fields is pre-release work in the still-draft PR #11; the JSON contract keeps
+its existing `schemaVersion: "1.0"` and validation rules.
+
+The native CLI now has `alter inspect <path>` for local Tier 0 inspection via
+`inspect_model_metadata`. It reports config and Safetensors-header information
+without loading tensor payloads or downloading a model. The existing
+`alter model inspect` execution-manifest command remains available. When the
+estimator deduplicates tied embeddings based only on a config declaration and
+matching names/shapes/dtypes, the weights term is now `estimate` and reports
+that resident parameter sharing cannot be verified from metadata.
+
+Focused verification before rebase:
+
+- `npm run build -w @alter/shared` and `npm run build -w @alter/webgpu` — both
+  passed.
+- `node --test tests/contracts/contracts.test.mjs` — 24/24 passed.
+- `./node_modules/.bin/vitest run --root . tests/browser/metadata-reader.test.ts tests/browser/safetensors.test.ts` — 27/27 passed.
+- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest tests/native/test_cli.py tests/native/test_model_spec.py tests/native/test_metadata_reader.py -q` — 53/53 passed.
+- `PATH=/tmp/alter-py-env/bin:$PATH node --test tests/native/cli.test.mjs` — 5/5 passed, including the top-level metadata-only CLI path.
+- `git diff --check` — passed before rebase.
+
+The full matrix will run on the exact rebased head. CI, push, merge, and
+deployment are still pending; this PR #11 follow-up is not deployed.
+
 ## Canonical embedding boundary correction
 
 Corrected the v1 `embed` hook description to mean the embedding stream at the

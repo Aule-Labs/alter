@@ -41,14 +41,15 @@ cancellation stops later delivery but cannot undo that chunk's allocation.
 
 The per-header, aggregate-header, config JSON, JSON control-request, and
 operation limits come from the versioned shared file
-`packages/shared/src/runtime-limits.v1.json`. Browser worker messages are
-structured-clone messages containing `Blob` references; the JSON control
-request cap does not apply to their tensor payloads. The 64-shard and
-100,000-tensor browser caps remain browser-specific. The native metadata
-reader retains its existing 128-shard and 50,000-tensor caps.
-Shared v1 parsing and duration limits are hard ceilings; callers can lower
-them for a stricter operation but cannot raise them through metadata-reader
-options.
+`packages/shared/src/runtime-limits.v1.json`. Its `modelMetadata.browser`
+entry records the browser's 64-shard and 100,000-tensor parser ceilings;
+`modelMetadata.native` records the separate native 128-shard and 50,000-tensor
+ceilings. Browser worker messages are structured-clone messages containing
+`Blob` references; the JSON control request cap does not apply to their tensor
+payloads. Each reader accepts a lower per-operation cap and enforces its own
+default. Shared v1 parsing and duration limits are hard ceilings; callers can
+lower them for a stricter operation but cannot raise them through
+metadata-reader options.
 
 Workbench resource and benchmark values must name their source. Adapter limits
 are reported by WebGPU, benchmark throughput is measured for the current

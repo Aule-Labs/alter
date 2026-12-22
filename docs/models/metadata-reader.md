@@ -31,17 +31,24 @@ The common limits are loaded from
 and 120,000 ms operation duration. The header/config values are the existing
 browser parser defaults in `packages/webgpu/src/resource.ts`; request bytes
 come from the existing MCP HTTP cap in `services/mcp/src/types.ts`; the
-operation duration matches the browser and MCP defaults. Native and browser
-reader shard/tensor defaults remain distinct: 128 and 50,000 natively, 64 and
-100,000 in the browser. Browser worker messages carry structured-clone Blob
-references and are not measured as serialized JSON request bytes. The legacy
-standalone native parser keeps its 2 MiB config limit and 30-minute
-experiment budget.
+operation duration matches the browser and MCP defaults. The `modelMetadata`
+section records the different parser ceilings: browser 64 shards and 100,000
+tensors; native 128 shards and 50,000 tensors. The browser and native parsers
+load their values from this contract. Each reader accepts stricter per-call
+limits. Browser worker messages carry structured-clone Blob references and are
+not measured as serialized JSON request bytes. The legacy standalone native
+parser keeps its 2 MiB config limit and 30-minute experiment budget.
 
 Shared v1 values are hard ceilings. A caller may request a stricter metadata
-header, aggregate-header, config/index, or operation limit, but cannot raise
-those limits above the shared values. Browser/native shard and tensor-count
-caps remain backend-specific and are not affected by this ceiling.
+header, aggregate-header, config/index, operation, shard, or tensor-count
+limit, but cannot raise the corresponding backend limits above their shared
+values.
+
+The native CLI command `alter inspect <path>` exposes Tier 0 local inspection.
+It reads config, optional index, and Safetensors headers through
+`inspect_model_metadata`; it does not load tensor payloads or download models.
+This is separate from `alter model inspect`, which returns the execution
+manifest used by native experiments.
 
 Remote body reads stream into bounded buffers. Range replies must have the
 requested byte length; the browser cancels the response stream on overflow or

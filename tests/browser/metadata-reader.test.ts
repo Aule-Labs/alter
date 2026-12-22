@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { RUNTIME_LIMITS_V1 } from "@alter/shared";
 import { inspectModelMetadata, inspectRemoteModelMetadata } from "../../packages/webgpu/src/metadata-reader.js";
-import { MAX_COMBINED_SAFETENSORS_HEADER_BYTES, MAX_CONFIG_JSON_BYTES, MAX_SAFETENSORS_HEADER_BYTES, conservativeBrowserProfile } from "../../packages/webgpu/src/resource.js";
+import { MAX_COMBINED_SAFETENSORS_HEADER_BYTES, MAX_CONFIG_JSON_BYTES, MAX_SAFETENSORS_HEADER_BYTES, MAX_SAFETENSORS_SHARDS, MAX_SAFETENSORS_TENSORS, conservativeBrowserProfile } from "../../packages/webgpu/src/resource.js";
 
 const encoder = new TextEncoder();
 
@@ -27,11 +27,13 @@ function config(value: unknown = {
 }
 
 describe("Tier 0 metadata reader", () => {
-  it("uses shared header, config, and operation limits while retaining local shard/tensor caps", () => {
+  it("uses shared header, config, operation, shard, and tensor parser caps", () => {
     expect(MAX_SAFETENSORS_HEADER_BYTES).toBe(RUNTIME_LIMITS_V1.maxHeaderBytes);
     expect(MAX_COMBINED_SAFETENSORS_HEADER_BYTES).toBe(RUNTIME_LIMITS_V1.maxTotalHeaderBytes);
     expect(MAX_CONFIG_JSON_BYTES).toBe(RUNTIME_LIMITS_V1.maxConfigJsonBytes);
     expect(conservativeBrowserProfile.maxOperationMs).toBe(RUNTIME_LIMITS_V1.maxOperationMs);
+    expect(MAX_SAFETENSORS_SHARDS).toBe(RUNTIME_LIMITS_V1.modelMetadata.browser.maxShards);
+    expect(MAX_SAFETENSORS_TENSORS).toBe(RUNTIME_LIMITS_V1.modelMetadata.browser.maxTensors);
   });
 
   it("treats shared v1 limits as ceilings while allowing stricter caller limits", async () => {
@@ -47,6 +49,10 @@ describe("Tier 0 metadata reader", () => {
     }
     await expect(inspectModelMetadata([], { configurationFile: valid, maxHeaderBytes: RUNTIME_LIMITS_V1.maxHeaderBytes - 1 }))
       .rejects.toThrow(/At least one Safetensors shard/);
+    await expect(inspectModelMetadata([], { configurationFile: valid, maxShards: MAX_SAFETENSORS_SHARDS + 1 }))
+      .rejects.toThrow(`maxShards cannot exceed the browser parser cap of ${MAX_SAFETENSORS_SHARDS}`);
+    await expect(inspectModelMetadata([], { configurationFile: valid, maxTensors: MAX_SAFETENSORS_TENSORS + 1 }))
+      .rejects.toThrow(`maxTensors cannot exceed the browser parser cap of ${MAX_SAFETENSORS_TENSORS}`);
   });
 
   it("reports config-derived dimensions, exact dtype bytes, scoped hashes, and GQA layout", async () => {

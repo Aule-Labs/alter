@@ -65,6 +65,53 @@ def test_cli_parser_exposes_metric_and_layerless_weight_mask_flags() -> None:
     assert args.metric == "logit-difference"
 
 
+def test_top_level_inspect_uses_metadata_only_reader(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    report = {
+        "spec": {"familyId": "gpt2", "modelType": "gpt2"},
+        "attentionLayout": {"queryHeads": 2, "kvHeads": 2, "headDim": 2},
+        "parameterCount": 4,
+        "parameterCountConfidence": "exact",
+        "layerCount": 1,
+        "tensorCount": 1,
+        "tensorBytes": 16,
+        "supportStatus": "supported",
+        "warnings": [],
+    }
+    calls: list[tuple[str, int]] = []
+
+    def metadata_reader(path: str, *, max_model_bytes: int) -> dict[str, object]:
+        calls.append((path, max_model_bytes))
+        return report
+
+    monkeypatch.setattr(cli, "inspect_model_metadata", metadata_reader)
+    monkeypatch.setattr(cli, "inspect_model", lambda *_args, **_kwargs: pytest.fail("metadata CLI must not load model weights"))
+
+    assert cli.main(["inspect", "local-model", "--max-model-bytes", "1234", "--json"]) == 0
+    assert calls == [("local-model", 1234)]
+    assert json.loads(capsys.readouterr().out) == report
+
+
+def test_top_level_inspect_formats_unknown_metadata_counts(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    report = {
+        "spec": {"familyId": "unknown", "modelType": None},
+        "attentionLayout": {"queryHeads": None, "kvHeads": None, "headDim": None},
+        "parameterCount": None,
+        "parameterCountConfidence": "unknown",
+        "layerCount": None,
+        "tensorCount": 0,
+        "tensorBytes": None,
+        "supportStatus": "unknown",
+        "warnings": ["Model metadata is incomplete."],
+    }
+    monkeypatch.setattr(cli, "inspect_model_metadata", lambda _path, **_kwargs: report)
+
+    assert cli.main(["inspect", "incomplete-model"]) == 0
+    output = capsys.readouterr().out
+    assert "Parameters: unknown (unknown)" in output
+    assert "Tensor storage described by headers: unknown bytes" in output
+    assert "Family: unknown" in output
+
+
 def test_cli_builds_weight_mask_without_layer(monkeypatch: pytest.MonkeyPatch) -> None:
     _mock_manifest(monkeypatch)
     args = _arguments(

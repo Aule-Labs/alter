@@ -9,9 +9,10 @@ import {
   MAX_CONFIG_JSON_BYTES,
   MAX_MODEL_BYTES,
   MAX_SAFETENSORS_HEADER_BYTES,
-  MAX_SAFETENSORS_SHARDS,
-  MAX_SAFETENSORS_TENSORS,
 } from "./resource.js";
+
+const MAX_SAFETENSORS_SHARDS = RUNTIME_LIMITS_V1.modelMetadata.browser.maxShards;
+const MAX_SAFETENSORS_TENSORS = RUNTIME_LIMITS_V1.modelMetadata.browser.maxTensors;
 
 const DTYPE_BYTES: Record<string, number> = {
   BOOL: 1,
@@ -208,6 +209,7 @@ export async function parseSafetensorsHeaderSource(file: SafetensorsInput, optio
   const maxHeaderBytes = options.maxHeaderBytes ?? MAX_SAFETENSORS_HEADER_BYTES;
   const maxCombinedHeaderBytes = options.maxCombinedHeaderBytes ?? MAX_COMBINED_SAFETENSORS_HEADER_BYTES;
   if (!Number.isSafeInteger(tensorLimit) || tensorLimit < 0) throw new TypeError("tensorLimit must be a non-negative safe integer.");
+  if (tensorLimit > MAX_SAFETENSORS_TENSORS) throw new TypeError(`tensorLimit cannot exceed the browser parser cap of ${MAX_SAFETENSORS_TENSORS}.`);
   if (!Number.isSafeInteger(maxHeaderBytes) || maxHeaderBytes <= 0) throw new TypeError("maxHeaderBytes must be a positive safe integer.");
   if (!Number.isSafeInteger(maxCombinedHeaderBytes) || maxCombinedHeaderBytes <= 0) throw new TypeError("maxCombinedHeaderBytes must be a positive safe integer.");
   if (maxHeaderBytes > RUNTIME_LIMITS_V1.maxHeaderBytes) throw new TypeError(`maxHeaderBytes cannot exceed the shared runtime limit v1 ceiling of ${RUNTIME_LIMITS_V1.maxHeaderBytes}.`);
