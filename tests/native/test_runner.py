@@ -4,13 +4,46 @@ import hashlib
 import io
 import json
 import socket
+import struct
 from pathlib import Path
 
 import pytest
+from alter_engine import runner
 from alter_engine.errors import EngineError
-from alter_engine.runner import MAX_REQUEST_BYTES, handle_request, serve_json_lines
+from alter_engine.runner import (
+    MAX_OPERATION_MS,
+    MAX_REQUEST_BYTES,
+    handle_request,
+    serve_json_lines,
+)
+from alter_engine.runtime_limits import load_runtime_limits
 from test_experiments import basic_spec, create_tiny_gpt2_with_tokenizer
 from test_safetensors import create_gpt2_model
+
+
+def test_native_runner_uses_shared_request_and_operation_limits() -> None:
+    limits = load_runtime_limits()
+    assert MAX_REQUEST_BYTES == limits["maxRequestBytes"] == 256 * 1024
+    assert MAX_OPERATION_MS == limits["maxOperationMs"] == 120_000
+    assert limits["maxHeaderBytes"] == 16 * 1024 * 1024
+    assert limits["maxTotalHeaderBytes"] == 32 * 1024 * 1024
+    assert limits["maxConfigJsonBytes"] == 1024 * 1024
+
+
+def test_runner_checks_shared_header_limit_before_hashing_model_payload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    model = create_gpt2_model(tmp_path / "model")
+    (model / "model.safetensors").write_bytes(struct.pack("<Q", 16 * 1024 * 1024 + 1))
+
+    def should_not_hash(*_args: object, **_kwargs: object) -> str:
+        raise AssertionError("runner hashed a shard before validating its bounded header")
+
+    monkeypatch.setattr(runner, "_sha256_file", should_not_hash)
+    with pytest.raises(EngineError, match="header length"):
+        handle_request({
+            "protocolVersion": "1.0",
+            "operation": "inspect-model",
+            "modelPath": str(model),
+        })
 
 
 def test_inspection_returns_versioned_local_file_hashes(tmp_path: Path) -> None:
@@ -78,6 +111,51 @@ def test_json_lines_bounds_oversized_line_and_continues(tmp_path: Path) -> None:
     assert rows[0]["error"]["code"] == "INVALID_REQUEST"
     assert rows[1]["ok"] is True
     assert rows[1]["requestId"] == "after-overflow"
+
+
+def test_json_lines_terminates_after_oversized_unterminated_request_without_draining() -> None:
+    class OversizedStream:
+        def __init__(self) -> None:
+            self.reads = 0
+
+        def readline(self, _size: int = -1) -> str:
+            self.reads += 1
+            if self.reads > 1:
+                raise AssertionError("runner waited for an attacker-controlled newline")
+            return "x" * (MAX_REQUEST_BYTES + 1)
+
+    source = OversizedStream()
+    output = io.StringIO()
+    assert serve_json_lines(source, output) == 0
+    assert source.reads == 1
+    row = json.loads(output.getvalue())
+    assert row["ok"] is False
+    assert "256 KiB" in row["error"]["message"]
+
+
+@pytest.mark.parametrize("requested_ms", [25, 30 * 60 * 1000])
+def test_runner_clamps_experiment_timeout_to_shared_deadline(requested_ms: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    monkeypatch.setattr(runner, "_model_identity", lambda *_args, **_kwargs: {"files": [], "manifestFingerprint": "fixture", "manifest": {}})
+
+    def fake_run(spec: dict[str, object], **_kwargs: object) -> dict[str, object]:
+        captured.update(spec)
+        return {"status": "completed", "runtime": {}}
+
+    monkeypatch.setattr(runner, "run_experiment", fake_run)
+    spec: dict[str, object] = {"resourceBudget": {"maxOperationMs": requested_ms}}
+    response = handle_request({
+        "protocolVersion": "1.0",
+        "operation": "run-experiment",
+        "modelPath": "/local/model",
+        "spec": spec,
+    })
+
+    applied_ms = captured["resourceBudget"]["maxOperationMs"]
+    assert response["ok"] is True
+    assert 1 <= applied_ms <= min(requested_ms, MAX_OPERATION_MS)
+    assert spec["resourceBudget"]["maxOperationMs"] == requested_ms
 
 
 def test_native_runner_experiment_uses_local_files_without_socket_access(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

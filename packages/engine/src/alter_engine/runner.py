@@ -12,6 +12,7 @@ import importlib.metadata
 import json
 import platform
 import sys
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, TextIO
@@ -23,10 +24,13 @@ from .experiments import (
     run_activation_patch,
     run_experiment,
 )
+from .runtime_limits import load_runtime_limits
 from .safetensors import _safe_model_files, inspect_model
 
 PROTOCOL_VERSION = "1.0"
-MAX_REQUEST_BYTES = 1024 * 1024
+_RUNTIME_LIMITS = load_runtime_limits()
+MAX_REQUEST_BYTES = int(_RUNTIME_LIMITS["maxRequestBytes"])
+MAX_OPERATION_MS = int(_RUNTIME_LIMITS["maxOperationMs"])
 HASH_CHUNK_BYTES = 1024 * 1024
 
 
@@ -43,7 +47,7 @@ def _model_path(request: Mapping[str, Any]) -> str:
     return value
 
 
-def _sha256_file(path: Path) -> str:
+def _sha256_file(path: Path, *, deadline_monotonic: float | None = None) -> str:
     """Hash a stable regular file without reading it all into memory."""
 
     before = path.stat()
@@ -51,6 +55,8 @@ def _sha256_file(path: Path) -> str:
     read_bytes = 0
     with path.open("rb") as stream:
         while True:
+            if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                raise _error("EXPERIMENT_TIMEOUT", "Native runner exceeded its shared operation deadline while hashing model files.")
             chunk = stream.read(HASH_CHUNK_BYTES)
             if not chunk:
                 break
@@ -62,20 +68,89 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _model_identity(model_path: str, max_model_bytes: int) -> dict[str, Any]:
-    files = _safe_model_files(model_path, max_model_bytes)
+def _model_identity(model_path: str, max_model_bytes: int, *, started: float, operation_budget_ms: int) -> dict[str, Any]:
+    files = _safe_model_files(
+        model_path,
+        max_model_bytes,
+        max_config_bytes=int(_RUNTIME_LIMITS["maxConfigJsonBytes"]),
+    )
+    manifest = inspect_model(
+        model_path,
+        max_model_bytes=max_model_bytes,
+        max_header_bytes=int(_RUNTIME_LIMITS["maxHeaderBytes"]),
+        max_total_header_bytes=int(_RUNTIME_LIMITS["maxTotalHeaderBytes"]),
+        max_config_bytes=int(_RUNTIME_LIMITS["maxConfigJsonBytes"]),
+    )
+    deadline = started + _remaining_operation_ms(started, operation_budget_ms) / 1000
     root = files.root
     items: list[dict[str, str]] = []
     for path in files.shards:
-        items.append({"file": path.relative_to(root).as_posix() if root.is_dir() else path.name, "sha256": _sha256_file(path)})
+        items.append({
+            "file": path.relative_to(root).as_posix() if root.is_dir() else path.name,
+            "sha256": _sha256_file(path, deadline_monotonic=deadline),
+        })
     if root.is_dir():
         config_path = root / "config.json"
         if config_path.is_file():
-            items.append({"file": "config.json", "sha256": _sha256_file(config_path)})
+            items.append({"file": "config.json", "sha256": _sha256_file(config_path, deadline_monotonic=deadline)})
         index_path = root / "model.safetensors.index.json"
         if index_path.is_file():
-            items.append({"file": index_path.name, "sha256": _sha256_file(index_path)})
-    return {"files": items, "manifestFingerprint": inspect_model(model_path, max_model_bytes=max_model_bytes).get("fingerprint")}
+            items.append({"file": index_path.name, "sha256": _sha256_file(index_path, deadline_monotonic=deadline)})
+    after_hash = inspect_model(
+        model_path,
+        max_model_bytes=max_model_bytes,
+        max_header_bytes=int(_RUNTIME_LIMITS["maxHeaderBytes"]),
+        max_total_header_bytes=int(_RUNTIME_LIMITS["maxTotalHeaderBytes"]),
+        max_config_bytes=int(_RUNTIME_LIMITS["maxConfigJsonBytes"]),
+    )
+    if manifest.get("fingerprint") != after_hash.get("fingerprint"):
+        raise _error("MODEL_INVALID", "Model metadata changed while file identities were being computed.")
+    return {"files": items, "manifestFingerprint": manifest.get("fingerprint"), "manifest": manifest}
+
+
+def _remaining_operation_ms(started: float, requested_ms: int = DEFAULT_BUDGET["maxOperationMs"]) -> int:
+    deadline_ms = min(MAX_OPERATION_MS, requested_ms)
+    remaining = deadline_ms - int((time.monotonic() - started) * 1000)
+    if remaining <= 0:
+        raise _error(
+            "EXPERIMENT_TIMEOUT",
+            "Native runner operation exceeded the shared maxOperationMs limit.",
+            elapsedMs=round((time.monotonic() - started) * 1000),
+            maxOperationMs=deadline_ms,
+        )
+    return remaining
+
+
+def _bound_experiment_spec(spec: dict[str, Any], started: float) -> dict[str, Any]:
+    resource_budget = spec.get("resourceBudget")
+    if resource_budget is None:
+        budget: dict[str, Any] = {}
+    elif isinstance(resource_budget, dict):
+        budget = dict(resource_budget)
+    else:
+        # Preserve the engine's established validation error for malformed budgets.
+        return spec
+    requested = budget.get("maxOperationMs", DEFAULT_BUDGET["maxOperationMs"])
+    if type(requested) is not int or requested <= 0:
+        # Preserve the engine's established validation error for malformed budgets.
+        return spec
+    budget["maxOperationMs"] = _remaining_operation_ms(started, requested)
+    bounded = dict(spec)
+    bounded["resourceBudget"] = budget
+    return bounded
+
+
+def _requested_operation_ms(operation: str, request: Mapping[str, Any]) -> int:
+    if operation == "inspect-model":
+        return MAX_OPERATION_MS
+    spec = request.get("spec")
+    if not isinstance(spec, dict):
+        return MAX_OPERATION_MS
+    resource_budget = spec.get("resourceBudget")
+    if not isinstance(resource_budget, dict):
+        return MAX_OPERATION_MS
+    requested = resource_budget.get("maxOperationMs", DEFAULT_BUDGET["maxOperationMs"])
+    return min(MAX_OPERATION_MS, requested) if type(requested) is int and requested > 0 else MAX_OPERATION_MS
 
 
 def _version(distribution: str) -> str | None:
@@ -97,6 +172,7 @@ def _request_id(request: Mapping[str, Any]) -> str | None:
 def handle_request(request: Any) -> dict[str, Any]:
     """Handle one versioned JSON request and return one JSON-ready response."""
 
+    started = time.monotonic()
     if not isinstance(request, dict):
         raise _error("INVALID_REQUEST", "Each JSON-lines request must be an object.")
     request_id = _request_id(request)
@@ -110,20 +186,30 @@ def handle_request(request: Any) -> dict[str, Any]:
     if type(max_model_bytes) is not int or max_model_bytes <= 0:
         raise _error("INVALID_REQUEST", "maxModelBytes must be a positive integer.")
 
-    identity = _model_identity(model_path, max_model_bytes)
-    if operation == "inspect-model":
-        result = inspect_model(model_path, max_model_bytes=max_model_bytes)
-    else:
-        spec = request.get("spec")
-        if not isinstance(spec, dict):
+    spec: dict[str, Any] | None = None
+    device_name = "cpu"
+    if operation != "inspect-model":
+        provided_spec = request.get("spec")
+        if not isinstance(provided_spec, dict):
             raise _error("INVALID_REQUEST", "spec must be an object for experiment operations.")
-        device_name = request.get("device", "cpu")
-        if not isinstance(device_name, str):
+        spec = provided_spec
+        requested_device = request.get("device", "cpu")
+        if not isinstance(requested_device, str):
             raise _error("INVALID_REQUEST", "device must be a string.")
+        device_name = requested_device
+    operation_budget_ms = _requested_operation_ms(operation, request)
+    identity = _model_identity(model_path, max_model_bytes, started=started, operation_budget_ms=operation_budget_ms)
+    _remaining_operation_ms(started, operation_budget_ms)
+    if operation == "inspect-model":
+        result = identity["manifest"]
+    else:
+        assert spec is not None
+        bounded_spec = _bound_experiment_spec(spec, started)
         if operation == "run-experiment":
-            result = run_experiment(spec, model_path=model_path, device_name=device_name, include_runtime_metadata=True)
+            result = run_experiment(bounded_spec, model_path=model_path, device_name=device_name, include_runtime_metadata=True)
         else:
-            result = run_activation_patch(spec, model_path=model_path, device_name=device_name, include_runtime_metadata=True)
+            result = run_activation_patch(bounded_spec, model_path=model_path, device_name=device_name, include_runtime_metadata=True)
+    _remaining_operation_ms(started, operation_budget_ms)
 
     execution_runtime = result.get("runtime", {}) if isinstance(result, dict) else {}
 
@@ -175,9 +261,15 @@ def serve_json_lines(input_stream: TextIO, output_stream: TextIO) -> int:
         line_number += 1
         is_over_limit = len(line.encode("utf-8")) > MAX_REQUEST_BYTES
         if is_over_limit:
-            while line and not line.endswith("\n"):
-                line = input_stream.readline(MAX_REQUEST_BYTES + 1)
-            response = _error_response(_error("INVALID_REQUEST", "JSON-lines request exceeds the 1 MiB protocol limit.", lineNumber=line_number))
+            response = _error_response(_error("INVALID_REQUEST", "JSON-lines request exceeds the 256 KiB protocol limit.", lineNumber=line_number))
+            output_stream.write(json.dumps(response, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n")
+            output_stream.flush()
+            if not line.endswith("\n"):
+                # Once a bounded read proves the request is oversized, do not drain
+                # an attacker-controlled stream waiting for its newline. Stop this
+                # stdio session because the remaining bytes cannot be resynchronized.
+                return 0
+            continue
         else:
             request_id: str | None = None
             try:

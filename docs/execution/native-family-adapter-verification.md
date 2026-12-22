@@ -8,9 +8,21 @@ does not open a socket, fetch a remote checkpoint, or enable
 the engine, Python, PyTorch, Transformers, and Safetensors versions; requested
 and actual devices; parameter dtype; model file SHA-256 digests; and the
 Safetensors manifest fingerprint. Model shards are hashed in 1 MiB chunks
-after local size and format checks. Each JSON request is capped at 1 MiB and
-read incrementally; oversized lines are drained without unbounded line
-buffering, and the following request can still run.
+after local size and format checks. Each JSON request is capped at 256 KiB,
+matching the shared runtime-limits v1 request value. Reads are bounded to one
+cap plus one character. An oversized line with its newline already in that
+read is rejected and the next line can run; an oversized unterminated line is
+rejected and the stdio session closes immediately instead of waiting to drain
+attacker-controlled input. Browser worker messages use structured-clone Blob
+and typed-array data and do not have this serialized JSON-line cap.
+
+The runner and native Tier 0 reader share 16 MiB per-header, 32 MiB aggregate
+header, 1 MiB config/index JSON, and 120,000 ms operation caps. The runner
+includes preflight/hash time in that deadline and clamps any longer experiment
+budget to the remaining duration. The legacy standalone native CLI keeps its
+separate 30-minute experiment budget. Browser shard/tensor limits remain
+64/100,000; native metadata shard/tensor limits remain 128/50,000. Native and
+browser metadata reader override parameters are upper-bounded by shared v1.
 
 Native experiment loading retains the GPT-2 intervention boundary. Family
 adapters for GPT-2, Llama, Mistral, Qwen2, and GPT-NeoX/Pythia load local
@@ -24,7 +36,10 @@ GPT-NeoX/Pythia.
 
 Environment: Python 3.12.8 locally and Python 3.12.16 in CI. Native CI
 dependencies are pinned in `packages/engine/requirements-verification.txt` to
-PyTorch 2.16.0, Transformers 4.57.6, Safetensors 0.8.0, and tokenizers 0.22.2.
+the PyTorch 2.16.0 release (the fixture policy ignores wheel build suffixes),
+Transformers 4.57.6, Safetensors 0.8.0, and tokenizers 0.22.2. The full native
+verification suite requires Python 3.12 or newer; the engine package itself
+continues to declare Python 3.11 or newer.
 Each row uses a seeded, randomly initialized one-layer Transformers
 model saved locally as Safetensors (GPT-2 uses two layers), then compares the
 local adapter against the in-memory Transformers reference on token IDs
@@ -71,7 +86,7 @@ Command:
 /tmp/alter-py-env/bin/python -m pytest -q tests/native
 ```
 
-Outcome: **127 passed** on this host. The MPS fixture test is skipped on hosts
+Outcome: **160 passed** on this host. The MPS fixture test is skipped on hosts
 without PyTorch MPS. Ruff passed for the changed native modules and tests;
 `git diff --check` was clean.
 

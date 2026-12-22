@@ -8,12 +8,20 @@ those remain separately gated in the native capability report.
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from .errors import EngineError
-from .safetensors import _safe_model_files
+from .metadata_reader import inspect_model_metadata
+from .model_spec import CANONICAL_HOOK_NAMES
+
+MAX_ADAPTER_CPU_BYTES = 32 * 1024**3
+MAX_VERIFY_CAPTURE_BYTES = 256 * 1024 * 1024
+MAX_VERIFY_ATTENTION_BYTES = 128 * 1024 * 1024
+MAX_VERIFY_BATCH_SIZE = 1
+MAX_VERIFY_SEQUENCE_TOKENS = 128
 
 if TYPE_CHECKING:
     from .model_spec import ModelSpec
@@ -93,23 +101,6 @@ class FamilyAdapter(Protocol):
         absolute_tolerance: float = 1e-6,
     ) -> VerifyResult: ...
 
-
-CANONICAL_HOOK_NAMES = (
-    "embed",
-    "resid_pre",
-    "attn_in",
-    "attn_out",
-    "attn_pattern",
-    "mlp_in",
-    "mlp_out",
-    "resid_post",
-    "ln_final",
-    "logits",
-)
-MAX_VERIFY_BATCH_SIZE = 1
-MAX_VERIFY_SEQUENCE_TOKENS = 128
-MAX_VERIFY_CAPTURE_BYTES = 256 * 1024 * 1024
-MAX_VERIFY_ATTENTION_BYTES = 128 * 1024 * 1024
 
 GPT2_HOOK_BINDINGS = (
     HookBinding("embed", "module-output", "transformer.drop"),
@@ -208,6 +199,115 @@ def _as_tensor(value: Any, torch: Any, *, tuple_index: int | None = None) -> Any
     return value.detach().to(device="cpu", dtype=torch.float32)
 
 
+def _preflight_capture_bytes(numel: int, captured_bytes: int, capture_key: str) -> int:
+    """Check the float32 CPU copy size before `_as_tensor` allocates it."""
+
+    projected = numel * 4
+    if numel < 0 or captured_bytes < 0 or captured_bytes + projected > MAX_VERIFY_CAPTURE_BYTES:
+        raise _fail(
+            "MEMORY_BUDGET_EXCEEDED",
+            "Canonical hook captures exceed the family verification memory limit.",
+            hook=capture_key,
+            captureBytes=captured_bytes + projected,
+            maxCaptureBytes=MAX_VERIFY_CAPTURE_BYTES,
+        )
+    return projected
+
+
+def _estimate_load_bytes(model_spec: dict[str, Any], tensor_bytes: Any) -> int:
+    """Bound model construction from validated config dimensions and tensor headers."""
+
+    def required(name: str) -> int:
+        value = model_spec.get(name)
+        if type(value) is not int or value <= 0:
+            raise _fail("MODEL_INVALID", "Family adapter config is missing a positive model dimension.", field=name)
+        return value
+
+    layers = required("numLayers")
+    hidden = required("hiddenSize")
+    heads = required("numAttentionHeads")
+    vocab = required("vocabSize")
+    head_dim = model_spec.get("headDim")
+    head_dim = hidden // heads if head_dim is None and hidden % heads == 0 else head_dim
+    if type(head_dim) is not int or head_dim <= 0:
+        raise _fail("MODEL_INVALID", "Family adapter config has an invalid attention head dimension.")
+    kv_heads = model_spec.get("numKvHeads")
+    kv_heads = heads if kv_heads is None else kv_heads
+    if type(kv_heads) is not int or kv_heads <= 0 or kv_heads > heads or heads % kv_heads != 0:
+        raise _fail("MODEL_INVALID", "Family adapter config has an invalid grouped-query attention layout.")
+    intermediate = model_spec.get("intermediateSize")
+    intermediate = hidden * 4 if intermediate is None else intermediate
+    if type(intermediate) is not int or intermediate <= 0:
+        raise _fail("MODEL_INVALID", "Family adapter config has an invalid MLP dimension.")
+    context = model_spec.get("maxPositionEmbeddings") or 0
+    if type(context) is not int or context < 0:
+        raise _fail("MODEL_INVALID", "Family adapter config has an invalid context dimension.")
+
+    query_width = heads * head_dim
+    kv_width = kv_heads * head_dim
+    # Upper bound includes two vocabulary projections, optional position
+    # embeddings, four MLP projections, and the largest plausible Q/K/V/O set.
+    parameter_upper_bound = (
+        2 * vocab * hidden
+        + context * hidden
+        + layers * (2 * hidden * query_width + 2 * hidden * kv_width + 4 * hidden * intermediate + 8 * hidden)
+    )
+    if tensor_bytes is not None and (type(tensor_bytes) is not int or tensor_bytes < 0):
+        raise _fail("MODEL_INVALID", "Safetensors metadata reported an invalid aggregate tensor byte count.")
+    input_bytes = 0 if tensor_bytes is None else tensor_bytes
+    # Reserve room for a float32-equivalent parameter allocation and one
+    # temporary loader/state-dict copy before converting or moving weights.
+    return max(parameter_upper_bound * 4, input_bytes) * 2
+
+
+def _available_host_bytes() -> int:
+    try:
+        available_pages = os.sysconf("SC_AVPHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        if type(available_pages) is int and type(page_size) is int and available_pages > 0 and page_size > 0:
+            return available_pages * page_size
+    except (AttributeError, OSError, ValueError):
+        pass
+    return MAX_ADAPTER_CPU_BYTES
+
+
+def _check_adapter_memory(estimated_bytes: int, device_name: str, torch: Any) -> None:
+    host_available = min(_available_host_bytes(), MAX_ADAPTER_CPU_BYTES)
+    if estimated_bytes > host_available:
+        raise _fail(
+            "MEMORY_BUDGET_EXCEEDED",
+            "Estimated model construction memory exceeds the available host-memory budget.",
+            estimatedBytes=estimated_bytes,
+            availableCpuBytes=host_available,
+        )
+    if device_name == "cpu":
+        return
+    if device_name == "mlx":
+        raise _fail("BACKEND_UNAVAILABLE", "MLX execution requires a separate model-loading backend.")
+    if device_name == "cuda" or device_name.startswith("cuda:"):
+        if not torch.cuda.is_available():
+            raise _fail("BACKEND_UNAVAILABLE", "CUDA was requested, but PyTorch cannot use a CUDA device.")
+        available, _ = torch.cuda.mem_get_info(device=torch.device(device_name))
+    elif device_name == "mps":
+        mps = getattr(torch, "mps", None)
+        backend = getattr(getattr(torch, "backends", None), "mps", None)
+        recommended = getattr(mps, "recommended_max_memory", None)
+        allocated = getattr(mps, "current_allocated_memory", None)
+        if backend is None or not backend.is_available() or not callable(recommended) or not callable(allocated):
+            raise _fail("BACKEND_UNAVAILABLE", "MPS was requested, but PyTorch cannot report its bounded device memory.")
+        available = max(0, int(recommended()) - int(allocated()))
+    else:
+        raise _fail("INVALID_REQUEST", "device must be `cpu`, `cuda`, `mps`, or `mlx`.")
+    if estimated_bytes > available:
+        raise _fail(
+            "MEMORY_BUDGET_EXCEEDED",
+            "Estimated model construction memory exceeds the available accelerator memory.",
+            estimatedBytes=estimated_bytes,
+            availableDeviceBytes=int(available),
+            device=device_name,
+        )
+
+
 def _capture_canonical(model: Any, input_ids: Any, bindings: tuple[HookBinding, ...], torch: Any) -> tuple[Any, dict[str, Any]]:
     captures: dict[str, Any] = {}
     handles: list[Any] = []
@@ -215,6 +315,14 @@ def _capture_canonical(model: Any, input_ids: Any, bindings: tuple[HookBinding, 
 
     def record(capture_key: str, value: Any, *, tuple_index: int | None = None) -> None:
         nonlocal captured_bytes
+        candidate = value
+        if tuple_index is not None and isinstance(candidate, (tuple, list)):
+            if len(candidate) <= tuple_index:
+                raise _fail("ADAPTER_VERIFY_FAILED", "A canonical hook returned a different tuple shape.", tupleIndex=tuple_index)
+            candidate = candidate[tuple_index]
+        if not isinstance(candidate, torch.Tensor):
+            raise _fail("ADAPTER_VERIFY_FAILED", "A canonical hook did not produce a tensor.")
+        _preflight_capture_bytes(int(candidate.numel()), captured_bytes, capture_key)
         tensor = _as_tensor(value, torch, tuple_index=tuple_index)
         tensor_bytes = int(tensor.numel()) * int(tensor.element_size())
         if captured_bytes + tensor_bytes > MAX_VERIFY_CAPTURE_BYTES:
@@ -327,13 +435,19 @@ class TransformersFamilyAdapter:
         path = Path(raw_path).expanduser()
         if not path.exists():
             raise _fail("MODEL_INVALID", "The selected local model path does not exist.")
-        _safe_model_files(path, max_model_bytes)
+        report = inspect_model_metadata(path, max_model_bytes=max_model_bytes)
+        model_spec = report["spec"]
+        model_type = model_spec.get("modelType")
+        if model_type not in self.model_types:
+            raise _fail("MODEL_ARCHITECTURE_UNSUPPORTED", "The selected family adapter does not match this config.", familyId=self.family_id, modelType=model_type)
+        estimated_bytes = _estimate_load_bytes(model_spec, report.get("tensorBytes"))
         try:
             import torch
             from transformers import AutoConfig, AutoModelForCausalLM
         except ImportError as exc:
             raise _fail("BACKEND_UNAVAILABLE", "Native family adapters require the optional PyTorch and Transformers packages.") from exc
         try:
+            _check_adapter_memory(estimated_bytes, device, torch)
             config = AutoConfig.from_pretrained(str(path), local_files_only=True, trust_remote_code=False)
             if getattr(config, "model_type", None) not in self.model_types:
                 raise _fail("MODEL_ARCHITECTURE_UNSUPPORTED", "The selected family adapter does not match this config.", familyId=self.family_id, modelType=getattr(config, "model_type", None))
@@ -353,7 +467,12 @@ class TransformersFamilyAdapter:
             raise _fail("MODEL_INVALID", "Could not load local Safetensors weights with remote code disabled.", familyId=self.family_id, reason=str(exc)) from exc
 
     def load(self, weights: str | Path, *, device: str = "cpu", max_model_bytes: int = 10 * 1024**3) -> Any:
-        """Load a bounded local Safetensors model without model-supplied code."""
+        """Load a bounded local Safetensors model without model-supplied code.
+
+        Metadata dimensions and tensor headers are checked against host/device
+        budgets before Transformers constructs the model. Passing this gate does
+        not elevate fixture parity to pretrained checkpoint support.
+        """
 
         return self.load_local(weights, device=device, max_model_bytes=max_model_bytes)
 
@@ -470,14 +589,20 @@ def detect_adapter(spec: ModelSpec | dict[str, Any]) -> FamilyAdapter | None:
 def adapter_status_report() -> list[dict[str, Any]]:
     """Return fixture-parity status without implying experiment support."""
 
+    def hook_names(adapter: FamilyAdapter) -> list[str]:
+        names = tuple(binding.name for binding in adapter.hook_bindings)
+        if len(set(names)) != len(names) or set(names) != set(CANONICAL_HOOK_NAMES):
+            raise _fail("MODEL_ADAPTER_INVALID", "A registered family adapter does not implement the shared canonical hook contract.", familyId=adapter.family_id)
+        return list(names)
+
     return [
         {
             "familyId": adapter.family_id,
             "modelTypes": list(adapter.model_types),
             "status": getattr(adapter, "status", "in-progress"),
-            "canonicalHooks": [binding.name for binding in adapter.hook_bindings],
+            "canonicalHooks": hook_names(adapter),
             "evidenceLevel": "deterministic-transformers-fixture",
-            "pretrainedCheckpointVerified": False,
+            "pretrainedCheckpointParityVerified": False,
             "interventionsVerified": adapter.family_id == "gpt2",
         }
         for adapter in REGISTERED_ADAPTERS

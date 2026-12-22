@@ -18,6 +18,10 @@ status of each operation.
   parameters. This does not upgrade pretrained MPS verification.
 - Local native JSON-lines runner: protocol `1.0` over stdio, with local-only
   checkpoint loading and model file digests in every response.
+- The runner and Tier 0 native metadata reader consume the shared versioned
+  request/header/config/operation limits. Family adapter loading performs
+  metadata-first dimension and host/device memory admission checks before
+  Transformers allocates model tensors.
 - Canonical family adapter fixtures: GPT-2, Llama, Mistral, Qwen2, and
   GPT-NeoX/Pythia loader and hook parity pass against deterministic
   Transformers fixtures. The added families do not yet support native
@@ -47,6 +51,9 @@ status of each operation.
 - Browser inspection is broader than browser inference. WebGPU execution is
   limited to the explicitly mapped dense Safetensors format.
 - Native execution does not execute model-supplied code.
+- The adapter memory check is an estimate and does not prove peak-memory fit;
+  no arbitrary or pretrained support claim follows from synthetic fixture
+  parity tests.
 - Llama, Mistral, Qwen2, and GPT-NeoX/Pythia native experiment execution is
   unsupported; passing fixture loader/hook parity does not enable metrics or
   interventions.

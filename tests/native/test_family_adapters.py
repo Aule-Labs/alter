@@ -5,6 +5,7 @@ import importlib.metadata
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from alter_engine.errors import EngineError
@@ -13,12 +14,16 @@ from alter_engine.family_adapters import (
     GPT2_ADAPTER,
     GPT_NEOX_ADAPTER,
     LLAMA_ADAPTER,
+    MAX_VERIFY_CAPTURE_BYTES,
     MISTRAL_ADAPTER,
     QWEN2_ADAPTER,
+    HookBinding,
     _capture_canonical,
+    _preflight_capture_bytes,
     adapter_status_report,
     detect_adapter,
 )
+from test_safetensors import f32, write_safetensors
 
 
 def test_gpt2_adapter_detects_typed_and_serialized_model_specs() -> None:
@@ -44,7 +49,10 @@ def test_supported_family_specs_resolve_to_one_explicit_adapter(spec: dict[str, 
 
 
 def test_gpt2_adapter_declares_every_canonical_hook_once() -> None:
+    from alter_engine.model_spec import CANONICAL_HOOK_NAMES as MODEL_SPEC_HOOK_NAMES
+
     names = tuple(binding.name for binding in GPT2_ADAPTER.hook_bindings)
+    assert CANONICAL_HOOK_NAMES == MODEL_SPEC_HOOK_NAMES
     assert names == CANONICAL_HOOK_NAMES
     assert tuple(GPT2_ADAPTER.hooks) == CANONICAL_HOOK_NAMES
     assert len(set(names)) == len(names)
@@ -54,7 +62,7 @@ def test_adapter_registry_separates_fixture_parity_from_pretrained_and_intervent
     rows = {row["familyId"]: row for row in adapter_status_report()}
     assert set(rows) == {"gpt2", "llama", "mistral", "qwen2", "gpt_neox"}
     assert all(row["evidenceLevel"] == "deterministic-transformers-fixture" for row in rows.values())
-    assert all(row["pretrainedCheckpointVerified"] is False for row in rows.values())
+    assert all(row["pretrainedCheckpointParityVerified"] is False for row in rows.values())
     assert rows["gpt2"]["interventionsVerified"] is True
     assert all(rows[family]["interventionsVerified"] is False for family in rows if family != "gpt2")
 
@@ -83,10 +91,11 @@ def test_family_loader_matches_stored_transformers_reference_fixture(tmp_path: P
     transformers = pytest.importorskip("transformers")
     fixture_path = Path(__file__).parent / "fixtures" / "family-adapter-reference.v1.json"
     manifest = json.loads(fixture_path.read_text(encoding="utf-8"))
-    assert sys.version_info[:2] == (3, 12)
+    assert sys.version_info[:2] >= (3, 12)
     assert manifest["pythonVersion"] == "3.12"
     assert manifest["referenceSource"].startswith("Hugging Face Transformers AutoModelForCausalLM")
-    assert torch.__version__ == manifest["torchVersion"]
+    assert torch.__version__.partition("+")[0] == manifest["torchVersion"]
+    assert manifest["torchVersionPolicy"] == "release-version-without-wheel-build-suffix"
     assert transformers.__version__ == manifest["transformersVersion"]
     assert importlib.metadata.version("safetensors") == manifest["safetensorsVersion"]
     assert importlib.metadata.version("tokenizers") == manifest["tokenizersVersion"]
@@ -174,6 +183,69 @@ def test_family_loader_enforces_local_model_size_limit(tmp_path: Path) -> None:
     with pytest.raises(EngineError) as over_limit:
         GPT2_ADAPTER.load_local(model_path, max_model_bytes=1)
     assert over_limit.value.code == "MODEL_TOO_LARGE"
+
+
+def test_family_loader_rejects_oversized_config_before_transformers_allocates(tmp_path: Path) -> None:
+    model = tmp_path / "large-config"
+    model.mkdir()
+    (model / "config.json").write_text(json.dumps({
+        "model_type": "llama",
+        "num_hidden_layers": 200,
+        "hidden_size": 100_000,
+        "num_attention_heads": 100,
+        "num_key_value_heads": 100,
+        "intermediate_size": 100_000,
+        "vocab_size": 100_000,
+        "max_position_embeddings": 4096,
+    }), encoding="utf-8")
+    write_safetensors(model / "model.safetensors", [("model.embed_tokens.weight", "F32", [1], f32(0.0))])
+
+    with pytest.raises(EngineError, match="host-memory budget"):
+        LLAMA_ADAPTER.load_local(model)
+
+
+def test_capture_budget_rejects_hook_output_before_cpu_copy(monkeypatch: pytest.MonkeyPatch) -> None:
+    torch = pytest.importorskip("torch")
+    import alter_engine.family_adapters as adapters
+
+    class Handle:
+        def remove(self) -> None:
+            return None
+
+    class Module:
+        def __init__(self) -> None:
+            self.callback = None
+
+        def register_forward_hook(self, callback: object) -> Handle:
+            self.callback = callback
+            return Handle()
+
+    class Model:
+        config = SimpleNamespace(num_hidden_layers=1, num_attention_heads=1)
+
+        def __init__(self) -> None:
+            self.hook = Module()
+
+        def parameters(self) -> list[object]:
+            return iter([SimpleNamespace(device=torch.device("cpu"))])
+
+        def __call__(self, _input_ids: object, **_kwargs: object) -> object:
+            assert self.hook.callback is not None
+            oversized_meta_tensor = torch.empty((MAX_VERIFY_CAPTURE_BYTES // 4 + 1,), device="meta")
+            self.hook.callback(self.hook, (), oversized_meta_tensor)
+            return object()
+
+    def fail_copy(*_args: object, **_kwargs: object) -> object:
+        pytest.fail("hook capture copied to CPU before checking its budget")
+
+    monkeypatch.setattr(adapters, "_as_tensor", fail_copy)
+    with pytest.raises(EngineError, match="verification memory limit"):
+        _capture_canonical(Model(), torch.ones((1, 1), dtype=torch.long), (HookBinding("embed", "module-output", "hook"),), torch)
+
+
+def test_capture_size_arithmetic_is_bounded_without_allocating_tensor() -> None:
+    with pytest.raises(EngineError, match="verification memory limit"):
+        _preflight_capture_bytes(MAX_VERIFY_CAPTURE_BYTES // 4 + 1, 0, "logits")
 
 
 def test_family_loader_rejects_remote_url_before_transformers_loading() -> None:

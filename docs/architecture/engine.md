@@ -21,6 +21,27 @@ Mixtral and Qwen2 MoE remain inspection-only; their routing and mixture-of-exper
 
 Safetensors inspection is broader than model execution: the parser validates headers, tensor shapes, dtypes, byte ranges, shard indexes, duplicate keys, and path boundaries before it reads requested tensor values. Before JSON parsing, it preflights every shard's 8-byte header prefix and enforces a 16 MiB per-header limit, a 32 MiB combined header limit, at most 128 shards, and at most 50,000 tensors. Model manifests report only architecture fields present in metadata. Tensor statistics are sampled deterministically when the requested tensor exceeds the sample budget.
 
+Tier 0 metadata inspection and the new stdio runner load shared runtime limits
+v1 for the 16 MiB per-header, 32 MiB aggregate-header, 1 MiB config/index
+JSON, and 120,000 ms operation bounds. The runner's serialized JSONL request
+cap is 256 KiB. Its deadline includes local preflight and file identity
+hashing, then passes only the remaining time into experiment execution. The
+synchronous reader and model loader cannot be interrupted mid-system-call, so
+they report timeout after the current call returns. The older standalone
+native CLI experiment budget remains 30 minutes. Browser worker messages use
+structured-clone Blob and typed-array data and have no serialized JSON request
+byte cap. Browser and native metadata shard/tensor limits remain separate at
+64/100,000 and 128/50,000 respectively.
+
+Family adapter loading reads config and Safetensors headers before model
+construction. It estimates resident bytes from validated architecture
+dimensions and tensor metadata, reserves room for two float32-equivalent
+parameter copies, and checks available host memory and the selected CUDA or
+MPS memory report before `from_pretrained`. The estimate is a conservative
+admission check, not a measured peak-memory guarantee. Hook verification checks
+projected float32 capture bytes before copying hook values to CPU and keeps a
+second check after conversion.
+
 ## Experiment flow
 
 1. Validate the request and local model against the selected budgets.
@@ -62,7 +83,7 @@ use completed rows only and are explicitly labeled exploratory.
 
 ## Resource boundaries
 
-Defaults from `DEFAULT_BUDGET`:
+Defaults from `DEFAULT_BUDGET` apply to the standalone native engine/CLI:
 
 | Limit | Default |
 | --- | ---: |
@@ -76,6 +97,10 @@ Defaults from `DEFAULT_BUDGET`:
 | Candidate components | 32 |
 | Operation duration | 30 minutes |
 | Concurrent experiments per native request | 1 |
+
+The JSON-lines runner clamps its operation to the shared 120-second maximum,
+including identity hashing and metadata preflight. It can honor a shorter
+request budget. It does not change the separate 30-minute CLI default.
 
 The CPU estimate is three times the total model-file size; CUDA checks reported free memory and MPS checks PyTorch's recommended process memory minus current MPS allocation. `maxGpuBytes` must be positive for either accelerator. These estimates are admission controls, not measurements of the process's actual peak resident memory. The engine does not promise that all allocations are captured by the estimate. A tiny local GPT-2 fixture completed on MPS on the current development host; CUDA was not tested by this work.
 
