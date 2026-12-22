@@ -26,6 +26,13 @@ level, seed, resample count, and input counts. Resampling is bounded to 100,000
 iterations. The default confidence level is 95% and the default seed is zero;
 callers should record their chosen values with the result.
 
+The resample ceiling bounds iteration count, not total work. The bootstrap
+samples every input observation on each iteration and sorts the resample
+statistics; the permutation helper likewise revisits every observation for
+each candidate head and iteration. Callers must bound input sizes and choose
+the resample count for their available CPU budget. These helpers do not
+provide a wall-clock guarantee.
+
 ### Template breakdown
 
 `template_breakdown(observations, head_id)` groups explicit records with
