@@ -9,7 +9,8 @@ Implemented the selection-aware research statistics helpers and reproducible run
 - `feat/research-stats` is pushed with implementation commit `9194131a699abdda182fb8e8cd0a01e39ba45b0e` and follow-up documentation commit `ffbe559`; no PR was opened.
 - `feat/run-receipts` is pushed with implementation commit `766903ab25725e6d5f1b99bfb89be9cb53abad09` and docs/handoff follow-ups; no PR was opened.
 - `feat/tier0-inspect-cli` remains local and unchanged at `origin/main` (`7bb05e3e5152445f950074b69b87f0d65864755e`).
-- No branches were merged and GitHub CI was not triggered.
+- Existing PR #9 remains draft/open at `d1f956d8242f3ffdde8c5c1f43415d2a1da0048d`; its current JS and native checks passed on run `50949885720`. PR #11 remains draft/open at `0ba92557594c5711e56e2e7ef815d8b49576ac51`; its current JS and native checks passed on run `50947898658`.
+- No branches were merged. No CI was triggered for the new statistics/receipt branches. The uncommitted #11 follow-up remains in `/tmp/alter-model-ir` and was not modified in this run.
 
 ## 3. Files changed by implementation
 
@@ -41,8 +42,8 @@ Statistics require caller-supplied independent groups or aligned permutation blo
 ## 8. Morning checklist
 
 1. Refresh `limitcheck` from a live provider payload and honor the tightest window before long work.
-2. Run the complete permitted workspace matrix on the exact PR #11 follow-up head, then push and wait for its full CI before calling it passing.
-3. Rebase PR #9 onto the updated #11 head, rerun the required matrix and CI, then merge in dependency order.
+2. Review and preserve the uncommitted PR #11 follow-up in `/tmp/alter-model-ir`; run the complete permitted matrix on its exact head, then push and wait for its full CI before calling it passing.
+3. After #11 is updated and merged, rebase PR #9 onto that exact head, rerun the required matrix and CI, then merge in dependency order.
 4. Add `maxShards` and `maxTensors` to the versioned contract after #11 lands; only then resume the Tier 0 CLI work.
 5. After the no-inference restriction lifts, rebase these isolated feature branches onto their dependencies, open draft PRs, and wait for exact-head CI before considering merge.
 6. After integration, generate one shared test-count file from that exact commit, point the Full Summary and handoffs to it, and regenerate/inspect the PDF. Do not combine results from separate commits as one run.
