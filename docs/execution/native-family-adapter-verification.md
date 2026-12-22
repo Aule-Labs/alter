@@ -51,7 +51,8 @@ Command:
 /tmp/alter-py-env/bin/python -m pytest -q tests/native
 ```
 
-Outcome: **123 passed**. Ruff passed for the changed native modules and tests;
+Outcome: **124 passed** on this host. The MPS fixture test is skipped on hosts
+without PyTorch MPS. Ruff passed for the changed native modules and tests;
 `git diff --check` was clean.
 
 ## MPS and MLX boundary

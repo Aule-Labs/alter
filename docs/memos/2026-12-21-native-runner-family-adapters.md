@@ -20,11 +20,14 @@
 
 ## Verification
 
-- `/tmp/alter-py-env/bin/python -m pytest -q tests/native` — **123 passed**.
+- `/tmp/alter-py-env/bin/python -m pytest -q tests/native` — **124 passed** on
+  this host (the actual MPS fixture test skips where PyTorch MPS is unavailable).
 - `/tmp/alter-py-env/bin/ruff check packages/engine/src/alter_engine/family_adapters.py packages/engine/src/alter_engine/runner.py packages/engine/src/alter_engine/experiments.py tests/native/test_family_adapters.py tests/native/test_runner.py tests/native/test_device_selection.py` — passed.
 - `git diff --check` — passed.
-- Ran an actual MPS path smoke test on a generated local tiny GPT-2 fixture;
-  it completed on `mps:0` with float32 parameters. This is synthetic fixture
+- `/tmp/alter-py-env/bin/python -m pip install --no-deps --no-build-isolation -e packages/engine` — editable package install passed. The installed `alter-engine-runner` entrypoint returned the expected versioned JSON error for a nonexistent local model path.
+- The native suite's `test_tiny_local_gpt2_executes_on_mps_when_available` ran
+  an actual MPS path smoke test on a generated local tiny GPT-2 fixture. It
+  completed on `mps:0` with float32 parameters. This is synthetic fixture
   evidence, not pretrained MPS verification.
 - Re-ran one seeded local Safetensors fixture per family. All five families
   passed; max logit and hook error were `0.0`, top-5 agreement was `1.0`.

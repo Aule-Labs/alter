@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from alter_engine.errors import EngineError
-from alter_engine.experiments import DEFAULT_BUDGET, _check_device_memory
+from alter_engine.experiments import (
+    DEFAULT_BUDGET,
+    _check_device_memory,
+    run_experiment,
+)
+from test_experiments import basic_spec, create_tiny_gpt2_with_tokenizer
 
 
 def _mock_mps_torch(*, available: bool = True, recommended_bytes: int = 10_000, allocated_bytes: int = 1_000) -> SimpleNamespace:
@@ -40,3 +46,22 @@ def test_mps_unavailable_and_unsupported_mlx_fail_explicitly() -> None:
 
 def test_cpu_path_does_not_require_accelerator_memory_api() -> None:
     _check_device_memory("cpu", 1, DEFAULT_BUDGET, SimpleNamespace())
+
+
+def test_tiny_local_gpt2_executes_on_mps_when_available(tmp_path: Path) -> None:
+    torch = pytest.importorskip("torch")
+    mps_backend = getattr(torch.backends, "mps", None)
+    if not mps_backend or not mps_backend.is_available():
+        pytest.skip("PyTorch MPS is unavailable on this host.")
+    pytest.importorskip("transformers")
+    model_path = tmp_path / "tiny-gpt2-mps"
+    create_tiny_gpt2_with_tokenizer(model_path)
+    spec = basic_spec("tiny-gpt2-mps")
+    spec["resourceBudget"]["maxGpuBytes"] = 4 * 1024**3
+    spec["evaluation"]["examples"] = [{"inputText": "hello", "targetText": "world"}]
+
+    result = run_experiment(spec, model_path=str(model_path), device_name="mps", include_runtime_metadata=True)
+
+    assert result["status"] == "completed"
+    assert result["runtime"]["actualDevices"] == ["mps:0"]
+    assert result["runtime"]["computeDtype"] == "float32"
