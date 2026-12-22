@@ -35,8 +35,10 @@ Equal shapes are compared directly. Recognized embedding and output-head
 tensors can have a changed vocabulary size on axis 0; Radar compares their
 common row prefix and records the number of added rows on each side. Other
 shape differences and missing tensors are reported without metric math.
-Integer, unknown, and unsupported dtypes are skipped with warnings. Inf or NaN
-values are also reported as skipped; they never produce non-finite JSON.
+Recognized but unsupported integer or floating-point dtypes are skipped with
+warnings. An unrecognized dtype name is a malformed header because its byte
+width cannot be validated. Inf or NaN values are also reported as skipped;
+they never produce non-finite JSON.
 
 Layer and component filters apply to validated headers before payload bytes
 are read. Canonical components cover embeddings, attention projections,

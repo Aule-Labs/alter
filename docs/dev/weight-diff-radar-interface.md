@@ -14,21 +14,31 @@ uses `conflict-radar-report.v1`. Both reports contain:
 - `sources` with named base/target (and modelA/modelB) entries. Each source
   records a redacted location, local/HTTP kind, config SHA-256 when present,
   header SHA-256 values, and shard count.
-- `noiseFloorPolicy` with any explicit override, the dtype defaults, the
-  selection rule, and the policy description. Each tensor metric records the
-  actual `noiseFloorUsed`, since a report may contain several dtypes.
+- `noiseFloorPolicy` with the selected report-level fallback `tau`, any
+  explicit override, dtype defaults, `selectionRule`, and policy description.
+  Without an override, report-level `tau` is the maximum listed default, while
+  each tensor records the actual dtype-based `noiseFloorUsed`.
 - `limitsApplied` with actual bytes read, peak decoded bytes, selected tensor
   count, and the active byte/tensor/header caps.
 - `summary`, `layerRollups`, `componentRollups`, optional `headSlices`,
   per-tensor `tensors`, and structured `warnings`.
+  Summary reports missing counts separately for base, target, modelA, and
+  modelB, with zeroes for sources not used by that operation.
 
 Tensor entries are keyed by exact tensor name and report shapes and one of
 `matched`, `vocabResized`, `shapeMismatch`, `missingInBase`, or
-`missingInTarget`, plus `skippedUnsupportedDtype` and
-`skippedNonFiniteValues`. Unsupported integer/unknown dtypes and decoded
-Inf/NaN values are represented as warnings and skipped statuses; they never
-abort unrelated tensors and must not yield non-finite JSON metrics. Metric
-fields are absent for skipped or incompatible pairs. A vocabulary resize is
+`missingInTarget` for Diff. Radar also distinguishes `missingInModelA`,
+`missingInModelB`, and `missingInBothCandidates`, and records all missing
+sources for each tensor as `missingSources: ('base' | 'modelA' | 'modelB')[]`.
+This preserves overlapping absences (for example, a name missing in both the
+base and modelA). Both reports can use
+`skippedUnsupportedDtype` and
+`skippedNonFiniteValues`. Recognized but unsupported Safetensors dtypes and
+decoded Inf/NaN values are represented as warnings and skipped statuses; they
+never abort unrelated tensors and must not yield non-finite JSON metrics.
+Unrecognized dtype names are rejected as malformed headers because their byte
+width cannot be validated. Metric fields are absent for skipped or
+incompatible pairs. A vocabulary resize is
 allowed only for a recognized embedding or output-head tensor whose only
 shape difference is axis 0; metrics use the common row prefix and record both
 added-row counts.
@@ -54,7 +64,10 @@ Canonical component names are `embed`, `attn_q`, `attn_k`, `attn_v`, `attn_o`,
 `other`. Layer rollups use `layerIndex`; component rollups use the compound
 key `(layerIndex, component)` so the heatmap cannot hide layer boundaries.
 Global embedding, norm, and output-head tensors use `layerIndex: null`, not a
-fabricated layer 0. Unknown names safely map to `other`.
+fabricated layer 0. Rollups recompute metrics from accumulated element counts,
+squared norms, dot products, absolute deltas, and active/conflict counts;
+they do not take unweighted averages of per-tensor metrics. Unknown names
+safely map to `other`.
 
 Conflict labels are explicitly heuristic weight-geometry labels. Apply in this
 order: `dormant` if both deltas have no element above tau; `single_sided` if
