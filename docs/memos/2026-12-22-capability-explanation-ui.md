@@ -18,11 +18,12 @@ Earlier presentation edits in the same branch also remove the visible native fil
 - `npm run build` — passed for shared, SDK, WebGPU, web, and MCP. TypeScript and Vite emitted no warnings.
 - `npm run lint` — passed; no warnings.
 - `env PATH=/tmp/alter-py-env/bin:$PATH ALTER_PYTHON=/tmp/alter-py-env/bin/python npm test` — 149/149 passed: contracts/research 33/33, native CLI 5/5, WebGPU 89/89, web guide 3/3, MCP 19/19.
-- Local Playwright + axe matrix — 12/12 route/viewport cases passed across Landing and Workbench at 320, 375, 768, 1024, 1280, and 1920 px. WCAG 2.0/2.1 A/AA had zero violations; no horizontal overflow, clipped controls, or page errors. Both hidden Workbench file inputs were checked. DPR 2 selected the desktop/mobile 2× landing image sources.
+- `ALTER_SKIP_RUNTIME_PROBE=1 npm run test:browser -w @alter/web` — 12/12 route/viewport cases passed across Landing and Workbench at 320, 375, 768, 1024, 1280, and 1920 px. WCAG 2.0/2.1 A/AA had zero violations; no horizontal overflow, clipped controls, or page errors. This skips the fixed GPU probe. A separate Playwright assertion checked both hidden Workbench file inputs. DPR 2 selected the desktop/mobile 2× landing image sources.
+- `npm test -w @alter/web` after adding the safe probe skip — 3/3 passed.
 - Screenshots: `/Users/rangan/AIOS/alter/screenshots/after/landing-375.png`, `landing-1280.png`, `workbench-375.png`, and `workbench-1280.png`. Desktop and mobile captures were visually inspected.
 - `git diff --check` — passed.
 
-No model, bundled fixture action, or benchmark was run. The existing repository browser script activates a fixed WebGPU probe, so the 12-case presentation matrix used a separate Playwright run that did not click that control. One initial build caught two missing closing `div` tags in `Landing.tsx`; fixed before the passing build. One initial browser harness assertion assumed a single file input; it was corrected to inspect both actual hidden inputs and the complete matrix then passed.
+No model, bundled fixture action, or benchmark was run. The browser script now supports `ALTER_SKIP_RUNTIME_PROBE=1`, so the full layout/accessibility matrix can run without the fixed WebGPU probe. One initial build caught two missing closing `div` tags in `Landing.tsx`; fixed before the passing build. One initial browser harness assertion assumed a single file input; it was corrected to inspect both actual hidden inputs and the complete matrix then passed.
 
 ## Limitations and next action
 

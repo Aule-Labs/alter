@@ -132,32 +132,36 @@ try {
     throw new Error("The bundled fixture action is not visible in the empty Workbench.");
   }
 
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await page.getByRole("button", { name: "Enable browser testing" }).click();
-  await page.locator(".runtime-panel").getByText("Adapter probe time").waitFor({ timeout: 6_000 });
-  const sourceTagged = await page.locator(".runtime-panel .runtime-source").count();
-  if (sourceTagged < 3) throw new Error("The runtime report did not render source tags for device values.");
-  await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze().then((result) => {
-    if (result.violations.length > 0) throw new Error(`Runtime report introduced ${result.violations.length} axe violation(s).`);
-  });
+  let benchmarkStatus = "skipped";
+  let availability = "not probed";
+  if (process.env.ALTER_SKIP_RUNTIME_PROBE !== "1") {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.getByRole("button", { name: "Enable browser testing" }).click();
+    await page.locator(".runtime-panel").getByText("Adapter probe time").waitFor({ timeout: 6_000 });
+    const sourceTagged = await page.locator(".runtime-panel .runtime-source").count();
+    if (sourceTagged < 3) throw new Error("The runtime report did not render source tags for device values.");
+    await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze().then((result) => {
+      if (result.violations.length > 0) throw new Error(`Runtime report introduced ${result.violations.length} axe violation(s).`);
+    });
+    const runtimeSummary = await page.locator(".runtime-panel .runtime-metrics").innerText();
+    const benchmarkSummary = await page.locator(".runtime-panel .runtime-benchmark").innerText();
+    availability = runtimeSummary.includes("Available") ? "available" : runtimeSummary.includes("Unavailable") ? "unavailable" : "unknown";
+    const lowerBenchmarkSummary = benchmarkSummary.toLowerCase();
+    benchmarkStatus = lowerBenchmarkSummary.startsWith("fixed webgpu benchmark timed_out") || lowerBenchmarkSummary.startsWith("fixed webgpu benchmark unavailable")
+      ? "unavailable"
+      : lowerBenchmarkSummary.includes("cached for this browser session")
+        ? "cached"
+        : lowerBenchmarkSummary.includes("measured in this browser session")
+          ? "measured"
+          : "unknown";
+    if (benchmarkStatus !== "unavailable" && (!benchmarkSummary.includes("GFLOP/s") || !benchmarkSummary.includes("tokens/s"))) {
+      throw new Error("The completed benchmark did not show both matmul GFLOP/s and prefill tokens/s.");
+    }
+  }
   if (errors.length > 0) throw new Error(`Page errors: ${errors.join("; ")}`);
   if (externalRequests.length > 0) throw new Error(`Unexpected external requests: ${externalRequests.join(", ")}`);
-  const runtimeSummary = await page.locator(".runtime-panel .runtime-metrics").innerText();
-  const benchmarkSummary = await page.locator(".runtime-panel .runtime-benchmark").innerText();
-  const availability = runtimeSummary.includes("Available") ? "available" : runtimeSummary.includes("Unavailable") ? "unavailable" : "unknown";
-  const lowerBenchmarkSummary = benchmarkSummary.toLowerCase();
-  const benchmarkStatus = lowerBenchmarkSummary.startsWith("fixed webgpu benchmark timed_out") || lowerBenchmarkSummary.startsWith("fixed webgpu benchmark unavailable")
-    ? "unavailable"
-    : lowerBenchmarkSummary.includes("cached for this browser session")
-      ? "cached"
-      : lowerBenchmarkSummary.includes("measured in this browser session")
-        ? "measured"
-        : "unknown";
-  if (benchmarkStatus !== "unavailable" && (!benchmarkSummary.includes("GFLOP/s") || !benchmarkSummary.includes("tokens/s"))) {
-    throw new Error("The completed benchmark did not show both matmul GFLOP/s and prefill tokens/s.");
-  }
   const caseCount = routes.length * widths.length * schemes.length;
-  console.log("PASS: " + routes.length + " routes (" + routes.map((route) => route.name).join(", ") + "), " + caseCount + " route/viewport/scheme cases at " + widths.join(", ") + "px in " + schemes.join(" and ") + " mode; axe WCAG 2.0/2.1 A/AA passed with no horizontal overflow, clipped controls, page errors, or external requests. Native file input is visually hidden and the bundled fixture action is present. Runtime source tags rendered; browser reports WebGPU " + availability + "; fixed matmul/prefill probe " + benchmarkStatus + ". Browser " + browser.version() + ". " + (schemes.includes("dark") ? "Dark scheme is supported." : "Dark mode is not implemented by the current Workbench styles."));
+  console.log("PASS: " + routes.length + " routes (" + routes.map((route) => route.name).join(", ") + "), " + caseCount + " route/viewport/scheme cases at " + widths.join(", ") + "px in " + schemes.join(" and ") + " mode; axe WCAG 2.0/2.1 A/AA passed with no horizontal overflow, clipped controls, page errors, or external requests. Native file input is visually hidden and the bundled fixture action is present. Runtime source tags " + (benchmarkStatus === "skipped" ? "were not probed" : "rendered; browser reports WebGPU " + availability + "; fixed matmul/prefill probe " + benchmarkStatus) + ". Browser " + browser.version() + ". " + (schemes.includes("dark") ? "Dark scheme is supported." : "Dark mode is not implemented by the current Workbench styles."));
 } finally {
   await browser?.close();
   if (server && !server.killed) server.kill("SIGTERM");
