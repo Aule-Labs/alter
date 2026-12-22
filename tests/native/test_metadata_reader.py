@@ -79,6 +79,27 @@ def test_metadata_reader_shared_limits_are_hard_ceilings(tmp_path: Path) -> None
             inspect_remote_model_metadata("https://example.test/model/config.json", opener=should_not_open, **kwargs)
 
 
+def test_default_remote_reader_validates_all_numeric_limits_before_spawning(monkeypatch: pytest.MonkeyPatch) -> None:
+    limits = load_runtime_limits()
+
+    def should_not_spawn(*_args: object, **_kwargs: object) -> subprocess.Popen[bytes]:
+        pytest.fail("invalid limits must be rejected before starting a worker")
+
+    monkeypatch.setattr(metadata_reader.subprocess, "Popen", should_not_spawn)
+    invalid_cases = (
+        {"max_shards": 0},
+        {"max_tensors": False},
+        {"max_header_bytes": limits["maxHeaderBytes"] + 1},
+        {"max_total_header_bytes": limits["maxTotalHeaderBytes"] + 1},
+        {"max_config_bytes": limits["maxConfigJsonBytes"] + 1},
+        {"max_operation_ms": limits["maxOperationMs"] + 1},
+    )
+    for override in invalid_cases:
+        with pytest.raises(EngineError) as error:
+            inspect_remote_model_metadata("https://example.test/model/config.json", **override)
+        assert error.value.code == "INVALID_REQUEST"
+
+
 def test_metadata_report_counts_dtypes_and_reports_grouped_query_attention(tmp_path: Path) -> None:
     model = create_model(tmp_path / "model")
     report = inspect_model_metadata(model)

@@ -639,14 +639,19 @@ def inspect_remote_model_metadata(
             max_operation_ms=max_operation_ms,
         )
 
+    if any(type(value) is not int or value <= 0 for value in (max_shards, max_tensors)):
+        raise EngineError("INVALID_REQUEST", "Metadata shard and tensor limits must be positive integers.")
+    bounded_header_bytes = _shared_limit(max_header_bytes, "maxHeaderBytes", "max_header_bytes")
+    bounded_total_header_bytes = _shared_limit(max_total_header_bytes, "maxTotalHeaderBytes", "max_total_header_bytes")
+    bounded_config_bytes = _shared_limit(max_config_bytes, "maxConfigJsonBytes", "max_config_bytes")
     bounded_operation_ms = _shared_limit(max_operation_ms, "maxOperationMs", "max_operation_ms")
     return _run_remote_reader_process(
         config_url,
         base_url=base_url,
         max_shards=max_shards,
         max_tensors=max_tensors,
-        max_header_bytes=max_header_bytes,
-        max_total_header_bytes=max_total_header_bytes,
-        max_config_bytes=max_config_bytes,
+        max_header_bytes=bounded_header_bytes,
+        max_total_header_bytes=bounded_total_header_bytes,
+        max_config_bytes=bounded_config_bytes,
         max_operation_ms=bounded_operation_ms,
     )

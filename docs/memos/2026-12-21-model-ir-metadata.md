@@ -68,7 +68,8 @@ preempted mid-operation; if they finish late, inspection returns
 `OPERATION_TIMEOUT`. Shared v1 header,
 aggregate-header, config/index, and operation limits are hard ceilings across
 metadata-reader options and the direct browser Safetensors-header API; callers
-can lower them.
+can lower them. The default Python wrapper validates every public numeric
+limit in the parent before it creates the worker.
 
 The browser retains no more than a requested Range interval and cancels as
 soon as an oversized stream chunk is observed. Fetch may deliver one
@@ -78,10 +79,10 @@ delivery but cannot preempt that already-delivered allocation.
 Follow-up verification:
 
 - `./node_modules/.bin/vitest run --root . tests/browser/metadata-reader.test.ts tests/browser/safetensors.test.ts` — 26/26 passed, including oversized range cancellation, mismatched range cancellation, shared-ceiling overrides, and timeout on late digest completion.
-- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest -q tests/native/test_metadata_reader.py` — 17/17 passed, including shared-ceiling overrides, slow-drip deadline enforcement, timeout on late report finalization, successful default-worker ranges, and slow-header child termination/reaping.
+- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest -q tests/native/test_metadata_reader.py` — 18/18 passed, including shared-ceiling overrides, pre-spawn numeric validation, slow-drip deadline enforcement, timeout on late report finalization, successful default-worker ranges, and slow-header child termination/reaping.
 - `npm run build` — all workspaces passed without TypeScript/Vite warnings.
 - `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src npm test` — 102/102 JavaScript and Node tests passed across contracts/research, CLI, WebGPU, web guide, and MCP.
-- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest -q tests/native` — 126/126 passed.
+- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest -q tests/native` — 127/127 passed.
 - Targeted Ruff, `npm run lint`, and `git diff --check` — passed.
 - Engine wheel built successfully; the wheel contains `metadata_reader.py`, `metadata_worker.py`, and the packaged shared runtime-limits JSON.
 
