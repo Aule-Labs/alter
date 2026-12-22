@@ -34,9 +34,10 @@ GPT-NeoX/Pythia.
 
 Before Transformers allocates local family weights, the adapter estimates
 construction bytes from validated config dimensions and Safetensors headers,
-then compares that estimate with measured available host RAM. It prefers
-`psutil.virtual_memory().available` and falls back to the Unix `sysconf`
-available-page count. If neither source returns a valid measurement, loading
+then compares that estimate with measured available host RAM. It uses the
+Unix `sysconf` available-page count first, then falls back to
+`psutil.virtual_memory().available`. The native extra includes psutil for
+platforms where `sysconf` cannot report available pages. If neither source returns a valid measurement, loading
 fails with `MEMORY_BUDGET_EXCEEDED`; the 32 GiB adapter ceiling is only an
 upper policy bound and never stands in for measured RAM. This check is an
 admission estimate, not a measured peak-memory guarantee.
@@ -110,23 +111,25 @@ python -m pip install -c packages/engine/requirements-verification.txt -e "packa
 /tmp/alter-cpu-verification/bin/python -m pytest -q tests/native
 ```
 
-The memory preflight prefers psutil's available-memory report and uses
-`sysconf` only when psutil is unavailable or invalid. If both probes fail, it
-returns unknown and the adapter rejects loading with
-`MEMORY_BUDGET_EXCEEDED`; it does not substitute the 32 GiB policy ceiling for
-a measurement. Unit tests cover both unavailable probes and a measured 1 GiB
-host budget rejecting an estimate of 2 GiB.
+The memory preflight uses `sysconf` first and psutil's available-memory report
+as a fallback. If both probes fail, it returns unknown and the adapter rejects
+loading with `MEMORY_BUDGET_EXCEEDED`; it does not substitute the 32 GiB policy
+ceiling for a measurement. Unit tests cover both unavailable probes, sysconf
+priority, and a measured 1 GiB host budget rejecting an estimate of 2 GiB.
+Verification pins psutil 7.2.2; the native extra accepts psutil >=5.9.8,<8.
 
-Outcome after this fix: **163 passed** in
+Outcome after this fix: **164 passed** in
 `/tmp/alter-cpu-verification/bin/python -m pytest -q tests/native`. The
-family-specific suite passed **23/23**; Ruff and `git diff --check` passed.
-CI for the host-memory fix is pending. Earlier CI run `50947007172` passed
-before this fail-closed update.
+family-specific suite passed **24/24**; Ruff and `git diff --check` passed.
+The native extra and verification constraint installed psutil 7.2.2, and its
+real `virtual_memory().available` probe returned a valid measurement on this
+macOS host. CI for the host-memory fix is pending. Earlier CI run
+`50947007172` passed before this fail-closed update.
 
 The same CPU-index install sequence was also run in a fresh local Python 3.12
 environment at `/tmp/alter-cpu-verification`. It installed Torch `2.16.0` with
 `torch.version.cuda is None`; the seven regenerated golden family fixture
-hashes and parities passed (`test_family_adapters.py`: **23 passed**) after
+hashes and parities passed (`test_family_adapters.py`: **24 passed**) after
 switching from RNG initialization to the deterministic integer formula. CI
 run `50945839084` showed that CPU-only wheel selection by itself did not make
 RNG-based serialized weights portable across CPU architectures. The new

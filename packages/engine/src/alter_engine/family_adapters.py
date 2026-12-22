@@ -286,10 +286,10 @@ def _sysconf_available_bytes() -> int | None:
 def _available_host_bytes() -> int | None:
     """Return measured available RAM, or None when the host cannot report it."""
 
-    psutil_bytes = _psutil_available_bytes()
-    if psutil_bytes is not None:
-        return psutil_bytes
-    return _sysconf_available_bytes()
+    sysconf_bytes = _sysconf_available_bytes()
+    if sysconf_bytes is not None:
+        return sysconf_bytes
+    return _psutil_available_bytes()
 
 
 def _check_adapter_memory(estimated_bytes: int, device_name: str, torch: Any) -> None:

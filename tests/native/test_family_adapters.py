@@ -273,10 +273,10 @@ def test_adapter_memory_preflight_uses_measured_psutil_available_ram(monkeypatch
     psutil_stub = SimpleNamespace(virtual_memory=lambda: SimpleNamespace(available=available))
     monkeypatch.setitem(sys.modules, "psutil", psutil_stub)
 
-    def unused_sysconf(_name: str) -> int:
-        pytest.fail("sysconf should not override an available psutil measurement")
+    def unavailable_sysconf(_name: str) -> int:
+        raise OSError("sysconf is unavailable")
 
-    monkeypatch.setattr(adapters.os, "sysconf", unused_sysconf, raising=False)
+    monkeypatch.setattr(adapters.os, "sysconf", unavailable_sysconf, raising=False)
     assert adapters._available_host_bytes() == available
 
     with pytest.raises(EngineError) as low_memory:
@@ -286,6 +286,17 @@ def test_adapter_memory_preflight_uses_measured_psutil_available_ram(monkeypatch
         "estimatedBytes": 2 * 1024**3,
         "availableCpuBytes": available,
     }
+
+
+def test_adapter_memory_preflight_prefers_valid_sysconf_measurement(monkeypatch: pytest.MonkeyPatch) -> None:
+    import alter_engine.family_adapters as adapters
+
+    psutil_stub = SimpleNamespace(virtual_memory=lambda: SimpleNamespace(available=8 * 1024**3))
+    monkeypatch.setitem(sys.modules, "psutil", psutil_stub)
+    values = {"SC_AVPHYS_PAGES": 4, "SC_PAGE_SIZE": 4096}
+    monkeypatch.setattr(adapters.os, "sysconf", lambda name: values[name], raising=False)
+
+    assert adapters._available_host_bytes() == 16_384
 
 
 def test_capture_budget_rejects_hook_output_before_cpu_copy(monkeypatch: pytest.MonkeyPatch) -> None:

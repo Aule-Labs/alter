@@ -17,6 +17,7 @@ native = [
   "torch>=2.4",
   "transformers>=4.45,<5",
   "safetensors>=0.4",
+  "psutil>=5.9.8,<8",
 ]
 test = ["pytest>=8", "ruff>=0.14.7"]
 
