@@ -10,7 +10,7 @@
   "scripts": {
     "build": "npm run build -w @alter/shared && npm run build -w @alter/sdk && npm run build -w @alter/webgpu && npm run build -w @alter/web && npm run build -w @alter/mcp",
     "lint": "oxlint apps packages services tests",
-    "test": "node --test tests/contracts/contracts.test.mjs tests/research/research.test.mjs && npm test --workspaces --if-present"
+    "test": "node --test tests/contracts/contracts.test.mjs tests/contracts/run-receipts.test.mjs tests/research/research.test.mjs && npm test --workspaces --if-present"
   },
   "devDependencies": {
     "oxlint": "^1.98.0",

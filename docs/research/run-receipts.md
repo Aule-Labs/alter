@@ -67,6 +67,11 @@ finished; those files intentionally are not referenced by local paths in the
 receipt. `model.source` must be a stable non-path label or URI; absolute POSIX
 or Windows paths and `file:` URIs are rejected.
 
+In the JSON Schema, `results.values` and `results.file` are declared on the
+`results` object itself because `additionalProperties` only sees properties
+declared in the same schema object. Its `oneOf` branches enforce that callers
+provide exactly one result representation.
+
 `model.model_spec` is an optional JSON object. This branch does not import the
 unmerged ModelSpec contract, so it preserves the supplied snapshot without
 claiming that its nested fields match a specific ModelSpec version. Reconcile
@@ -93,11 +98,24 @@ resource-load result are listed below.
 
 On branch `feat/run-receipts`, the targeted test builds a receipt from small
 synthetic files and compares it to the checked-in writer-generated fixture.
-No model was loaded or inference run.
+No model was loaded or inference run in the receipt-specific Python tests.
 
 - `PYTHONPATH=packages/engine/src /tmp/alter-py-env/bin/python -m pytest -q tests/native/test_run_receipts.py` — **11 passed** (Python 3.12.16).
+- `npm exec --yes --package=node@24 -- node --test tests/contracts/run-receipts.test.mjs` — **3 passed** with Node 24.24.0. Ajv Draft 2020-12 validates the checked-in fixture and rejects unknown versions, missing fields, untagged device values, and both result forms at once.
+- `PATH=/tmp/alter-py-env/bin:$PATH npm exec --yes --package=node@24 -- npm test` — **114 passed**, exit 0 (22 root contract/research tests, 4 CLI tests, 67 WebGPU tests, 2 web tests, 19 MCP tests). No pretrained checkpoint or physical GPU was used; the browser suite computes against its deterministic synthetic Dense fixture with a mocked GPU and uses a mocked device for the benchmark tests. These are mock/synthetic test paths, not measurements on a real device.
+- `PATH=/tmp/alter-py-env/bin:$PATH npm exec --yes --package=node@24 -- npm run build` — passed all five workspace builds without TypeScript or Vite warnings.
+- `PATH=/tmp/alter-py-env/bin:$PATH npm exec --yes --package=node@24 -- npm run lint` — exit 0; Oxlint reported one unused import warning in unrelated `tests/browser/device-benchmark.test.ts:4:30` (`GPUBufferLike`), which this branch does not edit.
 - `/tmp/alter-py-env/bin/ruff check packages/engine/src/alter_engine/run_receipts.py tests/native/test_run_receipts.py` — passed.
 - `/tmp/alter-py-env/bin/ruff format --check packages/engine/src/alter_engine/run_receipts.py tests/native/test_run_receipts.py` — passed; both files already formatted.
 - `/tmp/alter-py-env/bin/python -m json.tool packages/engine/src/alter_engine/run-receipt.v1.schema.json` and the same command for `tests/native/fixtures/run-receipt.v1.json` — both JSON documents parsed successfully. The initial attempt used `python`, which is not available as a shell alias here (exit 127); rerunning with the Python 3.12 environment succeeded.
 - `git diff --check` — passed.
-- From implementation commit `6ba6180bc70db7b119bdd7aae814251f759bb4ef`, `mkdir -p /tmp/alter-run-receipts-wheel-commit-6ba6180 && /tmp/alter-py-env/bin/python -m pip wheel --no-deps --no-build-isolation --wheel-dir /tmp/alter-run-receipts-wheel-commit-6ba6180 packages/engine` — built `alter_engine-0.1.0-py3-none-any.whl`, SHA-256 `ca7397ba78f167f6dd42a644aa76ae11077096bca6a29237de3b801a6a074d70`. Zip inspection found both `alter_engine/run_receipts.py` and `alter_engine/run-receipt.v1.schema.json`; `load_run_receipt_schema()` loaded the schema successfully from the wheel through `importlib.resources`.
+- On the current schema revision, `mkdir -p /tmp/alter-run-receipts-wheel-ajv-20261222 && /tmp/alter-py-env/bin/python -m pip wheel --no-deps --no-build-isolation --wheel-dir /tmp/alter-run-receipts-wheel-ajv-20261222 packages/engine` — built `alter_engine-0.1.0-py3-none-any.whl`, SHA-256 `49ac3a9b3430529ff1654d640975299ccd3ccbb664b4cabfad12676c0af38233`. Zip inspection found both `alter_engine/run_receipts.py` and `alter_engine/run-receipt.v1.schema.json`; `load_run_receipt_schema()` loaded the results schema successfully from the wheel through `importlib.resources`.
+
+The full workspace `npm test` command above was run once before the coordinator
+identified that `tests/browser/dense-safetensors.test.ts` performs forward
+computations on a deterministic synthetic Dense fixture. It therefore crosses
+the overnight no-inference boundary despite using a mocked GPU; it is recorded
+for transparency and is not the Item C acceptance gate. Do not rerun the full
+workspace suite during this run. Item C acceptance uses the receipt-only Ajv
+and Python tests, wheel check, build, and lint above. No real checkpoint was
+loaded and no physical benchmark was run.
