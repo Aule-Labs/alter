@@ -15,7 +15,9 @@ uses `conflict-radar-report.v1`. Both reports contain:
   records a redacted location, local/HTTP kind, config SHA-256 when present,
   header SHA-256 values, and shard count.
 - `noiseFloorPolicy` with the selected absolute `tau`, dtype defaults, and the
-  policy description.
+- `noiseFloorPolicy` with any explicit override, the dtype defaults, the
+  selection rule, and the policy description. Each tensor metric records the
+  actual `noiseFloorUsed`, since a report may contain several dtypes.
 - `limitsApplied` with actual bytes read, peak decoded bytes, selected tensor
   count, and the active byte/tensor/header caps.
 - `summary`, `layerRollups`, `componentRollups`, optional `headSlices`,
@@ -23,23 +25,36 @@ uses `conflict-radar-report.v1`. Both reports contain:
 
 Tensor entries are keyed by exact tensor name and report shapes and one of
 `matched`, `vocabResized`, `shapeMismatch`, `missingInBase`, or
-`missingInTarget`. Unsupported integer/unknown dtypes are represented as a
-warning and a skipped status; they never abort unrelated tensors. Metric
+`missingInTarget`, plus `skippedUnsupportedDtype` and
+`skippedNonFiniteValues`. Unsupported integer/unknown dtypes and decoded
+Inf/NaN values are represented as warnings and skipped statuses; they never
+abort unrelated tensors and must not yield non-finite JSON metrics. Metric
 fields are absent for skipped or incompatible pairs. A vocabulary resize is
 allowed only for a recognized embedding or output-head tensor whose only
 shape difference is axis 0; metrics use the common row prefix and record both
 added-row counts.
 
-All metric fields are finite JSON numbers. The 2-way metrics are base/target/
-delta L2, relative L2 delta, cosine similarity, max and mean absolute delta,
-and changed fraction at the declared `tau`. The 3-way metrics are A/B delta
-L2, relative A/B delta, delta cosine, sign-conflict rate, active-overlap
-fraction, and magnitude ratio. A report never includes raw tensor values.
+Every present metric is a finite JSON number; mathematically undefined cosine
+or sign-conflict values are `null`, with a warning, never NaN/Infinity. The
+2-way metrics are base/target/delta L2, relative L2 delta, cosine similarity,
+max and mean absolute delta, and changed fraction at the per-tensor
+`noiseFloorUsed`. The 3-way metrics are A/B delta L2, relative A/B delta,
+delta cosine, sign-conflict rate, active-overlap fraction, and magnitude
+ratio. Cosine is `null` if either compared vector has zero norm; sign-conflict
+rate is `null` if there are no elements above tau in both deltas. A report
+never includes raw tensor values.
+
+The default absolute noise floors are F32 `1e-6`, F16 `1e-3`, and BF16 `1e-2`.
+Without a user override, use the largest default for the supported dtypes in
+that pair (or trio). A finite positive `--noise-floor` overrides all defaults
+for the run. These floors are explicit numerical comparison policies, not
+measured errors or evidence that a weight change is behaviorally meaningful.
 
 Canonical component names are `embed`, `attn_q`, `attn_k`, `attn_v`, `attn_o`,
 `attn_qkv`, `mlp_gate`, `mlp_up`, `mlp_down`, `mlp`, `norm`, `lm_head`, and
-`other`. Rollups use `layerIndex` and `component`. Unknown names safely map to
-`other`.
+`other`. Layer rollups use `layerIndex`; component rollups use the compound
+key `(layerIndex, component)` so the heatmap cannot hide layer boundaries.
+Unknown names safely map to `other`.
 
 Conflict labels are explicitly heuristic weight-geometry labels. Apply in this
 order: `dormant` if both deltas have no element above tau; `single_sided` if
@@ -61,8 +76,9 @@ ranges, and explicitly required config/index JSON. It must not fetch
 unselected tensor payloads. `index.json` shard paths reject traversal.
 
 The Node CLI exposes `alter diff` and `alter radar`, with plain-text and JSON
-output, `--out`, self-contained `--html`, layer/component/name filters,
-optional `--heads`, `--noise-floor`, and an explicit remote-byte cap. Exit
+output, `--out`, self-contained `--html`, `--layers`, `--component`, repeated
+`--tensor-pattern` glob or `--tensor-regex` filters, optional `--heads`,
+`--noise-floor`, `--max-working-memory-bytes`, and `--max-remote-bytes`. Exit
 codes are 0 success, 2 invalid input/shape mismatch request, 3 resource limit,
 and 4 network/fetch failure. It never downloads a complete remote checkpoint.
 
