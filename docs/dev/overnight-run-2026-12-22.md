@@ -7,7 +7,7 @@ Implemented the selection-aware research statistics helpers and reproducible run
 ## 2. Branches and pull requests
 
 - `feat/research-stats` is pushed at `9194131a699abdda182fb8e8cd0a01e39ba45b0e`. No PR was opened.
-- `feat/run-receipts` contains receipt implementation commits `6ba6180`, `94e07bc`, `4ec79e3`, and `766903a`; this handoff is the next documentation commit. No PR was opened.
+- `feat/run-receipts` is pushed at `73218898575d1cb7b10157d8ce3bba7579c2df0b`, with implementation head `766903ab25725e6d5f1b99bfb89be9cb53abad09` as its parent. No PR was opened.
 - `feat/tier0-inspect-cli` remains local and unchanged at `origin/main` (`7bb05e3e5152445f950074b69b87f0d65864755e`).
 - No branches were merged and GitHub CI was not triggered.
 
@@ -26,11 +26,13 @@ Implemented the selection-aware research statistics helpers and reproducible run
 
 ## 5. Deployment status
 
-There are no website changes in these branches, so there is no applicable preview or production deployment. Only `feat/research-stats` has been pushed so far; the receipt branch is to be pushed after this handoff commit. No PR, merge, package publication, or deploy has occurred. The existing crawler deployment is unchanged.
+There are no website changes in these branches, so there is no applicable preview or production deployment. Both `feat/research-stats` and `feat/run-receipts` are pushed. No PR, merge, package publication, or deploy has occurred. The existing crawler deployment is unchanged.
 
 ## 6. Blockers and deferred work
 
-The current mainline runtime-limit contract omits `maxShards` and `maxTensors`. The relevant reader/constants overlap PR #9/#11-owned files, so the CLI branch was left untouched. Do not hard-code substitute limits. Add these caps through the versioned contract after the #11 dependency lands, then implement and test `alter inspect`. Figure provenance remains deferred. Research 001 does not expose prompt-level outcomes, so the new helpers do not manufacture them or claim a corrected Head 10 result.
+The current mainline runtime-limit contract omits `maxShards` and `maxTensors`. The relevant reader/constants overlap PR #9/#11-owned files, so the CLI branch was left untouched. Do not hard-code substitute limits. Add these caps through the versioned contract after the #11 dependency lands, then implement and test `alter inspect`. Figure provenance remains deferred. Research 001 does not expose prompt-level outcomes, so the new helpers do not manufacture them or claim a corrected Head 10 result. The already deployed Landing and `llms.txt` still need the visible Head 10 “selected from 12 candidates” qualifier; that site copy was outside this no-site-change run.
+
+No unified test-count file or regenerated Full Summary PDF was produced: the A and C evidence belongs to separate unmerged commits, and no integrated commit exists to support a single consolidated count. Keep the counts above tied to their exact commits; regenerate the shared count file and PDF after integration.
 
 ## 7. Assumptions and support boundaries
 
@@ -42,6 +44,6 @@ Statistics require caller-supplied independent groups or aligned permutation blo
 2. Run the complete permitted workspace matrix on the exact PR #11 follow-up head, then push and wait for its full CI before calling it passing.
 3. Rebase PR #9 onto the updated #11 head, rerun the required matrix and CI, then merge in dependency order.
 4. Add `maxShards` and `maxTensors` to the versioned contract after #11 lands; only then resume the Tier 0 CLI work.
-5. Rebase these isolated feature branches onto their dependencies, open draft PRs, and wait for exact-head CI before considering merge.
-6. Reconcile any shared test-count summary from evidence attached to one exact commit; do not combine results from different commits as one run.
+5. After the no-inference restriction lifts, rebase these isolated feature branches onto their dependencies, open draft PRs, and wait for exact-head CI before considering merge.
+6. After integration, generate one shared test-count file from that exact commit, point the Full Summary and handoffs to it, and regenerate/inspect the PDF. Do not combine results from separate commits as one run.
 7. Revisit figure provenance only after A/B/C gates pass. Run preview and production route/robots/`llms.txt`/Playwright/axe checks only when an authorized site change is actually deployed.
