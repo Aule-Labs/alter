@@ -14,7 +14,6 @@ uses `conflict-radar-report.v1`. Both reports contain:
 - `sources` with named base/target (and modelA/modelB) entries. Each source
   records a redacted location, local/HTTP kind, config SHA-256 when present,
   header SHA-256 values, and shard count.
-- `noiseFloorPolicy` with the selected absolute `tau`, dtype defaults, and the
 - `noiseFloorPolicy` with any explicit override, the dtype defaults, the
   selection rule, and the policy description. Each tensor metric records the
   actual `noiseFloorUsed`, since a report may contain several dtypes.
