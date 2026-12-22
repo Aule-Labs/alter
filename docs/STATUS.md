@@ -58,3 +58,11 @@ The reconstructed screenshot baseline uses a clean worktree at tracked HEAD a7a7
 ## Update rule
 
 For each change, update this table only with evidence: implementation path, test command, result, support boundary, and relevant limitations. Use UNSUPPORTED until the path actually works; use NOT ESTABLISHED where code exists without required evidence.
+
+## Capability explanation UI — 2026-12-22
+
+On branch `feat/workbench-deslop` at base `292f6dfd5d5ce72b63804f15c1b20b4c8274d589` (uncommitted), Landing now directs users to three concrete questions: file contents, whether a supported intervention changes a GPT-2 result, and whether a model fits the narrow browser Dense path. It says tensor statistics do not explain behavior and hosted model APIs are not connected. Workbench describes four paths: local Safetensors inspection, bounded Dense v1 browser execution, native local GPT-2 experiments, and unsupported browser Transformer/hosted API inference. `docs/browser/workbench.md` and generated `apps/web/llms-content.md` carry the same boundaries. No inference, estimator, probe, or verdict behavior changed.
+
+Verification on this worktree: `npm run build` passed across shared, SDK, WebGPU, web, and MCP with no TypeScript/Vite warnings; `npm run lint` passed with no warnings; `env PATH=/tmp/alter-py-env/bin:$PATH ALTER_PYTHON=/tmp/alter-py-env/bin/python npm test` passed 149/149 (33 contracts/research, 5 CLI, 89 WebGPU, 3 web guide, 19 MCP). Local Playwright/axe passed 12/12 Landing/Workbench cases at 320, 375, 768, 1024, 1280, and 1920 px with zero WCAG 2.0/2.1 A/AA violations, overflow, clipped controls, or page errors. Both Workbench file inputs were visually hidden. The 2× landing image sources loaded at DPR 2. No model, fixture action, or benchmark ran. After screenshots are in `/Users/rangan/AIOS/alter/screenshots/after/`.
+
+No draft PR or deployment exists yet. Limitcheck could not refresh provider usage (`limitcheck status --json`: no input); the latest value is stale, so the 50%-remaining stop cannot be confirmed. Preserve the uncommitted branch and do not claim the external handoff is complete until the quota reading is refreshed and the requested draft PR is opened.

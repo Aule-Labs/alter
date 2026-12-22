@@ -15,11 +15,26 @@ describe("Workbench runtime report", () => {
       const html = renderToStaticMarkup(createElement(Workbench));
       expect(html).toContain("Browser runtime report");
       expect(html).toContain("No device probe has run.");
-      expect(html).toContain("CURRENT SAFETY GUARDS");
+      expect(html).toContain("Current safety limits");
       expect(html).toContain("MAX_MODEL_BYTES");
       expect(html).toContain("MAX_DENSE_SAFETENSORS_WEIGHT_BYTES");
       expect(html).toContain("CONSERVATIVE_GPU_BUDGET_BYTES");
       expect(html).toContain("WebGPU does not reveal total free GPU memory.");
+      const capabilitiesStart = html.indexOf('aria-label="Browser capabilities"');
+      expect(capabilitiesStart).toBeGreaterThanOrEqual(0);
+      const capabilitiesEnd = html.indexOf("</section>", capabilitiesStart);
+      const capabilities = html.slice(capabilitiesStart, capabilitiesEnd);
+      expect(capabilities).toContain("Inspect local Safetensors");
+      expect(capabilities).toContain("sampled statistics");
+      expect(capabilities).toContain("Run in this browser");
+      expect(capabilities).toContain("Dense v1");
+      expect(capabilities).toContain("WebGPU");
+      expect(capabilities).toContain("32 MiB");
+      expect(capabilities).toContain("Run local GPT-2 experiments");
+      expect(capabilities).toContain("native CLI");
+      expect(capabilities).toContain("Not supported here");
+      expect(capabilities).toContain("API");
+      expect(capabilities).toContain("Transformer");
       expect(html).toContain("aria-label=\"Optional browser experiment\"");
       expect(html).toContain("aria-labelledby=\"runtime-panel-title\"");
     } finally {

@@ -58,7 +58,7 @@
 .workbench-shell .model-rail { min-width: 0; display: flex; flex-direction: column; padding: 26px 20px 20px; border-right: 1px solid var(--wb-line); background: var(--wb-surface); }
 .workbench-shell .rail-heading { display: flex; align-items: center; gap: 10px; }
 .workbench-shell .rail-heading > div { min-width: 0; flex: 1; }
-.workbench-shell .rail-heading .field-label { margin: 0 0 7px; color: var(--wb-dim); font-size: 9px; letter-spacing: .13em; }
+.workbench-shell .rail-heading .field-label { margin: 0 0 7px; color: var(--wb-dim); font-size: 10px; letter-spacing: 0; }
 .workbench-shell .rail-heading strong { display: block; overflow: hidden; color: var(--wb-ink); font-size: 12px; font-weight: 590; text-overflow: ellipsis; white-space: nowrap; }
 .workbench-shell .rail-select { width: 100%; min-height: 35px; display: flex; align-items: center; margin-top: 17px; padding: 0 11px; appearance: none; border: 1px solid var(--wb-line); border-radius: 3px; background: var(--wb-surface); color: var(--wb-ink); font-family: inherit; font-size: 11px; font-weight: 570; text-align: left; }
 .workbench-shell .rail-select:hover:not(:disabled) { border-color: var(--wb-accent); }
@@ -68,7 +68,7 @@
 .workbench-shell .model-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--wb-dim); font-size: 10px; }
 .architecture-chip { display: inline-flex; max-width: 69%; padding: 4px 7px; overflow: hidden; border: 1px solid var(--wb-soft-line); border-radius: 2px; color: var(--wb-secondary); text-overflow: ellipsis; white-space: nowrap; }
 .workbench-shell .tensor-search { display: grid; gap: 7px; margin-top: 17px; }
-.workbench-shell .tensor-search .field-label { color: var(--wb-dim); font-size: 9px; letter-spacing: .12em; }
+.workbench-shell .tensor-search .field-label { color: var(--wb-dim); font-size: 10px; letter-spacing: 0; }
 .workbench-shell .tensor-search input { min-width: 0; height: 33px; padding: 0 9px; border: 1px solid var(--wb-line); border-radius: 2px; background: var(--wb-canvas); color: var(--wb-ink); font-family: var(--font-mono, ui-monospace, monospace); font-size: 10px; }
 .workbench-shell .architecture-tree { max-height: calc(100vh - 330px); margin: 11px -5px 0; padding: 7px 0; overflow: auto; scrollbar-color: var(--wb-line) transparent; }
 .workbench-shell .tree-group-label { margin: 8px 8px; color: var(--wb-dim); font-size: 9px; font-weight: 620; letter-spacing: .12em; }
@@ -81,7 +81,7 @@
 .workbench-shell .tree-note { color: var(--wb-dim); font-size: 10px; }
 .workbench-shell .rail-empty { margin-top: 22px; padding: 14px 0 0; border-top: 1px solid var(--wb-soft-line); color: var(--wb-dim); font-size: 11px; line-height: 1.55; }
 .workbench-shell .rail-resource { margin-top: auto; padding-top: 16px; border-top: 1px solid var(--wb-soft-line); }
-.workbench-shell .rail-resource .field-label { color: var(--wb-dim); font-size: 9px; letter-spacing: .12em; }
+.workbench-shell .rail-resource .field-label { color: var(--wb-dim); font-size: 10px; letter-spacing: 0; }
 .workbench-shell .rail-resource details > summary { color: var(--wb-dim); cursor: pointer; }
 .workbench-shell .rail-resource details > p { margin: 8px 0; color: var(--wb-dim); font-size: 9px; line-height: 1.5; }
 .workbench-shell .rail-resource dl { margin: 9px 0 0; padding: 0; }
@@ -101,20 +101,14 @@
 .workbench-shell .capability-label.is-available::before { background: #729179; }
 .workbench-shell .capability-label.is-unavailable { color: #865d4f; }
 
-.workbench-shell .empty-workspace { position: relative; isolation: isolate; max-width: 790px; min-height: 345px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; margin: 28px 0 32px; padding: 42px clamp(24px, 5vw, 62px); overflow: hidden; border: 1px solid var(--wb-line); border-radius: 2px; background: var(--wb-surface); text-align: left; }
-.workbench-shell .empty-workspace::after { position: absolute; z-index: 0; right: -60px; bottom: -132px; width: 300px; height: 300px; border: 1px solid var(--wb-soft-line); border-radius: 50%; box-shadow: 0 0 0 26px var(--wb-surface), 0 0 0 27px var(--wb-soft-line), 0 0 0 54px var(--wb-surface), 0 0 0 55px var(--wb-soft-line); content: ""; pointer-events: none; }
-.workbench-shell .empty-workspace > * { position: relative; z-index: 1; }
-.workbench-shell .empty-workspace-mark { width: 45px; height: 45px; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 3px; place-items: stretch; margin: 0 0 23px; padding: 6px; border: 1px solid var(--wb-line); border-radius: 2px; color: var(--wb-ink); }
-.workbench-shell .empty-workspace-mark span { border: 1px solid #cdd0c8; }
-.workbench-shell .empty-workspace-mark b { width: 8px; height: 8px; margin: auto; border: 1px solid var(--wb-accent); background: var(--wb-accent); }
-.workbench-shell .empty-kicker { color: var(--wb-dim); font-size: 9px; font-weight: 620; letter-spacing: .13em; }
+.workbench-shell .empty-workspace { max-width: 790px; min-height: 345px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; margin: 28px 0 32px; padding: 42px clamp(24px, 5vw, 62px); border: 1px solid var(--wb-line); background: var(--wb-surface); text-align: left; }
 .workbench-shell .empty-workspace h3 { margin-top: 10px; color: var(--wb-ink); font-family: var(--font-display, Georgia, serif); font-size: clamp(24px, 2vw, 30px); font-weight: 520; letter-spacing: -.035em; }
 .workbench-shell .empty-workspace > p { max-width: 520px; margin: 10px 0 20px; color: var(--wb-secondary); font-size: 12px; line-height: 1.7; }
-.workbench-shell .empty-actions { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 10px; }
+.workbench-shell .empty-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .workbench-shell .empty-actions .button { min-height: 38px; }
 .workbench-shell .empty-supported { width: min(100%, 480px); display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 11px 20px; margin: 29px 0 0; padding: 16px 0 0; border-top: 1px solid var(--wb-soft-line); }
 .workbench-shell .empty-supported > div { display: contents; }
-.workbench-shell .empty-supported dt { margin: 0; color: var(--wb-dim); font-family: var(--font-mono, ui-monospace, monospace); font-size: 9px; letter-spacing: .1em; }
+.workbench-shell .empty-supported dt { margin: 0; color: var(--wb-dim); font-family: var(--font-mono, ui-monospace, monospace); font-size: 10px; letter-spacing: 0; }
 .workbench-shell .empty-supported dd { margin: 0; color: var(--wb-secondary); font-size: 12px; font-weight: 450; }
 .workbench-shell .fixture-overview { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .workbench-shell .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
@@ -122,7 +116,7 @@
 .workbench-shell .model-overview { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin: 20px 0 0; padding: 0; border: 1px solid var(--wb-line); background: var(--wb-surface); }
 .workbench-shell .overview-line { min-width: 0; min-height: 70px; display: grid; align-content: center; justify-content: start; gap: 8px; padding: 13px 15px; border-right: 1px solid var(--wb-soft-line); }
 .workbench-shell .overview-line:last-of-type { border-right: 0; }
-.workbench-shell .overview-line span { color: var(--wb-dim); font-size: 9px; letter-spacing: .06em; text-transform: uppercase; }
+.workbench-shell .overview-line span { color: var(--wb-dim); font-size: 10px; }
 .workbench-shell .overview-line strong { max-width: 100%; color: var(--wb-ink); font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; font-weight: 550; text-align: left; }
 .workbench-shell .architecture-facts, .workbench-shell .estimate-line, .workbench-shell .limitation-line { grid-column: 1 / -1; margin: 0; padding: 9px 14px; border-top: 1px solid var(--wb-soft-line); color: var(--wb-secondary); font-size: 10px; }
 .workbench-shell .estimate-line.estimate-warning { color: #944322; background: #d94a250b; }
@@ -130,7 +124,6 @@
 
 .workbench-shell .runtime-panel, .workbench-shell .tensor-section, .workbench-shell .experiment-section, .workbench-shell .history-section { margin-top: 29px; padding: 19px 0 0; border-top: 1px solid var(--wb-line); }
 .workbench-shell .runtime-panel .section-title-row { margin-bottom: 14px; }
-.workbench-shell .runtime-panel .section-title-row .field-label { margin: 0; color: var(--wb-dim); font-size: 9px; letter-spacing: .13em; }
 .workbench-shell .runtime-panel .section-title-row h3 { margin: 6px 0 0; color: var(--wb-ink); font-size: 14px; font-weight: 600; }
 .workbench-shell .runtime-model-assessment { display: grid; gap: 9px; margin-bottom: 14px; padding: 13px 15px; border: 1px solid var(--wb-soft-line); background: var(--wb-surface); }
 .workbench-shell .runtime-model-assessment > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 12px; }
@@ -166,7 +159,7 @@
 .workbench-shell .runtime-benchmark strong { color: var(--wb-ink); font-family: var(--font-mono, ui-monospace, monospace); }
 .workbench-shell .runtime-caveat { margin: 10px 0 0; color: var(--wb-dim); font-size: 10px; line-height: 1.6; }
 .workbench-shell .section-title-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.workbench-shell .section-title-row .field-label { margin: 0; color: var(--wb-dim); font-size: 9px; letter-spacing: .13em; }
+.workbench-shell .section-title-row .field-label { margin: 0; color: var(--wb-dim); font-size: 10px; letter-spacing: 0; }
 .workbench-shell .section-title-row h3 { max-width: 700px; margin: 6px 0 0; overflow: hidden; color: var(--wb-ink); font-size: 14px; font-weight: 600; letter-spacing: -.02em; text-overflow: ellipsis; }
 .workbench-shell .button { min-height: 36px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 13px; border: 1px solid var(--wb-line); border-radius: 3px; color: var(--wb-ink); background: var(--wb-surface); font-size: 11px; font-weight: 580; line-height: 1.25; text-align: center; text-decoration: none; transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease; }
 .workbench-shell .button:hover:not(:disabled) { border-color: var(--wb-accent); }

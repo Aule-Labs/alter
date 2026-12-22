@@ -2,6 +2,17 @@
 
 Open [`/alter-ai/workbench`](https://rangan.xyz/alter-ai/workbench) to inspect local model files. The workbench requests files through the browser's native picker. Selected files remain local to the page; the application does not upload them.
 
+## Choose the path for your question
+
+| If you want to know... | Use... | Boundary |
+| --- | --- | --- |
+| Which tensors, shapes, and data types a local file contains | Browser Workbench | It can show bounded statistics, but tensor statistics alone do not explain model behavior. |
+| Whether a controlled change affects a selected GPT-2 result | Native CLI with a local GPT-2-compatible checkpoint, tokenizer, and Safetensors weights | Choose a prompt, one-token target, metric, and intervention; the result applies to those inputs. |
+| How a browser intervention works | The bundled Dense fixture or a matching `alter-dense-safetensors-v1` graph | WebGPU is required. This is a small Dense graph, not a pretrained Transformer. |
+| Whether Alter can run a hosted API model | It cannot | Alter does not send inference requests to hosted model APIs. Remote metadata inspection reads configuration, index, and Safetensors headers only. |
+
+For file structure, choose model files in the Workbench. For a behavior question on GPT-2, run a native CLI experiment with a specific prompt and target token. For a browser example, select **Try bundled dense fixture**; when WebGPU is available, it runs a baseline and activation-scaling comparison on synthetic test data.
+
 ## Files and execution support
 
 Safetensors files can be inspected for header metadata, tensor names, shapes, data types, byte ranges, and sampled statistics. To run a browser experiment, select Safetensors weights with a `config.json` that declares `model_type: "alter-dense-safetensors-v1"`, an evaluation vector and target index, and a supported dense layer map. Every mapped weight and bias must exist, be F32, have the configured shape, and be referenced exactly once. A model may have two to eight layers, with the final layer producing logits. The executable weights are capped at 32 MiB.

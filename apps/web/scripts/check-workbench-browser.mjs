@@ -11,7 +11,7 @@ const port = Number.parseInt(process.env.ALTER_BROWSER_PORT ?? "4174", 10);
 const workbenchUrl = process.env.ALTER_WORKBENCH_URL ?? "http://127.0.0.1:" + port + "/alter-ai/workbench";
 const siteBaseUrl = (process.env.ALTER_SITE_BASE_URL ?? workbenchUrl.replace(/\/workbench\/?$/, "")).replace(/\/+$/, "");
 const routes = [
-  { name: "Landing", url: siteBaseUrl + "/", rootSelector: ".landing-page", heading: /Look inside the weights/ },
+  { name: "Landing", url: siteBaseUrl + "/", rootSelector: ".landing-page", heading: /Test an intervention/ },
   { name: "Workbench", url: workbenchUrl, rootSelector: ".workbench-shell", heading: "Inspect a local model" },
 ];
 const widths = [320, 375, 768, 1024, 1280, 1920];
