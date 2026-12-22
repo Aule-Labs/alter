@@ -88,15 +88,38 @@ Transformers release and tiny configurations. The memory admission estimate
 does not account for every allocator or transient copy; it is a conservative
 pre-allocation gate, not a runtime guarantee.
 
-The branch contains metadata PR #11's contract commit as local cherry-pick
-`9fa29e8`, reader-limit hardening (`afff48a5` applied as `0796549`), and final
-metadata deadline checks (`bd10bb3` applied as `4ce8c11`). PR #9 remains based
-on `main` so its CI workflow runs. The coordinator should merge #11 first or
-account for the shared dependency commits when reviewing the final tree diff.
+## Rebased PR #9 verification
 
-## Next action
+After PR #11 merged at `b31b9c465d3d404702565b43c45d47245ebbac06`, PR #9 was
+rebased onto the new `origin/main`. The older PR #9 metadata-limit commit was
+already superseded by #11's stricter shared contract and bounded reader,
+including the killable default native remote-reader process, backend-specific
+count caps, and later-finalization deadline checks. Those newer #11 files and
+their regression tests were retained; the native-runner and adapter commits
+then rebased cleanly. The compatibility matrix now distinguishes synthetic
+fixture loader/hook parity from pretrained inference and native experiment
+support for Llama, Mistral, Qwen2, and GPT-NeoX/Pythia.
 
-Push the host-memory fail-closed fix, wait for both PR #9 CI jobs, then have the
-coordinator review the combined tree against metadata PR #11, especially the
-overlapping status, engine architecture, package metadata, and Safetensors
-reader paths. Keep PR #9 draft until that review is complete.
+Local verification on the rebased implementation tree (`7ca57b8`, before the
+documentation-only compatibility correction) passed:
+
+- `npm run build` — all five workspaces; no TypeScript or Vite warnings.
+- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src npm test`
+  — 135/135 across contracts/research (28), CLI (5), WebGPU (81), web guide
+  (2), and MCP (19).
+- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m
+  pytest -q tests/native` — 184/184.
+- `npm run lint` — exit 0 with one existing unused-import warning for
+  `GPUBufferLike` in `tests/browser/device-benchmark.test.ts`.
+- `/tmp/alter-py-env/bin/ruff check packages/engine/src/alter_engine
+  tests/native` — passed.
+- `pip wheel --no-deps --no-build-isolation --wheel-dir /tmp/alter-pr9-wheel
+  packages/engine` — passed; the wheel contains the shared runtime-limits JSON
+  and native runner/family adapter modules.
+- `git diff --check` — passed on the code tree before the documentation-only
+  compatibility correction; rerun after that correction.
+
+Family evidence remains deterministic local fixture parity only for the
+non-GPT-2 families. It does not establish pretrained inference or native
+experiment support. The exact rebased PR head still needs a push and fresh
+GitHub CI before merge.
