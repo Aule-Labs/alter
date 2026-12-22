@@ -18,9 +18,18 @@ export interface RuntimeCandidate {
 }
 
 export interface RuntimeDemand {
-  fixedBytes: number;
+  /** Context-independent bytes for the simple linear fallback, usually weights. */
+  fixedBytes?: number;
   requestedContextTokens: number;
-  kvBytesPerToken: number;
+  /** KV-cache bytes per token for the simple linear fallback. */
+  kvBytesPerToken?: number;
+  /**
+   * Complete byte estimate at a context length, including KV cache,
+   * activations, requested hooks, and overhead. It must be monotone for
+   * positive context lengths. Prefer this when any context-dependent term
+   * other than KV cache contributes to the total.
+   */
+  estimateBytesAtContext?: (contextTokens: number) => number | null;
   /** Total memory at the requested context, including KV cache and overhead. */
   quantizedAlternatives?: Array<{ name: string; estimatedBytes: number }>;
 }
@@ -49,18 +58,25 @@ function finiteNonNegative(value: number | null): value is number {
   return value !== null && Number.isSafeInteger(value) && value >= 0;
 }
 
-function estimateAtContext(demand: RuntimeDemand, contextTokens: number): number {
-  return demand.fixedBytes + demand.kvBytesPerToken * contextTokens;
+function estimateAtContext(demand: RuntimeDemand, contextTokens: number): number | null {
+  try {
+    if (demand.estimateBytesAtContext) {
+      const estimate = demand.estimateBytesAtContext(contextTokens);
+      return finiteNonNegative(estimate) ? estimate : null;
+    }
+    const fixedBytes = demand.fixedBytes ?? null;
+    const kvBytesPerToken = demand.kvBytesPerToken ?? null;
+    if (!finiteNonNegative(fixedBytes) || !finiteNonNegative(kvBytesPerToken)) return null;
+    const estimate = fixedBytes + kvBytesPerToken * contextTokens;
+    return finiteNonNegative(estimate) ? estimate : null;
+  } catch {
+    return null;
+  }
 }
 
 function bufferFits(candidate: RuntimeCandidate): boolean {
   return candidate.supportsTiling || candidate.largestRequiredBufferBytes === null
     || (finiteNonNegative(candidate.maxBufferBytes.value) && candidate.largestRequiredBufferBytes <= candidate.maxBufferBytes.value);
-}
-
-function usableEstimate(demand: RuntimeDemand, contextTokens: number): number | null {
-  const estimate = estimateAtContext(demand, contextTokens);
-  return Number.isSafeInteger(estimate) && estimate >= 0 ? estimate : null;
 }
 
 function verdict(
@@ -83,13 +99,24 @@ function verdict(
 
 /**
  * Selects a runnable path only when both model support and the runtime budget are known.
- * `fixedBytes` includes weights, activations, requested hooks, and configured overhead;
- * KV cache is added per requested context token.
+ * Callers with context-dependent activations, hooks, or overhead should provide
+ * `estimateBytesAtContext`; its result must include every memory term and grow
+ * monotonically with context. The simple fallback is only `fixedBytes + KV
+ * bytes per token × context`; it cannot model quadratic attention or hooks.
  */
 export function decideRuntimeVerdict(demand: RuntimeDemand, candidates: readonly RuntimeCandidate[]): RuntimeVerdict {
-  if (!finiteNonNegative(demand.fixedBytes) || !Number.isSafeInteger(demand.requestedContextTokens) || demand.requestedContextTokens < 1
-    || !finiteNonNegative(demand.kvBytesPerToken)) {
+  const hasContextEstimator = typeof demand.estimateBytesAtContext === "function";
+  const validLinearFallback = finiteNonNegative(demand.fixedBytes ?? null) && finiteNonNegative(demand.kvBytesPerToken ?? null);
+  const invalidProvidedLinearValue = (demand.fixedBytes !== undefined && !finiteNonNegative(demand.fixedBytes))
+    || (demand.kvBytesPerToken !== undefined && !finiteNonNegative(demand.kvBytesPerToken));
+  if (!Number.isSafeInteger(demand.requestedContextTokens) || demand.requestedContextTokens < 1
+    || (!hasContextEstimator && !validLinearFallback) || invalidProvidedLinearValue) {
     return verdict("unknown_device", null, demand, { reason: "The model memory estimate is incomplete or invalid." });
+  }
+
+  const requestedEstimate = estimateAtContext(demand, demand.requestedContextTokens);
+  if (requestedEstimate === null) {
+    return verdict("unknown_device", null, demand, { reason: "The complete model memory estimate is missing, invalid, or exceeds safe integer arithmetic." });
   }
 
   const browser = candidates.find((candidate) => candidate.backend === "webgpu");
@@ -104,25 +131,55 @@ export function decideRuntimeVerdict(demand: RuntimeDemand, candidates: readonly
   for (const candidate of supported) {
     const capacity = candidate.usableMemoryBytes.value;
     if (!finiteNonNegative(capacity)) continue;
-    const required = usableEstimate(demand, demand.requestedContextTokens);
-    if (required === null) return verdict("unknown_device", null, demand, { reason: "The estimated memory exceeds the range Alter can represent safely." });
-    if (required <= capacity && bufferFits(candidate)) {
+    if (requestedEstimate <= capacity && bufferFits(candidate)) {
       return verdict(candidate.backend === "webgpu" ? "runs_in_browser" : "needs_native", candidate, demand, {
-        estimatedBytes: required,
+        estimatedBytes: requestedEstimate,
         availableBytes: capacity,
-        reason: `${candidate.backend} is available, the model adapter is enabled, and the estimated ${required} bytes fit within the ${capacity}-byte usable budget (${candidate.usableMemoryBytes.source}).`,
+        reason: `${candidate.backend} is available, the model adapter is enabled, and the estimated ${requestedEstimate} bytes fit within the ${capacity}-byte usable budget (${candidate.usableMemoryBytes.source}).`,
       });
     }
   }
 
   for (const candidate of supported) {
     const capacity = candidate.usableMemoryBytes.value;
-    if (!finiteNonNegative(capacity) || demand.kvBytesPerToken <= 0) continue;
+    if (!finiteNonNegative(capacity) || demand.requestedContextTokens <= 1) continue;
     const fitsBuffers = bufferFits(candidate);
-    const maxContext = Math.floor((capacity - demand.fixedBytes) / demand.kvBytesPerToken);
-    if (fitsBuffers && maxContext >= 1 && maxContext < demand.requestedContextTokens) {
-      const estimate = usableEstimate(demand, maxContext);
-      if (estimate === null) continue;
+    if (!fitsBuffers) continue;
+
+    let low = 1;
+    let high = demand.requestedContextTokens - 1;
+    let maxContext = 0;
+    let invalidEvaluation = false;
+    while (low <= high) {
+      const contextTokens = low + Math.floor((high - low) / 2);
+      const estimate = estimateAtContext(demand, contextTokens);
+      if (estimate === null) {
+        invalidEvaluation = true;
+        break;
+      }
+      if (estimate <= capacity) {
+        maxContext = contextTokens;
+        low = contextTokens + 1;
+      } else {
+        high = contextTokens - 1;
+      }
+    }
+    if (invalidEvaluation) {
+      return verdict("unknown_device", candidate, demand, {
+        estimatedBytes: requestedEstimate,
+        availableBytes: capacity,
+        reason: "The context-aware memory evaluator returned an invalid value before Alter could determine the largest fitting context.",
+      });
+    }
+    if (maxContext >= 1) {
+      const estimate = estimateAtContext(demand, maxContext);
+      if (estimate === null) {
+        return verdict("unknown_device", candidate, demand, {
+          estimatedBytes: requestedEstimate,
+          availableBytes: capacity,
+          reason: "The context-aware memory evaluator returned an invalid value for the selected context.",
+        });
+      }
       return verdict("needs_smaller_context", candidate, demand, {
         estimatedBytes: estimate,
         availableBytes: capacity,
@@ -148,7 +205,7 @@ export function decideRuntimeVerdict(demand: RuntimeDemand, candidates: readonly
 
   if (supported.some((candidate) => !finiteNonNegative(candidate.usableMemoryBytes.value)
     || (candidate.largestRequiredBufferBytes !== null && !candidate.supportsTiling && !finiteNonNegative(candidate.maxBufferBytes.value)))) {
-    return verdict("unknown_device", null, demand, { estimatedBytes: estimateAtContext(demand, demand.requestedContextTokens), reason: "A required device-memory or buffer limit is unknown, so Alter cannot give a fit verdict." });
+    return verdict("unknown_device", null, demand, { estimatedBytes: requestedEstimate, reason: "A required device-memory or buffer limit is unknown, so Alter cannot give a fit verdict." });
   }
   if (supported.length > 0) {
     const best = supported
@@ -156,16 +213,15 @@ export function decideRuntimeVerdict(demand: RuntimeDemand, candidates: readonly
       .sort((a, b) => (b.usableMemoryBytes.value ?? -1) - (a.usableMemoryBytes.value ?? -1))[0] ?? supported[0]!;
     const constraints = supported.map((candidate) => {
       const capacity = candidate.usableMemoryBytes.value;
-      const required = usableEstimate(demand, demand.requestedContextTokens);
       const bufferLimit = candidate.maxBufferBytes.value;
       const bufferReason = !candidate.supportsTiling && candidate.largestRequiredBufferBytes !== null && finiteNonNegative(bufferLimit)
         && candidate.largestRequiredBufferBytes > bufferLimit
         ? `; largest buffer ${candidate.largestRequiredBufferBytes} exceeds per-buffer limit ${bufferLimit} (${candidate.maxBufferBytes.source})`
         : "";
-      return `${candidate.backend}: ${required ?? "unknown"} estimated bytes vs ${capacity ?? "unknown"} budget bytes (${candidate.usableMemoryBytes.source})${bufferReason}`;
+      return `${candidate.backend}: ${requestedEstimate} estimated bytes vs ${capacity ?? "unknown"} budget bytes (${candidate.usableMemoryBytes.source})${bufferReason}`;
     }).join("; ");
     return verdict("does_not_fit", best, demand, {
-      estimatedBytes: usableEstimate(demand, demand.requestedContextTokens),
+      estimatedBytes: requestedEstimate,
       availableBytes: finiteNonNegative(best.usableMemoryBytes.value) ? best.usableMemoryBytes.value : null,
       reason: `The model does not fit the requested context on the supported backends: ${constraints}.`,
     });
