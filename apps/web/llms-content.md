@@ -19,18 +19,44 @@ conditional evidence rather than a complete explanation of a model.
 The root LICENSE is the authority for repository terms. The landing page is a
 static interface; it is not a hosted model inference service.
 
-## Product workflow
+## Choose the path for your question
 
-Alter follows three steps:
+- **What tensors are in this local file?** Select local Safetensors files in
+  the browser Workbench to inspect validated names, shapes, types, and bounded
+  statistics. Statistics describe values; they do not explain what a tensor
+  makes the model do.
+- **Did an intervention change this GPT-2 result?** Use the native CLI with a
+  local GPT-2-compatible checkpoint, local tokenizer, and Safetensors weights.
+  Choose a prompt, one-token target, metric, and supported intervention, then
+  compare the baseline with the modified result. The evidence applies to the
+  selected inputs and operation.
+- **Can I try an intervention in the browser?** The browser runs only the
+  bundled deterministic Dense fixture or a matching
+  `alter-dense-safetensors-v1` graph with WebGPU. It compares a baseline with a
+  hidden-layer activation-scaling pass. This is a small Dense experiment, not a
+  pretrained Transformer run.
+- **Can Alter run a hosted API model?** No. Alter sends no inference prompts to
+  hosted model APIs. Explicit remote metadata inspection can read configuration,
+  index, and Safetensors headers, but it does not fetch tensor payloads or run
+  the model.
 
-1. Inspect tensor headers, shapes, types, and bounded parameter statistics.
-2. Intervene on an explicitly supported component or activation.
-3. Measure the change under a stated metric and evaluation set.
+For a file overview, choose model files in the browser Workbench. For a
+behavior question on GPT-2, replace `<local-gpt2-path>` with a local checkpoint
+directory and run:
 
-Keep the model, inputs, backend, budget, and evaluation the same for a baseline
-and its modified pass. A result describes that intervention on those examples.
-It does not show that one component uniquely implements a broad capability,
-that no alternate pathways exist, or that an ablation fully removes a behavior.
+```sh
+node packages/cli/bin/alter.js experiment run <local-gpt2-path> \
+  --prompt "The capital of France is" --target-token " Paris" \
+  --intervention mlp-channel-ablation --layer 0 --channel 0 \
+  --output result.alter.json
+```
+
+The CLI reference lists the supported metrics, interventions, and required
+files. For a browser example, select **Try bundled dense fixture**; WebGPU must
+be available. Keep the model, inputs, backend, budget, and evaluation the same
+for the baseline and modified pass. An observed effect does not show that one
+component uniquely implements a broad capability, that no alternate pathways
+exist, or that an ablation fully removes a behavior.
 
 ## Landing page and product UI
 

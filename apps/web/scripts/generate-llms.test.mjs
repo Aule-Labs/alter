@@ -25,8 +25,9 @@ test("public llms.txt is generated from the maintained product guide", async () 
 
 test("landing copy states the local-file boundary and selection context", async () => {
   const landing = await readFile(path.join(workspaceDirectory, "src", "pages", "Landing.tsx"), "utf8");
-  assert.match(landing, /measure behavioral change in the browser or local engine/);
-  assert.match(landing, /Model files stay on your device/);
+  assert.match(landing, /Apply a supported intervention and measure its effect on the model's output/);
+  assert.match(landing, /The browser reads files on your device/);
+  assert.match(landing, /href=\{workbenchHref\}>Open Workbench <span aria-hidden="true">→<\/span>/);
   assert.match(landing, /Selected from 12 candidate heads/);
   assert.match(landing, /prompt-level outcomes are unavailable/);
   assert.match(landing, /no multiple-comparison correction/);

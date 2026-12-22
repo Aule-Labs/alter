@@ -331,7 +331,7 @@ function RuntimePanel({ profile, manifest, modelReport, memoryEstimate, metadata
   return (
     <section className="runtime-panel" aria-labelledby="runtime-panel-title">
       <div className="section-title-row">
-        <div><p className="field-label">DEVICE AND MODEL FIT</p><h3 id="runtime-panel-title">Browser runtime report</h3></div>
+        <div><h3 id="runtime-panel-title">Browser runtime report</h3></div>
       </div>
       {hasModel ? (
         <div className="runtime-model-assessment" role="status" aria-live="polite">
@@ -672,7 +672,7 @@ export function Workbench() {
       <header className="workbench-header">
         <a className="wordmark" href="/alter-ai/" aria-label="Alter home"><BrandMark />Alter</a>
         <span className="workbench-divider" aria-hidden="true" />
-        <div className="workbench-title"><span className="field-label">RESEARCH WORKSPACE</span><h1>Model inspection</h1></div>
+        <div className="workbench-title"><h1>Model inspection</h1></div>
         <div className="workbench-header-actions">
           <span className="workbench-local"><span className="local-indicator" aria-hidden="true" /> Model files are read in this browser</span>
           <a className="workbench-docs" href="/alter-ai/dense-safetensors-v1.md">Dense v1 guide</a>
@@ -685,7 +685,7 @@ export function Workbench() {
       <div className="workbench-main">
         <aside className="model-rail" aria-label="Model files and tensor navigation">
           <div className="rail-heading">
-            <div><p className="field-label">LOCAL MODEL</p><strong title={modelDisplayName ?? undefined}>{modelDisplayName ?? (fixtureSelected ? "Bundled Dense fixture" : "No model loaded")}</strong></div>
+            <div><p className="field-label">Model files</p><strong title={modelDisplayName ?? undefined}>{modelDisplayName ?? (fixtureSelected ? "Bundled Dense fixture" : "No model loaded")}</strong></div>
           </div>
           <input ref={filePicker} className="visually-hidden" type="file" tabIndex={-1} multiple accept=".safetensors,.json" onChange={selectModelFiles} aria-label="Select Safetensors model files, optional config.json, and optional model.safetensors.index.json" />
           <button className="rail-select" type="button" disabled={busy !== null} onClick={() => filePicker.current?.click()}>
@@ -700,7 +700,7 @@ export function Workbench() {
                 <span>{manifest.tensorCount.toLocaleString()} tensors</span>
               </div>
               <label className="tensor-search" htmlFor="tensor-search-input">
-                <span className="field-label">FIND A TENSOR</span>
+                <span className="field-label">Filter tensors by name</span>
                 <input
                   id="tensor-search-input"
                   type="search"
@@ -723,7 +723,7 @@ export function Workbench() {
 
           <div className="rail-resource">
             <details>
-              <summary className="field-label">CURRENT SAFETY GUARDS</summary>
+              <summary className="field-label">Current safety limits</summary>
               <p>These fixed execution and parsing guards apply to their listed paths. They are not device measurements.</p>
               <dl>
                 <div><dt><code>MAX_MODEL_BYTES</code></dt><dd>{formatBytes(MAX_MODEL_BYTES)}</dd></div>
@@ -753,18 +753,38 @@ export function Workbench() {
 
         <main className="workbench-content">
           <div className="workbench-content-head">
-            <div><p className="field-label">INSPECTION / {modelDisplayName ?? (fixtureSelected ? "BUNDLED FIXTURE" : "NO MODEL")}</p><h2>{manifest ? "Model structure" : modelReport ? "Metadata-only model report" : fixtureSelected ? "Explore the bundled fixture" : "Inspect a local model"}</h2></div>
+            <div><h2>{manifest ? "Model structure" : modelReport ? "Metadata-only model report" : fixtureSelected ? "Explore the bundled fixture" : "Inspect a local model"}</h2></div>
             <span role="status" className={`capability-label${capabilities?.available && (!hasInspectableModel || denseExecution) ? " is-available" : capabilities ? " is-unavailable" : ""}`}>
               {capabilityLabel}
             </span>
           </div>
 
+          <section className="browser-capabilities" aria-label="Browser capabilities">
+            <h3>What you can do here</h3>
+            <dl>
+              <div>
+                <dt>Inspect local Safetensors</dt>
+                <dd>Read file headers, tensor names and shapes, then request sampled statistics from at most 32,768 values. This does not run the model; selected files stay in this browser.</dd>
+              </div>
+              <div>
+                <dt>Run in this browser</dt>
+                <dd>Run the bundled Dense fixture or a matching Dense v1 (<code>alter-dense-safetensors-v1</code>) graph with 2–8 row-major F32 layers and up to 32 MiB of weights and biases. WebGPU is required.</dd>
+              </div>
+              <div>
+                <dt>Run local GPT-2 experiments</dt>
+                <dd>The native CLI runs local GPT-2-compatible checkpoints. Use a prompt and target to compare the baseline with a supported intervention. See the <a href="https://github.com/Aule-Labs/alter/blob/main/docs/cli/commands.md" target="_blank" rel="noreferrer">native CLI commands</a>.</dd>
+              </div>
+              <div>
+                <dt>Not supported here</dt>
+                <dd>This browser does not execute Transformer models. Alter does not run inference through hosted model APIs. Other Safetensors architectures are inspection-only in this browser.</dd>
+              </div>
+            </dl>
+          </section>
+
           {!manifest && !modelReport && !fixtureSelected ? (
             <section className="empty-workspace">
-              <div className="empty-workspace-mark" aria-hidden="true"><span /><span /><span /><span /><span /><span /><span /><span /><b /></div>
-              <span className="empty-kicker">LOCAL INSPECTION · NO UPLOAD</span>
-              <h3>Begin with the weights.</h3>
-              <p>Select Safetensors files from this device to inspect tensor names, shapes, and sampled values. Inspection does not execute the model.</p>
+              <h3>Inspect tensor names, shapes, and values.</h3>
+              <p>Select Safetensors files from this device to inspect tensor names, shapes, and sampled values. This inspection does not execute the model.</p>
               <div className="empty-actions">
                 <button className="button button-primary" type="button" disabled={busy !== null} onClick={() => filePicker.current?.click()}>Choose model files</button>
                 <button className="button button-secondary" type="button" disabled={!workerReady || checkingGpu} onClick={() => void tryBundledFixture()}>
@@ -772,8 +792,8 @@ export function Workbench() {
                 </button>
               </div>
               <dl className="empty-supported">
-                <div><dt className="field-label">YOU PROVIDE</dt><dd>A model file (.safetensors)</dd></div>
-                <div><dt className="field-label">ALTER SHOWS</dt><dd>Its layers and numbers</dd></div>
+                <div><dt className="field-label">Input</dt><dd>A model file (.safetensors)</dd></div>
+                <div><dt className="field-label">Output</dt><dd>Tensor shapes and sampled statistics</dd></div>
               </dl>
             </section>
           ) : manifest ? (
@@ -805,7 +825,7 @@ export function Workbench() {
           <RuntimePanel profile={runtimeProfile} manifest={manifest} modelReport={modelReport} memoryEstimate={memoryEstimate} metadataWarning={metadataWarning} metadataOnlyReason={metadataOnlyReason} denseExecution={denseExecution} denseExecutionReason={denseExecutionReason} />
 
           <section className="tensor-section" aria-label="Selected tensor details">
-            <div className="section-title-row"><div><p className="field-label">NUMBERS IN THIS PART</p><h3>{selectedTensor?.name ?? "Choose a part"}</h3></div>
+            <div className="section-title-row"><div><p className="field-label">Tensor details</p><h3>{selectedTensor?.name ?? "Choose a part"}</h3></div>
               {selectedTensor && <button className="text-button" type="button" onClick={() => void inspectStats(selectedTensor)}>Sample statistics</button>}
             </div>
             {selectedTensor ? (
@@ -833,7 +853,7 @@ export function Workbench() {
           </section>
 
           <section className="experiment-section" aria-label="Optional browser experiment">
-            <div className="section-title-row"><div><p className="field-label">OPTIONAL TEST</p><h3>See the model respond</h3></div></div>
+            <div className="section-title-row"><div><h3>Run a browser experiment</h3></div></div>
             <p className="muted-copy">This is off by default. Turn on browser testing only when you want to run the model.</p>
             {!executionEnabled ? (
               <button className="button button-secondary" type="button" disabled={!workerReady || checkingGpu} onClick={() => void enableExecution()}>
@@ -866,7 +886,7 @@ export function Workbench() {
           </section>
 
           <section className="history-section">
-            <div className="section-title-row"><div><p className="field-label">YOUR RECORDS</p><h3>Recent experiments</h3></div>
+            <div className="section-title-row"><div><h3>Experiment history</h3></div>
               <div className="history-actions"><button className="text-button" type="button" onClick={() => importPicker.current?.click()}>Import JSON</button><input ref={importPicker} type="file" accept="application/json,.json" className="visually-hidden" tabIndex={-1} onChange={importArtifact} aria-label="Import experiment artifact" />{history.length > 0 && <button className="text-button" type="button" onClick={() => { setHistory([]); setHistoryNotice("Local experiment history cleared."); }}>Clear</button>}</div>
             </div>
             {history.length === 0 ? <p className="muted-copy">Completed results are stored in this browser only. Exported artifacts include config and weight fingerprints, not model weights.</p> : (

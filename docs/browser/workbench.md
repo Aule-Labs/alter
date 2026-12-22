@@ -2,6 +2,17 @@
 
 Open [`/alter-ai/workbench`](https://rangan.xyz/alter-ai/workbench) to inspect local model files. The workbench requests files through the browser's native picker. Selected files remain local to the page; the application does not upload them.
 
+## Choose the path for your question
+
+| If you want to know... | Use... | Boundary |
+| --- | --- | --- |
+| Which tensors, shapes, and data types a local file contains | Browser Workbench | It can show bounded statistics, but tensor statistics alone do not explain model behavior. |
+| Whether a controlled change affects a selected GPT-2 result | Native CLI with a local GPT-2-compatible checkpoint, tokenizer, and Safetensors weights | Choose a prompt, one-token target, metric, and intervention; the result applies to those inputs. |
+| How a browser intervention works | The bundled Dense fixture or a matching `alter-dense-safetensors-v1` graph | WebGPU is required. This is a small Dense graph, not a pretrained Transformer. |
+| Whether Alter can run a hosted API model | It cannot | Alter does not send inference requests to hosted model APIs. Remote metadata inspection reads configuration, index, and Safetensors headers only. |
+
+For file structure, choose model files in the Workbench. For a behavior question on GPT-2, run a native CLI experiment with a specific prompt and target token. For a browser example, select **Try bundled dense fixture**; when WebGPU is available, it runs a baseline and activation-scaling comparison on synthetic test data.
+
 ## Files and execution support
 
 Safetensors files can be inspected for header metadata, tensor names, shapes, data types, byte ranges, and sampled statistics. To run a browser experiment, select Safetensors weights with a `config.json` that declares `model_type: "alter-dense-safetensors-v1"`, an evaluation vector and target index, and a supported dense layer map. Every mapped weight and bias must exist, be F32, have the configured shape, and be referenced exactly once. A model may have two to eight layers, with the final layer producing logits. The executable weights are capped at 32 MiB.
@@ -24,7 +35,7 @@ The report does not show total free GPU memory. WebGPU exposes per-resource limi
 
 Fixed execution guards remain active, including `MAX_MODEL_BYTES`, `MAX_DENSE_SAFETENSORS_WEIGHT_BYTES`, and `CONSERVATIVE_GPU_BUDGET_BYTES`. The Workbench keeps their names and current values available under **Current safety guards**; they are application safeguards, not readings from the device. The 512 MiB value is not shown as total device memory.
 
-After a web build, install the pinned Playwright Chromium build with `npm run test:browser:install -w @alter/web` and run `npm run test:browser -w @alter/web`. This check visits the landing page and Workbench at 320, 375, 768, 1024, 1280, and 1920 pixel widths (12 route/viewport cases in light mode), checks horizontal overflow and visible controls, and runs axe WCAG 2.0/2.1 A/AA on each route/viewport combination. It also confirms that the native model file input stays visually hidden and that the bundled fixture action appears in the empty Workbench. The current styles implement light mode only. Set `ALTER_BROWSER_CHANNEL=chrome` to use an installed Google Chrome instead of Playwright's downloaded Chromium.
+After a web build, install the pinned Playwright Chromium build with `npm run test:browser:install -w @alter/web`. For the layout/accessibility matrix without running a GPU probe or benchmark, run `ALTER_SKIP_RUNTIME_PROBE=1 npm run test:browser -w @alter/web`. This visits Landing and Workbench at 320, 375, 768, 1024, 1280, and 1920 pixel widths (12 route/viewport cases in light mode), checks horizontal overflow and visible controls, and runs axe WCAG 2.0/2.1 A/AA on each case. It also confirms that native model and artifact file inputs stay visually hidden and that the bundled fixture action appears in the empty Workbench. The default `npm run test:browser -w @alter/web` additionally activates the browser runtime report and its fixed probe. The current styles implement light mode only. Set `ALTER_BROWSER_CHANNEL=chrome` to use an installed Google Chrome instead of Playwright's downloaded Chromium.
 
 When tensor statistics are requested for multiple tensors in quick succession, the workbench only displays the newest request's result. Replacing the selected model invalidates any pending statistics request, so a late response from the previous selection is ignored.
 
