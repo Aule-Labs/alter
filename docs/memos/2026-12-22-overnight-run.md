@@ -1,0 +1,9 @@
+# Engineering memo — overnight run
+
+Implemented selection-aware research statistics and a versioned run-receipt writer, schema, fixture, and focused tests on separate branches. The statistics helpers support grouped bootstrap summaries, per-template effects, Holm adjustment over 12 hypotheses, and block-preserving max-stat permutation. The receipt work hashes required inputs, records evidence-tagged device data, validates provenance, and packages its schema with the engine wheel.
+
+The metadata-only CLI remains blocked because the mainline runtime contract lacks `maxShards` and `maxTensors`; adding guessed limits would violate the contract boundary and overlap PR #9/#11-owned files. Figure provenance is deferred until A/B/C gates pass. Research 001 still has no prompt-level results from which to claim corrected Head 10 statistics.
+
+Verification: statistics focused tests 11 passed; receipt Python tests 23 passed; receipt Ajv contract tests 5 passed; Ruff check/format and final wheel inspection passed; final receipt workspace build passed across five packages without TypeScript/Vite warnings. Lint exited 0 with one existing unused `GPUBufferLike` warning. A full JavaScript suite ran on the statistics branch (111/111) and an agent reported a pre-hardening receipt run (114/114); both include synthetic fixture execution, so they are disclosed but not used as acceptance evidence. No full native suite or CI ran, no model checkpoint or physical device inference occurred, and there was no PR, merge, publish, or deployment.
+
+Next action: finish the shared #11 follow-up and its exact-head CI, rebase/verify #9, then add the missing versioned limits before resuming the CLI. Keep all acceptance counts tied to their exact commit and run the full inference-containing matrix only in an explicitly permitted window.

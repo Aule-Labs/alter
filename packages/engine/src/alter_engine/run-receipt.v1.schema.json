@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alter.aulelabs.dev/schemas/run-receipt.v1.schema.json",
+  "title": "Alter Run Receipt v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "alter_commit",
+    "created_utc",
+    "model",
+    "prompts",
+    "tokenizer",
+    "hooks",
+    "interventions",
+    "seed",
+    "sampling_parameters",
+    "runtime",
+    "device",
+    "results",
+    "limits_applied",
+    "notes"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "alter_commit": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" },
+    "created_utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "(?:Z|\\+00:00)$"
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "file_sha256", "config_sha256", "family_id"],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "allOf": [
+            { "not": { "pattern": "^(?:[A-Za-z]:|[fF][iI][lL][eE]:)" } },
+            { "not": { "pattern": "^\\.{1,2}$" } },
+            {
+              "anyOf": [
+                { "pattern": "^[^:/\\\\\\s]+$" },
+                { "pattern": "^[A-Za-z][A-Za-z0-9+.-]*://[^/\\\\\\s][^\\\\\\s]*$" },
+                { "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:(?!//)[^\\\\\\s]+$" }
+              ]
+            }
+          ]
+        },
+        "file_sha256": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^(?!\\.{1,2}$)[^/\\\\]+$" },
+          "additionalProperties": { "$ref": "#/$defs/sha256" }
+        },
+        "config_sha256": { "$ref": "#/$defs/sha256" },
+        "family_id": { "type": "string", "minLength": 1 },
+        "model_spec": { "type": "object", "description": "Optional serialized ModelSpec fields; shape is owned by the source ModelSpec contract." }
+      }
+    },
+    "prompts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "sha256"],
+        "properties": {
+          "text": { "type": "string" },
+          "sha256": { "$ref": "#/$defs/sha256" }
+        }
+      }
+    },
+    "tokenizer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "revision", "token_counts_per_prompt"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "revision": { "type": "string", "minLength": 1 },
+        "token_counts_per_prompt": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "hooks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "shape", "dtype"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "shape": { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1 } },
+          "dtype": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "interventions": { "type": "array", "items": { "type": "object" } },
+    "seed": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
+    "sampling_parameters": { "type": "object" },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["backend", "compute_dtype", "library_versions"],
+      "properties": {
+        "backend": { "type": "string", "minLength": 1 },
+        "compute_dtype": { "type": "string", "minLength": 1 },
+        "library_versions": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "device": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/deviceProbe" }
+    },
+    "results": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "values": { "type": "object" },
+        "file": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "sha256"],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?!\\.{1,2}$)[^/\\\\]+$",
+              "description": "Result file basename, co-located with the receipt."
+            },
+            "sha256": { "$ref": "#/$defs/sha256" }
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "required": ["values"],
+          "properties": { "values": true, "file": false }
+        },
+        {
+          "required": ["file"],
+          "properties": { "file": true, "values": false }
+        }
+      ]
+    },
+    "limits_applied": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "value"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "value": {},
+          "unit": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "notes": { "type": "string", "maxLength": 2000 }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "deviceProbe": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value", "source"],
+          "properties": {
+            "value": {
+              "oneOf": [
+                { "type": "string" },
+                { "type": "number" },
+                { "type": "boolean" }
+              ]
+            },
+            "source": { "enum": ["measured", "reported", "default"] }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value", "source"],
+          "properties": {
+            "value": { "type": "null" },
+            "source": { "const": "unknown" }
+          }
+        }
+      ]
+    }
+  }
+}
