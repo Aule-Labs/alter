@@ -1,57 +1,55 @@
 # Integrated blocker closeout
 
-Date: 2026-12-22 UTC. The source tree under review is
-`81560d8dcf886bbff028585897108009ae912068` on
-`codex/alter-product-rebased`.
+Date: 2026-12-22 UTC
 
-## What changed and why
+## Result
 
-Reconciled the current integration against merged source PRs #9, #11, #14,
-#16, #17, #18, and #19. The shared shard/tensor caps, metadata-only Tier 0
-inspection, family fixture adapters, reduced-context runtime verdict,
-selection-aware statistics, and reproducible run receipts are present. The
-Workbench displays model-derived memory terms and their assumptions, and keeps
-browser total free memory unknown. Head 10 copy in the staged static bundle
-states the 12-candidate selection context.
+Source PR #20 and static-site PR #8 are merged and deployed. The source merged
+at `af3e7f322196331e8edec21fdd15c3b5ba1e8c67`; both exact-head checks passed on
+run `51139845215`. The site merged at `17780faa38af0c96eebddfe63f174775ed1fbcc5`.
+The original dirty checkout was left untouched.
 
-Added one exact-commit test-count record, one current integration run report,
-updated the current README/status/progress and limit-audit references, and
-replaced the stale source blocker list with the remaining source/site/record
-release gates and explicit unsupported boundaries.
+The browser guide says Head 10 was selected from 12 candidate heads and keeps
+family support bounded to synthetic fixture parity for non-GPT-2 families.
+Production robots, sitemap, landing, Workbench, guide, and Dense format routes
+returned HTTP 200. GPTBot, OAI-SearchBot, ChatGPT-User, and Googlebot received
+HTTP 200 for `robots.txt`. Production Playwright/axe passed all 12 Landing and
+Workbench viewport cases.
 
-## Verification
+## Verification and outcomes
 
-On the exact clean source tree `81560d8dcf886bbff028585897108009ae912068`:
+The single canonical test-count record is
+[`docs/dev/test-counts.md`](../dev/test-counts.md), tied to source commit
+`81560d8dcf886bbff028585897108009ae912068`: build passed, JavaScript tests
+149/149, native tests 218/218, lint/Ruff/format/whitespace checks passed, and
+12 local Playwright/axe cases passed. Exact-head CI also passed for the merged
+source PR.
 
-- `npm run build` passed across all five workspaces without TypeScript or Vite
-  warnings.
-- `PATH=/tmp/alter-py-env/bin:$PATH ALTER_PYTHON=/tmp/alter-py-env/bin/python npm test`
-  passed 149/149 (33 contracts/research, 5 CLI, 89 WebGPU, 3 web-guide, 19 MCP).
-- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest -q tests/native`
-  passed 218/218.
-- `npm run lint`, Ruff check/format, `git diff --check`, and the 12-case
-  Playwright/axe route matrix passed.
-- Headless Chromium had no WebGPU adapter; its fixed benchmark was unavailable.
-  No physical WebGPU, CUDA, or broad pretrained-family result is claimed.
+The static site passed `npm run build --prefix web/landing`,
+`node scripts/build-static.mjs`, and `npm run test:alter-copy`. The 12-case
+browser matrix passed against both the exact local static root and deployed
+production. Headless Chromium had no WebGPU adapter and the fixed benchmark was
+unavailable; no physical WebGPU, CUDA, or broad pretrained-family evidence is
+claimed.
 
-The first Ruff format invocation used two nonexistent test paths and exited
-nonzero; the corrected invocation targeted `tests/native/test_research_stats.py`
-and `tests/native/test_run_receipts.py` and passed. No code or test failure
-remains.
+## Limitations and failure handling
 
-## Remaining gates and risks
+Vercel reported both preview deployments ready, but direct preview requests
+showed a deployment-protection login page. Those responses were not counted as
+route passes. Production was verified after merge instead. One initial local
+browser attempt targeted an already-running Vite process from the original
+checkout and timed out on stale markup; it was discarded. The exact PR static
+bundle and production runs passed.
 
-Source PR #20 is open at `81560d8dcf886bbff028585897108009ae912068`, and its
-two required CI jobs passed on run `51139316949`. The static-site branch must
-be refreshed from merged source, tested on a Vercel preview, merged, and checked
-in production. Then regenerate and inspect the Full Summary PDF and update
-AIOS/Notion with the actual release evidence.
-Render MCP deployment and npm publication are separate and have not been
-performed. Unsupported execution families and physical hardware boundaries are
-listed in `docs/STATUS.md` and `docs/testing/verification-matrix.md`.
+Render MCP deployment and npm package publication remain separate and
+uncompleted. Pretrained Llama/Mistral/Qwen2/GPT-NeoX/Pythia inference, CUDA/MLX
+parity, physical-WebGPU performance, and browser transformer interventions
+remain unsupported or unverified. Memory estimates are admission guidance,
+not peak-memory guarantees. Research 001 is conditional; Head 10 was selected
+from 12 candidates without a correction or held-out prompt validation.
 
 ## Next action
 
-Recheck the current count-document PR head, merge source PR #20, rebuild the static
-bundle from merged `main`, then verify preview and production before closing
-this memo.
+No source or static-site deployment blocker remains. Recheck production routes
+and crawler policy after future site releases. Keep unrelated Render and npm
+release work on their separate tracks.

@@ -1,70 +1,91 @@
-# Alter integration and release run report
+# Alter integrated release report
 
 Date: 2026-12-22 UTC
 
-Integration tree reviewed: `81560d8dcf886bbff028585897108009ae912068` on
-`codex/alter-product-rebased`.
+## Source release
 
-## Integrated source
+Alter PR #20 merged as `af3e7f322196331e8edec21fdd15c3b5ba1e8c67` from exact
+head `4bfd0c188cb78a7cf8457bc1e74f6e8443c7e826`. Both required GitHub Actions
+jobs passed on run `51139845215`. The merged source tree matches tested commit
+`81560d8dcf886bbff028585897108009ae912068`; its sole current count record is
+[`test-counts.md`](test-counts.md).
 
-The branch includes the current source mainline plus the runtime-aware browser
-Workbench, visible estimator assumptions, the full memory verdict, public
-crawler-policy documentation, and current support boundaries. Earlier source
-PRs #9, #11, #14, #16, #18, and #19 are merged. The integrated product branch
-still needs its own source PR and exact-head CI before it can be called
-released.
+The integration contains the runtime-aware browser Workbench, visible memory
+estimate assumptions, metadata-only Tier 0 inspection, synthetic family-adapter
+fixture parity, selection-aware research statistics, reproducible run receipts,
+and current support boundaries. The full local matrix on the count-source tree
+passed: five-workspace build without TypeScript/Vite warnings, JavaScript tests
+149/149, native pytest 218/218, lint, Ruff check/format, and whitespace check.
 
-The implementation supports Tier 0 local/explicit-URL metadata inspection,
-native GPT-2 local experiments, deterministic family-adapter fixture parity,
-and the documented browser Dense v1 path. Synthetic parity for Llama, Mistral,
-Qwen2, and GPT-NeoX/Pythia does not mean pretrained inference or interventions
-are supported. Runtime verdicts display their estimate assumptions; WebGPU
-adapter limits are not presented as total free memory.
+## Static-site release
 
-## Verification
+TaxCollector23/ranganbalaji PR #8 merged as
+`17780faa38af0c96eebddfe63f174775ed1fbcc5`. The site bundle was built from the
+same source tree recorded above. Its LLM guide retains model-family limitations
+and qualifies the Research 001 Head 10 result as selected from 12 candidate
+heads.
 
-The canonical local matrix is in [`test-counts.md`](test-counts.md): 149/149
-JavaScript tests, 218/218 native tests, five-workspace build, lint, Ruff, and
-12 local Playwright/axe cases all passed on the exact source tree above. The
-headless browser had no WebGPU adapter, so no physical-device result is claimed.
-Research 001 reports a 96-example, 192-cell scan. Its Head 10 pooled task result
-was selected from 12 candidate heads, with no multiple-comparison correction
-or held-out prompt validation.
+Local static-site verification passed:
 
-## Release sequence and current state
+- `npm run build --prefix web/landing`
+- `node scripts/build-static.mjs`
+- `npm run test:alter-copy`
+- The browser command against the exact local static root:
 
-1. Open the integrated source release PR from `codex/alter-product-rebased`.
-2. Wait for all checks on its exact head; merge through GitHub when green.
-3. Rebuild the web app from merged source `main` and refresh the static-site
-   worktree with those assets and the Head 10 candidate-count qualifier.
-4. Open the static-site PR and verify the Vercel preview: Landing, Workbench,
-   `llms.txt`, `robots.txt`, sitemap, route status, and Playwright/axe.
-5. Merge the site PR and repeat the route, crawler, and browser checks against
-   production.
+  ```sh
+  ALTER_SITE_BASE_URL=http://127.0.0.1:42736/alter-ai \
+  ALTER_WORKBENCH_URL=http://127.0.0.1:42736/alter-ai/workbench \
+  npm run test:browser -w @alter/web
+  ```
 
-Source PR #20 is open at `81560d8dcf886bbff028585897108009ae912068`; both
-required CI jobs passed on exact-head run `51139316949`. The source merge is
-pending. The static-site correction remains on its local branch; no new preview
-or production deploy has yet been checked.
-Its bundle matches the source Workbench build, the copy-boundary script passed,
-and its local static build/browser/route checks passed. The existing public
-crawler policy is live. Vercel's normal GitHub integration is the deployment
-path; direct Vercel CLI deployment is not used because its authenticated
-account does not own the connected project.
+  It passed 12 Landing/Workbench viewport cases at 320, 375, 768, 1024, 1280,
+  and 1920px; no WCAG 2.0/2.1 A/AA violations, horizontal overflow, clipped
+  controls, page errors, or external requests. It also checked the hidden file
+  input, fixture action, runtime source labels, and browser probe status.
 
-The Render MCP service is a separate deployment. `render.yaml` keeps automatic
-deployment disabled, and this run has not verified a Render service or
-configured production API key. npm packages remain unpublished. Neither is
-required for the static website release.
+Both Vercel preview deployment checks passed, but the preview host returned its
+`Login – Vercel` deployment-protection page instead of site content. Preview
+HTTP 200 login pages were not counted as route passes. Production was checked
+after merge:
 
-## Boundaries that remain after the release
+| Route or request | Result |
+| --- | --- |
+| `/robots.txt` | HTTP 200; allows GPTBot, OAI-SearchBot, ChatGPT-User, and `*` |
+| `/sitemap.xml` | HTTP 200; includes `/alter-ai/` |
+| `/alter-ai/` | HTTP 200 |
+| `/alter-ai/workbench/` | HTTP 200 |
+| `/alter-ai/llms.txt` | HTTP 200; includes “selected from 12 candidate heads” |
+| `/alter-ai/dense-safetensors-v1.md` | HTTP 200 |
+| GPTBot, OAI-SearchBot, ChatGPT-User, Googlebot requests to `/robots.txt` | HTTP 200 each |
 
-- Closed/API-only model adapters and cloud inference are not implemented.
-- Pretrained Llama, Mistral, Qwen2, and GPT-NeoX/Pythia execution is unsupported;
-  their adapter evidence is synthetic fixture parity only.
-- CUDA, MLX, and physical-WebGPU inference/performance have not been verified.
-- Browser transformer inference and interventions are unsupported.
-- Estimate values are bounded admission guidance, not peak-memory guarantees;
-  browser `adapter.limits` are per-resource constraints, not total free VRAM.
-- Research effects are conditional on the supplied prompts, metric, and
-  interventions. Head 10 was selected from the same 12-candidate set.
+The production browser command was:
+
+```sh
+ALTER_SITE_BASE_URL=https://www.rangan.xyz/alter-ai \
+ALTER_WORKBENCH_URL=https://www.rangan.xyz/alter-ai/workbench \
+npm run test:browser -w @alter/web
+```
+
+The 12-case production Playwright/axe matrix passed with the same accessibility,
+layout, and runtime boundaries as the local run. In headless Chromium, WebGPU
+was unavailable and the fixed matmul/prefill probe did not run. This is not
+physical-GPU evidence.
+
+## Product boundaries and separate deployment work
+
+Synthetic family fixture parity does not establish pretrained Llama, Mistral,
+Qwen2, or GPT-NeoX/Pythia inference. CUDA, MLX, and physical-WebGPU performance
+remain unverified; browser transformer execution and interventions are
+unsupported. Estimate values are bounded admission guidance, not peak-memory
+proofs. Research 001 remains conditional on its prompts and metric; Head 10 was
+selected from 12 candidates without held-out prompt validation or
+multiple-comparison correction.
+
+Render MCP deployment and npm publication were not part of the static release.
+The Render deployment remains disabled and unverified; npm packages remain
+unpublished. These are separate release tracks and are not blockers for the
+public static Workbench.
+
+The root crawler decision and production evidence are recorded in
+[`../browser/crawler-policy.md`](../browser/crawler-policy.md) and
+[`../decisions/ADR-0002-public-crawler-access.md`](../decisions/ADR-0002-public-crawler-access.md).
