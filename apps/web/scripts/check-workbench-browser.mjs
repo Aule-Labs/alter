@@ -145,15 +145,19 @@ try {
   const runtimeSummary = await page.locator(".runtime-panel .runtime-metrics").innerText();
   const benchmarkSummary = await page.locator(".runtime-panel .runtime-benchmark").innerText();
   const availability = runtimeSummary.includes("Available") ? "available" : runtimeSummary.includes("Unavailable") ? "unavailable" : "unknown";
-  const benchmarkStatus = benchmarkSummary.startsWith("Fixed matmul benchmark unavailable:")
+  const lowerBenchmarkSummary = benchmarkSummary.toLowerCase();
+  const benchmarkStatus = lowerBenchmarkSummary.startsWith("fixed webgpu benchmark timed_out") || lowerBenchmarkSummary.startsWith("fixed webgpu benchmark unavailable")
     ? "unavailable"
-    : benchmarkSummary.includes("cached for this device profile")
+    : lowerBenchmarkSummary.includes("cached for this browser session")
       ? "cached"
-      : benchmarkSummary.includes("measured in this session")
+      : lowerBenchmarkSummary.includes("measured in this browser session")
         ? "measured"
         : "unknown";
+  if (benchmarkStatus !== "unavailable" && (!benchmarkSummary.includes("GFLOP/s") || !benchmarkSummary.includes("tokens/s"))) {
+    throw new Error("The completed benchmark did not show both matmul GFLOP/s and prefill tokens/s.");
+  }
   const caseCount = routes.length * widths.length * schemes.length;
-  console.log("PASS: " + routes.length + " routes (" + routes.map((route) => route.name).join(", ") + "), " + caseCount + " route/viewport/scheme cases at " + widths.join(", ") + "px in " + schemes.join(" and ") + " mode; axe WCAG 2.0/2.1 A/AA passed with no horizontal overflow, clipped controls, page errors, or external requests. Native file input is visually hidden and the bundled fixture action is present. Runtime source tags rendered; browser reports WebGPU " + availability + "; fixed matmul " + benchmarkStatus + ". Browser " + browser.version() + ". " + (schemes.includes("dark") ? "Dark scheme is supported." : "Dark mode is not implemented by the current Workbench styles."));
+  console.log("PASS: " + routes.length + " routes (" + routes.map((route) => route.name).join(", ") + "), " + caseCount + " route/viewport/scheme cases at " + widths.join(", ") + "px in " + schemes.join(" and ") + " mode; axe WCAG 2.0/2.1 A/AA passed with no horizontal overflow, clipped controls, page errors, or external requests. Native file input is visually hidden and the bundled fixture action is present. Runtime source tags rendered; browser reports WebGPU " + availability + "; fixed matmul/prefill probe " + benchmarkStatus + ". Browser " + browser.version() + ". " + (schemes.includes("dark") ? "Dark scheme is supported." : "Dark mode is not implemented by the current Workbench styles."));
 } finally {
   await browser?.close();
   if (server && !server.killed) server.kill("SIGTERM");

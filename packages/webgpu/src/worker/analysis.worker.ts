@@ -4,7 +4,7 @@ import { conservativeBrowserProfile, MAX_MODEL_BYTES } from "../resource.js";
 import { estimateModelMemory, type MemoryEstimate, type ModelReport, type ModelTensorStorage } from "@alter/shared";
 import { createWebGpuEngine, type GPUApiLike, type GPUAdapterLike, type GPUDeviceLike, type GpuCapabilities, type WebGpuEngine } from "../webgpu.js";
 import { describeWebGpuAdapter, type BrowserDeviceProbe } from "../device-probe.js";
-import { runWebGpuMatmulBenchmark, type WebGpuMatmulBenchmarkResult } from "../device-benchmark.js";
+import { runWebGpuBenchmark, type WebGpuBenchmarkResult } from "../device-benchmark.js";
 import { inspectModelMetadata } from "../metadata-reader.js";
 import {
   describeDenseSafetensorsModel,
@@ -238,7 +238,7 @@ export function installBrowserAnalysisWorker(
               ? { ...adapterProbe, available: { value: null, source: "unknown", detail: adapterError } }
               : adapterProbe;
           let capabilities: GpuCapabilities | { available: false; reason: string };
-          let benchmark: WebGpuMatmulBenchmarkResult | null = null;
+          let benchmark: WebGpuBenchmarkResult | null = null;
           let benchmarkReason: string | undefined;
           if (!gpu) {
             capabilities = { available: false, reason: "WebGPU is unavailable. Use metadata inspection or the native runner." };
@@ -257,10 +257,10 @@ export function installBrowserAnalysisWorker(
             let device: GPUDeviceLike | undefined;
             try {
               device = await withTimeout(adapter.requestDevice(), 500, (lateDevice) => lateDevice.destroy());
-              benchmark = await runWebGpuMatmulBenchmark(device, probe);
-              if (benchmark.status !== "completed") benchmarkReason = benchmark.reason ?? "The fixed matmul benchmark did not complete.";
+              benchmark = await runWebGpuBenchmark(device, probe);
+              if (benchmark.status !== "completed") benchmarkReason = benchmark.reason ?? "The fixed WebGPU benchmark did not complete.";
             } catch (error) {
-              benchmarkReason = error instanceof Error ? error.message : "WebGPU could not create a device for the fixed matmul benchmark.";
+              benchmarkReason = error instanceof Error ? error.message : "WebGPU could not create a device for the fixed benchmark.";
             } finally {
               device?.destroy();
             }

@@ -249,7 +249,7 @@ function MetadataOverview({ report, selectedBytes }: { report: ModelReport; sele
         <span>Query heads <b>{attention.queryHeads === null ? "Unknown" : FORMATTER.format(attention.queryHeads)}</b></span>
         <span>KV heads <b>{attention.kvHeads === null ? "Unknown" : FORMATTER.format(attention.kvHeads)}</b></span>
         <span>Head width <b>{attention.headDim === null ? "Unknown" : FORMATTER.format(attention.headDim)}</b></span>
-        <span>Header tensor bytes <b>{report.tensorBytes === null ? "Unknown" : formatBytes(report.tensorBytes)}</b></span>
+        <span>Tensor storage bytes <b>{report.tensorBytes === null ? "Unknown" : formatBytes(report.tensorBytes)}</b></span>
       </div>
       <p className="limitation-line">Metadata-only. Alter read config and Safetensors headers; it did not read weight payloads.</p>
       <p className="limitation-line">A family report status does not establish that browser execution is implemented or verified for this model.</p>
@@ -338,12 +338,13 @@ function RuntimePanel({ profile, manifest, modelReport, memoryEstimate, metadata
           </details>
           {profile.benchmark?.status === "completed" ? (
             <p className="runtime-benchmark" role="status" aria-live="polite">
-              Fixed {profile.benchmark.matrixDimension}×{profile.benchmark.matrixDimension} matmul: <strong>{profile.benchmark.gflops.value?.toFixed(3) ?? "Unknown"} GFLOP/s</strong> <SourceTag source={profile.benchmark.gflops.source} />
-              {profile.benchmark.cached ? " · cached for this device profile" : " · measured in this session"}. This is not a machine score and does not predict model tokens per second.
+              Fixed {profile.benchmark.config.matmulSize}×{profile.benchmark.config.matmulSize} matmul: <strong>{profile.benchmark.matmul.gflops.value?.toFixed(3) ?? "Unknown"} GFLOP/s</strong> <SourceTag source={profile.benchmark.matmul.gflops.source} />.
+              Tiny causal prefill ({profile.benchmark.forward.tokens} tokens): <strong>{profile.benchmark.forward.tokensPerSecond.value?.toFixed(2) ?? "Unknown"} tokens/s</strong> <SourceTag source={profile.benchmark.forward.tokensPerSecond.source} />.
+              {profile.benchmark.cached ? " Cached for this browser session." : " Measured in this browser session."} These rates describe fixed generated workloads and do not predict performance for the selected model.
             </p>
           ) : (
             <p className="runtime-benchmark" role="status" aria-live="polite">
-              Fixed matmul benchmark unavailable: {profile.benchmark?.reason ?? profile.benchmarkReason ?? "No WebGPU device was probed."}
+              Fixed WebGPU benchmark {profile.benchmark?.status ?? "unavailable"}: {profile.benchmark?.reason ?? profile.benchmarkReason ?? "No WebGPU device was probed."}
             </p>
           )}
           <p className="runtime-caveat">

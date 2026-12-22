@@ -1,12 +1,12 @@
 import type { DenseIntervention, DenseNetworkModel, DenseExperimentResult, GpuCapabilities } from "../webgpu.js";
 import type { BrowserDeviceProbe } from "../device-probe.js";
-import type { WebGpuMatmulBenchmarkResult } from "../device-benchmark.js";
+import type { WebGpuBenchmarkResult } from "../device-benchmark.js";
 import type { MemoryEstimate, ModelManifest, ModelReport } from "@alter/shared";
 import type { TensorStatistics } from "../safetensors.js";
 import type { DenseSafetensorsConfiguration } from "../dense-safetensors.js";
 
 export type { BrowserDeviceProbe, ProbeValue, ProbeValueSource } from "../device-probe.js";
-export type { WebGpuMatmulBenchmarkResult } from "../device-benchmark.js";
+export type { WebGpuBenchmarkConfig, WebGpuBenchmarkResult, WebGpuMatmulBenchmarkResult } from "../device-benchmark.js";
 export type { MemoryEstimate, ModelReport } from "@alter/shared";
 
 export interface DenseExecutionInfo {
@@ -50,7 +50,7 @@ export type BrowserWorkerResponse =
     type: "RUNTIME_PROFILE";
     capabilities: GpuCapabilities | { available: false; reason: string };
     probe: BrowserDeviceProbe;
-    benchmark: WebGpuMatmulBenchmarkResult | null;
+    benchmark: WebGpuBenchmarkResult | null;
     benchmarkReason?: string;
   }
   | { id: string; type: "MODEL_LOADED"; manifest: ModelManifest; denseExecution: { available: true; info: DenseExecutionInfo } | { available: false; reason: string }; modelReport?: ModelReport; memoryEstimate?: MemoryEstimate | null; metadataWarning?: string }
