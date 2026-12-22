@@ -34,6 +34,11 @@ construction. These bounded finalization steps cannot be preempted while a
 Web Crypto digest or synchronous parser is running; if they finish after the
 deadline, inspection returns `OPERATION_TIMEOUT`.
 
+For HTTP ranges, the application retains at most the exact requested byte
+count and cancels the stream as soon as a larger chunk arrives. Fetch can hand
+JavaScript one oversized stream chunk before the reader can inspect its size;
+cancellation stops later delivery but cannot undo that chunk's allocation.
+
 The per-header, aggregate-header, config JSON, JSON control-request, and
 operation limits come from the versioned shared file
 `packages/shared/src/runtime-limits.v1.json`. Browser worker messages are

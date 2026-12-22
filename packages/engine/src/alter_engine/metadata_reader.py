@@ -7,6 +7,8 @@ import json
 import os
 import re
 import struct
+import subprocess
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -453,11 +455,11 @@ def _parse_remote_source(source: _RemoteSource, max_header_bytes: int, max_tenso
     return rows, prefix + header_bytes
 
 
-def inspect_remote_model_metadata(
+def _inspect_remote_model_metadata(
     config_url: str,
     *,
     base_url: str | None = None,
-    opener: Callable[..., Any] = _SAFE_URL_OPEN,
+    opener: Callable[..., Any],
     max_shards: int = MAX_SHARDS,
     max_tensors: int = MAX_TENSORS,
     max_header_bytes: int | None = None,
@@ -534,3 +536,117 @@ def inspect_remote_model_metadata(
     report = _report(configuration, config_bytes, clean_rows, digests, []).to_dict()
     _remaining_timeout(deadline)
     return report
+
+
+def _run_remote_reader_process(
+    config_url: str,
+    *,
+    base_url: str | None,
+    max_shards: int,
+    max_tensors: int,
+    max_header_bytes: int | None,
+    max_total_header_bytes: int | None,
+    max_config_bytes: int | None,
+    max_operation_ms: int,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + max_operation_ms / 1000
+    request_payload = json.dumps({
+        "configUrl": config_url,
+        "baseUrl": base_url,
+        "maxShards": max_shards,
+        "maxTensors": max_tensors,
+        "maxHeaderBytes": max_header_bytes,
+        "maxTotalHeaderBytes": max_total_header_bytes,
+        "maxConfigBytes": max_config_bytes,
+        "maxOperationMs": max_operation_ms,
+    }, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    try:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "alter_engine.metadata_worker"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError as exc:
+        raise EngineError("OPERATION_UNSUPPORTED", "Could not start the bounded remote metadata reader process.", {"reason": str(exc)}) from exc
+
+    try:
+        timeout = _remaining_timeout(deadline)
+        try:
+            output, _ = process.communicate(input=request_payload, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            process.kill()
+            process.communicate()
+            raise EngineError("OPERATION_TIMEOUT", "Remote metadata inspection exceeded the shared operation limit.") from exc
+        _remaining_timeout(deadline)
+    except BaseException:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()
+        raise
+
+    if process.returncode != 0:
+        raise _invalid("Bounded remote metadata reader process exited without a report.", exitCode=process.returncode)
+    try:
+        response = json.loads(output.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise _invalid("Bounded remote metadata reader returned invalid JSON.") from exc
+    _remaining_timeout(deadline)
+    if not isinstance(response, dict) or type(response.get("ok")) is not bool:
+        raise _invalid("Bounded remote metadata reader returned an invalid response envelope.")
+    if response["ok"] is False:
+        error = response.get("error")
+        if not isinstance(error, dict) or not isinstance(error.get("code"), str) or not isinstance(error.get("message"), str):
+            raise _invalid("Bounded remote metadata reader returned a malformed error.")
+        details = error.get("details")
+        raise EngineError(error["code"], error["message"], details if isinstance(details, dict) else None)
+    report = response.get("report")
+    if not isinstance(report, dict):
+        raise _invalid("Bounded remote metadata reader did not return a report.")
+    _remaining_timeout(deadline)
+    return report
+
+
+def inspect_remote_model_metadata(
+    config_url: str,
+    *,
+    base_url: str | None = None,
+    opener: Callable[..., Any] | None = None,
+    max_shards: int = MAX_SHARDS,
+    max_tensors: int = MAX_TENSORS,
+    max_header_bytes: int | None = None,
+    max_total_header_bytes: int | None = None,
+    max_config_bytes: int | None = None,
+    max_operation_ms: int | None = None,
+) -> dict[str, Any]:
+    """Inspect an explicit remote model under a killable default-path deadline.
+
+    Passing an opener is a deterministic test/integration seam and executes in
+    the current process; its deadline is cooperative. The default opener runs
+    in a child process that can be terminated even during DNS, connect, or
+    response-header acquisition.
+    """
+    if opener is not None:
+        return _inspect_remote_model_metadata(
+            config_url,
+            base_url=base_url,
+            opener=opener,
+            max_shards=max_shards,
+            max_tensors=max_tensors,
+            max_header_bytes=max_header_bytes,
+            max_total_header_bytes=max_total_header_bytes,
+            max_config_bytes=max_config_bytes,
+            max_operation_ms=max_operation_ms,
+        )
+
+    bounded_operation_ms = _shared_limit(max_operation_ms, "maxOperationMs", "max_operation_ms")
+    return _run_remote_reader_process(
+        config_url,
+        base_url=base_url,
+        max_shards=max_shards,
+        max_tensors=max_tensors,
+        max_header_bytes=max_header_bytes,
+        max_total_header_bytes=max_total_header_bytes,
+        max_config_bytes=max_config_bytes,
+        max_operation_ms=bounded_operation_ms,
+    )

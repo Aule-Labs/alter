@@ -53,6 +53,16 @@ and report materialization are bounded by the bytes already accepted but are
 not preempted mid-operation; if they finish after the deadline, the reader
 returns `OPERATION_TIMEOUT`.
 
+The default native remote-reader path runs in a child process and terminates
+and reaps that process when its absolute deadline expires, covering blocking
+DNS, connect, and HTTP response-header acquisition as well as body reads. A
+caller-supplied opener remains an in-process testing/integration seam; its
+operation deadline is cooperative and cannot forcibly cancel an arbitrary
+blocking opener. The browser retains no more than the requested range length,
+but Fetch may deliver one oversized stream chunk before JavaScript can inspect
+it. Cancelling the stream stops subsequent delivery; it cannot preempt the
+already-delivered chunk allocation.
+
 The TypeScript entry points are `inspectModelMetadata` and
 `inspectRemoteModelMetadata` from `@alter/webgpu`. Python exports
 `inspect_model_metadata` and `inspect_remote_model_metadata` from

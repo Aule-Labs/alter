@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import http.server
 import json
+import socketserver
 import struct
+import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Self
@@ -303,6 +307,110 @@ def test_remote_reader_returns_timeout_when_report_finalization_finishes_late(mo
         inspect_remote_model_metadata("https://example.test/model/config.json", opener=opener, max_operation_ms=100)
     assert report_called
     assert error.value.code == "OPERATION_TIMEOUT"
+
+
+def test_default_remote_reader_uses_killable_worker_for_successful_ranges() -> None:
+    header = json.dumps({"weight": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}}, separators=(",", ":")).encode()
+    model_bytes = struct.pack("<Q", len(header)) + header + b"\0" * 4
+    config_bytes = json.dumps({"model_type": "gpt2", "n_layer": 1, "n_head": 2, "n_embd": 4}).encode()
+    ranges: list[str] = []
+
+    class ModelHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path == "/model/config.json":
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(config_bytes)))
+                self.end_headers()
+                self.wfile.write(config_bytes)
+            elif self.path == "/model/model.safetensors.index.json":
+                self.send_error(404)
+            elif self.path == "/model/model.safetensors":
+                value = self.headers.get("Range")
+                if value is None:
+                    self.send_error(416)
+                    return
+                ranges.append(value)
+                start_text, end_text = value.removeprefix("bytes=").split("-")
+                start, end = int(start_text), int(end_text)
+                body = model_bytes[start : end + 1]
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(model_bytes)}")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.send_error(404)
+
+        def log_message(self, _format: str, *_args: object) -> None:
+            return
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ModelHandler)
+    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server_thread.start()
+    try:
+        report = inspect_remote_model_metadata(f"http://127.0.0.1:{server.server_address[1]}/model/config.json", max_operation_ms=5_000)
+        assert report["supportStatus"] == "supported"
+        assert report["tensorCount"] == 1
+        assert ranges == ["bytes=0-7", f"bytes=8-{7 + len(header)}"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        server_thread.join(timeout=1.0)
+
+
+def test_default_remote_reader_kills_child_during_slow_http_header(monkeypatch: pytest.MonkeyPatch) -> None:
+    header_started = threading.Event()
+    client_disconnected = threading.Event()
+    children: list[subprocess.Popen[bytes]] = []
+
+    class SlowHeaderHandler(socketserver.BaseRequestHandler):
+        def handle(self) -> None:
+            request = bytearray()
+            while b"\r\n\r\n" not in request:
+                chunk = self.request.recv(4096)
+                if not chunk:
+                    return
+                request.extend(chunk)
+            try:
+                self.request.sendall(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+                header_started.set()
+                for _ in range(300):
+                    self.request.sendall(b"x")
+                    time.sleep(0.02)
+            except OSError:
+                client_disconnected.set()
+
+    class SlowHeaderServer(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    original_popen = metadata_reader.subprocess.Popen
+
+    def record_child(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
+        child = original_popen(*args, **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(metadata_reader.subprocess, "Popen", record_child)
+    with SlowHeaderServer(("127.0.0.1", 0), SlowHeaderHandler) as server:
+        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        port = server.server_address[1]
+        started = time.monotonic()
+        try:
+            with pytest.raises(EngineError) as error:
+                inspect_remote_model_metadata(f"http://127.0.0.1:{port}/config.json", max_operation_ms=1200)
+            elapsed = time.monotonic() - started
+            assert error.value.code == "OPERATION_TIMEOUT"
+            assert header_started.is_set()
+            assert len(children) == 1
+            assert children[0].poll() is not None
+            assert elapsed < 2.5
+            assert client_disconnected.wait(1.0)
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join(timeout=1.0)
 
 
 def test_remote_reader_rejects_embedded_credentials_before_network_access() -> None:

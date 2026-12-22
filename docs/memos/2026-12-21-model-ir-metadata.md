@@ -55,24 +55,35 @@ the requested interval, cancel the response stream on overflow and status,
 range, content-length, or body-length mismatch, and never call `arrayBuffer()`
 on a Range response. Native config/index/range reads stream through `read1`,
 set the underlying socket timeout to the remaining absolute deadline before
-each read, and check the deadline after each read. Slow-drip regression tests
-confirm that partial bytes cannot reset the whole operation timeout. Both
-implementations check deadlines before and after report construction and at
-the final return. Parsing, hashing, and report materialization are bounded by
-the metadata already accepted but cannot be preempted mid-operation; if they
-finish late, inspection returns `OPERATION_TIMEOUT`. Shared v1 header,
+each read, and check the deadline after each read. The default remote path runs
+in a child process that the parent kills and reaps when its deadline expires,
+including while DNS, connect, or response headers block. An injected opener is
+kept for tests/integrations and receives only cooperative in-process deadline
+checks. Slow-drip body and slow-header regression tests confirm that neither
+per-read timeout resets nor a blocked response header can extend the default
+operation. Both implementations check deadlines before and after report
+construction and at the final return. Parsing, hashing, and report
+materialization are bounded by the metadata already accepted but cannot be
+preempted mid-operation; if they finish late, inspection returns
+`OPERATION_TIMEOUT`. Shared v1 header,
 aggregate-header, config/index, and operation limits are hard ceilings across
 metadata-reader options and the direct browser Safetensors-header API; callers
 can lower them.
 
+The browser retains no more than a requested Range interval and cancels as
+soon as an oversized stream chunk is observed. Fetch may deliver one
+oversized chunk to JavaScript before that check; cancellation prevents later
+delivery but cannot preempt that already-delivered allocation.
+
 Follow-up verification:
 
 - `./node_modules/.bin/vitest run --root . tests/browser/metadata-reader.test.ts tests/browser/safetensors.test.ts` — 26/26 passed, including oversized range cancellation, mismatched range cancellation, shared-ceiling overrides, and timeout on late digest completion.
-- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest -q tests/native/test_metadata_reader.py` — 15/15 passed, including shared-ceiling overrides, slow-drip deadline enforcement, and timeout on late report finalization.
+- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest -q tests/native/test_metadata_reader.py` — 17/17 passed, including shared-ceiling overrides, slow-drip deadline enforcement, timeout on late report finalization, successful default-worker ranges, and slow-header child termination/reaping.
 - `npm run build` — all workspaces passed without TypeScript/Vite warnings.
 - `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src npm test` — 102/102 JavaScript and Node tests passed across contracts/research, CLI, WebGPU, web guide, and MCP.
-- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest -q tests/native` — 124/124 passed.
+- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest -q tests/native` — 126/126 passed.
 - Targeted Ruff, `npm run lint`, and `git diff --check` — passed.
+- Engine wheel built successfully; the wheel contains `metadata_reader.py`, `metadata_worker.py`, and the packaged shared runtime-limits JSON.
 
 The first Python ceiling regression run identified that the local metadata
 reader still accepted an override above the common cap; this was fixed before
