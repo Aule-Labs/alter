@@ -9,6 +9,8 @@
     "prebuild": "node scripts/generate-llms.mjs",
     "build": "tsc --noEmit -p tsconfig.json && vite build && node scripts/ensure-workbench-route.mjs",
     "test": "node --test scripts/generate-llms.test.mjs",
+    "test:browser:install": "playwright install chromium",
+    "test:browser": "node scripts/check-workbench-browser.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

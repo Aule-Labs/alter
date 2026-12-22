@@ -1,7 +1,11 @@
 import { AlterBrowserError } from "../errors.js";
 import { inspectSafetensorsFiles, sampleTensorStatistics, type ParsedSafetensorsFile } from "../safetensors.js";
-import { conservativeBrowserProfile } from "../resource.js";
-import { createWebGpuEngine, type GPUApiLike, type WebGpuEngine } from "../webgpu.js";
+import { conservativeBrowserProfile, MAX_MODEL_BYTES } from "../resource.js";
+import { estimateModelMemory, type MemoryEstimate, type ModelReport, type ModelTensorStorage } from "@alter/shared";
+import { createWebGpuEngine, type GPUApiLike, type GPUAdapterLike, type GPUDeviceLike, type GpuCapabilities, type WebGpuEngine } from "../webgpu.js";
+import { describeWebGpuAdapter, type BrowserDeviceProbe } from "../device-probe.js";
+import { runWebGpuMatmulBenchmark, type WebGpuMatmulBenchmarkResult } from "../device-benchmark.js";
+import { inspectModelMetadata } from "../metadata-reader.js";
 import {
   describeDenseSafetensorsModel,
   DENSE_SAFETENSORS_MODEL_TYPE,
@@ -11,10 +15,52 @@ import {
 import { executeInspectedDenseModel } from "./dense-execution.js";
 import { validateBrowserWorkerRequest, type BrowserWorkerRequest, type BrowserWorkerResponse } from "./protocol.js";
 
+function estimateReportMemory(report: ModelReport, tensors: ModelTensorStorage[]): { estimate: MemoryEstimate | null; warning?: string } {
+  const contextLength = Math.min(report.spec.maxPositionEmbeddings ?? conservativeBrowserProfile.maxContextTokens, conservativeBrowserProfile.maxContextTokens);
+  try {
+    return { estimate: estimateModelMemory({ spec: report.spec, tensors, contextLength, batchSize: 1, overheadMultiplier: 1.2 }) };
+  } catch (error) {
+    return { estimate: null, warning: error instanceof Error ? `The memory estimate could not be calculated: ${error.message}` : "The memory estimate could not be calculated from this metadata." };
+  }
+}
+
+function aggregateReportTensors(report: ModelReport): ModelTensorStorage[] {
+  return Object.entries(report.bytesByDType).map(([dtype, byteLength], index) => ({
+    name: `header-storage-${index}-${dtype}`,
+    shape: [1],
+    dtype,
+    byteLength,
+  }));
+}
+
 type WorkerScopeLike = {
   addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
   postMessage(message: BrowserWorkerResponse): void;
 };
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, onLate?: (value: T) => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timeout = setTimeout(() => {
+      settled = true;
+      reject(new Error(`WebGPU runtime operation exceeded its ${timeoutMs} ms limit.`));
+    }, timeoutMs);
+    promise.then((value) => {
+      if (settled) {
+        onLate?.(value);
+        return;
+      }
+      settled = true;
+      clearTimeout(timeout);
+      resolve(value);
+    }, (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      reject(error);
+    });
+  });
+}
 
 export interface AnalysisWorkerOptions {
   gpuApi?: () => GPUApiLike | null;
@@ -173,11 +219,114 @@ export function installBrowserAnalysisWorker(
             : { id: request.id, type: "CAPABILITIES", capabilities: { available: false, reason: "No WebGPU adapter is available. Use static model inspection or the native CLI." } });
           return;
         }
+        case "GET_RUNTIME_PROFILE": {
+          const started = performance.now();
+          const gpu = getGpuApi();
+          let adapter: GPUAdapterLike | null = null;
+          let adapterError: string | null = null;
+          if (gpu) {
+            try {
+              adapter = await withTimeout(gpu.requestAdapter(), 1_000);
+            } catch (error) {
+              adapterError = error instanceof Error ? error.message : "The browser failed to query a WebGPU adapter.";
+            }
+          }
+          const adapterProbe = describeWebGpuAdapter(adapter, Math.max(0, performance.now() - started));
+          const probe: BrowserDeviceProbe = !gpu
+            ? { ...adapterProbe, available: { value: false, source: "reported", detail: "navigator.gpu is unavailable in this browser context." } }
+            : adapterError
+              ? { ...adapterProbe, available: { value: null, source: "unknown", detail: adapterError } }
+              : adapterProbe;
+          let capabilities: GpuCapabilities | { available: false; reason: string };
+          let benchmark: WebGpuMatmulBenchmarkResult | null = null;
+          let benchmarkReason: string | undefined;
+          if (!gpu) {
+            capabilities = { available: false, reason: "WebGPU is unavailable. Use metadata inspection or the native runner." };
+            benchmarkReason = "navigator.gpu is unavailable in this browser context.";
+          } else if (!adapter) {
+            const reason = adapterError ?? "No WebGPU adapter is available. Use metadata inspection or the native runner.";
+            capabilities = { available: false, reason };
+            benchmarkReason = reason;
+          } else {
+            capabilities = {
+              available: true,
+              adapterLimits: { ...adapter.limits },
+              features: [...adapter.features],
+              profileGpuBudgetBytes: conservativeBrowserProfile.maxGpuBytes,
+            };
+            let device: GPUDeviceLike | undefined;
+            try {
+              device = await withTimeout(adapter.requestDevice(), 500, (lateDevice) => lateDevice.destroy());
+              benchmark = await runWebGpuMatmulBenchmark(device, probe);
+              if (benchmark.status !== "completed") benchmarkReason = benchmark.reason ?? "The fixed matmul benchmark did not complete.";
+            } catch (error) {
+              benchmarkReason = error instanceof Error ? error.message : "WebGPU could not create a device for the fixed matmul benchmark.";
+            } finally {
+              device?.destroy();
+            }
+          }
+          send({
+            id: request.id,
+            type: "RUNTIME_PROFILE",
+            capabilities,
+            probe,
+            benchmark,
+            ...(benchmarkReason ? { benchmarkReason } : {}),
+          });
+          return;
+        }
         case "INSPECT_MODEL": {
           const inspectionGeneration = beginModelInspection();
           const onlyWeights = request.files.filter((file) => !("name" in file) || String((file as File).name).toLowerCase().endsWith(".safetensors"));
           if (onlyWeights.length !== request.files.length) {
             throw new AlterBrowserError("MODEL_FORMAT_UNSUPPORTED", "Select Safetensors files only for model inspection; runtime configuration and tokenizer files are handled separately.");
+          }
+          let weightFileBytes = 0;
+          for (const file of onlyWeights) {
+            if (!Number.isSafeInteger(file.size) || file.size < 0 || weightFileBytes > Number.MAX_SAFE_INTEGER - file.size) {
+              throw new AlterBrowserError("MODEL_TOO_LARGE", "Combined Safetensors file size exceeds safe integer arithmetic.");
+            }
+            weightFileBytes += file.size;
+          }
+          const metadataFileBytes = (request.configurationFile?.size ?? 0) + (request.indexFile?.size ?? 0);
+          if (!Number.isSafeInteger(metadataFileBytes) || metadataFileBytes < 0 || weightFileBytes > Number.MAX_SAFE_INTEGER - metadataFileBytes) {
+            throw new AlterBrowserError("MODEL_TOO_LARGE", "Combined selected file size exceeds safe integer arithmetic.");
+          }
+          const combinedFileBytes = weightFileBytes + metadataFileBytes;
+          if (combinedFileBytes > MAX_MODEL_BYTES) {
+            if (!request.configurationFile) {
+              throw new AlterBrowserError("MODEL_TOO_LARGE", `Combined selected files exceed the ${MAX_MODEL_BYTES}-byte browser execution selection limit. Add the model's config.json to run bounded metadata-only inspection; tensor payloads are not loaded.`);
+            }
+            let modelReport: ModelReport;
+            try {
+              modelReport = await inspectModelMetadata(onlyWeights, {
+                configurationFile: request.configurationFile,
+                ...(request.indexFile ? { indexFile: request.indexFile } : {}),
+              });
+            } catch (error) {
+              if (inspectionGeneration !== modelGeneration) {
+                send({ id: request.id, type: "CANCELLED" });
+                return;
+              }
+              throw error;
+            }
+            if (inspectionGeneration !== modelGeneration) {
+              send({ id: request.id, type: "CANCELLED" });
+              return;
+            }
+            const memory = estimateReportMemory(modelReport, aggregateReportTensors(modelReport));
+            denseSelection = null;
+            inspectedFiles = [];
+            denseExecutionReason = `This selection exceeds the ${MAX_MODEL_BYTES}-byte browser execution limit. Metadata-only inspection read the config and Safetensors headers; payloads were not loaded.`;
+            send({
+              id: request.id,
+              type: "MODEL_METADATA_ONLY",
+              modelReport,
+              memoryEstimate: memory.estimate,
+              reason: denseExecutionReason,
+              ...(memory.warning ? { memoryEstimateWarning: memory.warning } : {}),
+            });
+            return;
           }
           let result: Awaited<ReturnType<typeof inspectSafetensorsFiles>>;
           try {
@@ -195,6 +344,32 @@ export function installBrowserAnalysisWorker(
           if (inspectionGeneration !== modelGeneration) {
             send({ id: request.id, type: "CANCELLED" });
             return;
+          }
+          let modelReport: ModelReport | undefined;
+          let memoryEstimate: MemoryEstimate | null | undefined;
+          let metadataWarning: string | undefined;
+          if (request.configurationFile) {
+            try {
+              modelReport = await inspectModelMetadata(onlyWeights, {
+                configurationFile: request.configurationFile,
+                ...(request.indexFile ? { indexFile: request.indexFile } : {}),
+              });
+              const modelTensors = result.parsedFiles.flatMap((parsed) => parsed.tensors.map((tensor) => ({
+                name: tensor.name,
+                shape: [...tensor.shape],
+                dtype: tensor.dtype,
+                byteLength: tensor.byteLength,
+              })));
+              const memory = estimateReportMemory(modelReport, modelTensors);
+              memoryEstimate = memory.estimate;
+              metadataWarning = memory.warning;
+            } catch (error) {
+              metadataWarning = error instanceof Error ? `The metadata report is unavailable: ${error.message}` : "The metadata report is unavailable.";
+            }
+            if (inspectionGeneration !== modelGeneration) {
+              send({ id: request.id, type: "CANCELLED" });
+              return;
+            }
           }
           inspectedFiles = onlyWeights.map((blob, index) => ({ blob, parsed: result.parsedFiles[index]! }));
           denseSelection = null;
@@ -226,6 +401,9 @@ export function installBrowserAnalysisWorker(
                 weightBytes: denseSelection.weightBytes,
               } }
               : { available: false, reason: denseExecutionReason },
+            ...(modelReport ? { modelReport } : {}),
+            ...(memoryEstimate !== undefined ? { memoryEstimate } : {}),
+            ...(metadataWarning ? { metadataWarning } : {}),
           });
           return;
         }
