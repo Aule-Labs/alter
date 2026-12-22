@@ -10,15 +10,18 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import sys
 import threading
 import time
 from dataclasses import asdict, dataclass, replace
 from typing import Any, Literal
 
+from .bounded_process import run_bounded_subprocess as _run_bounded_subprocess
 from .device import NativeDeviceProbe
 
 BenchmarkStatus = Literal["completed", "timed_out", "unavailable"]
 BENCHMARK_SCHEMA_VERSION = "1.0"
+_WORKER_SCRIPT = "from alter_engine.benchmark import _benchmark_subprocess_entry; _benchmark_subprocess_entry()"
 
 
 @dataclass(frozen=True)
@@ -200,29 +203,13 @@ def _result(
     return NativeBenchmarkResult(status, backend, fingerprint, config, None, None, 0, None, None, 0, elapsed_ms, False, reason)
 
 
-def run_native_benchmark(
-    probe: NativeDeviceProbe,
-    *,
-    backend: Literal["cpu", "cuda", "mps"] = "cpu",
-    config: BenchmarkConfig = BenchmarkConfig(),
-    cache: BenchmarkCache = _SESSION_CACHE,
+def _run_native_benchmark_workload(
+    backend: Literal["cpu", "cuda", "mps"],
+    config: BenchmarkConfig,
+    fingerprint: str,
 ) -> NativeBenchmarkResult:
-    """Measure fixed matmul and tiny-LM prefill rates on a queried backend."""
+    """Run torch work in the child process so the parent can enforce a deadline."""
     started = time.perf_counter()
-    invalid = config.validate()
-    if invalid:
-        return _result("unavailable", backend, None, config, (time.perf_counter() - started) * 1000, invalid)
-    report = probe.as_dict()
-    available = report.get("backends", {}).get(backend, {}).get("available", {}).get("value")
-    fingerprint = device_fingerprint(probe, backend)
-    if available is not True:
-        reason = f"The {backend} backend is not reported available by the native device probe."
-        return _result("unavailable", backend, fingerprint, config, (time.perf_counter() - started) * 1000, reason)
-    cache_key = f"{fingerprint}:{json.dumps(asdict(config), sort_keys=True, separators=(',', ':'))}"
-    cached = cache.get(cache_key)
-    if cached is not None:
-        return replace(cached, cached=True)
-
     try:
         torch = importlib.import_module("torch")
     except (ImportError, OSError, RuntimeError):
@@ -283,7 +270,7 @@ def run_native_benchmark(
     except (RuntimeError, OSError, TypeError, ValueError) as error:
         return _result("unavailable", backend, fingerprint, config, (time.perf_counter() - started) * 1000, f"The {backend} benchmark workload failed: {type(error).__name__}.")
 
-    result = NativeBenchmarkResult(
+    return NativeBenchmarkResult(
         status="completed",
         backend=backend,
         device_fingerprint=fingerprint,
@@ -297,6 +284,83 @@ def run_native_benchmark(
         elapsed_ms=(time.perf_counter() - started) * 1000,
         cached=False,
     )
-    cache.put(cache_key, result)
+
+
+def _benchmark_subprocess_entry() -> None:
+    """Read one local benchmark request from stdin and print its JSON result."""
+    try:
+        request = json.load(sys.stdin)
+        config = BenchmarkConfig(**request["config"])
+        result = _run_native_benchmark_workload(request["backend"], config, request["fingerprint"])
+        response = {"result": asdict(result)}
+    except Exception as error:  # noqa: BLE001 - return a bounded failure record to the parent.
+        response = {"error": f"Benchmark worker failed: {type(error).__name__}."}
+    sys.stdout.write(json.dumps(response, allow_nan=False) + "\n")
+
+
+def _decode_worker_result(stdout: str) -> NativeBenchmarkResult | None:
+    for line in reversed(stdout.splitlines()):
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        result = payload.get("result") if isinstance(payload, dict) else None
+        if not isinstance(result, dict):
+            continue
+        config_data = result.get("config")
+        if not isinstance(config_data, dict):
+            return None
+        try:
+            return NativeBenchmarkResult(**{**result, "config": BenchmarkConfig(**config_data)})
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def run_native_benchmark(
+    probe: NativeDeviceProbe,
+    *,
+    backend: Literal["cpu", "cuda", "mps"] = "cpu",
+    config: BenchmarkConfig = BenchmarkConfig(),
+    cache: BenchmarkCache = _SESSION_CACHE,
+) -> NativeBenchmarkResult:
+    """Measure a fixed native workload with a killable wall-clock deadline."""
+    started = time.perf_counter()
+    invalid = config.validate()
+    if invalid:
+        return _result("unavailable", backend, None, config, (time.perf_counter() - started) * 1000, invalid)
+    report = probe.as_dict()
+    available = report.get("backends", {}).get(backend, {}).get("available", {}).get("value")
+    fingerprint = device_fingerprint(probe, backend)
+    if available is not True:
+        reason = f"The {backend} backend is not reported available by the native device probe."
+        return _result("unavailable", backend, fingerprint, config, (time.perf_counter() - started) * 1000, reason)
+    cache_key = f"{fingerprint}:{json.dumps(asdict(config), sort_keys=True, separators=(',', ':'))}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return replace(cached, cached=True)
+
+    deadline = started + config.max_duration_ms / 1000
+    request = json.dumps({"backend": backend, "config": asdict(config), "fingerprint": fingerprint}, separators=(",", ":"))
+    outcome = _run_bounded_subprocess([sys.executable, "-c", _WORKER_SCRIPT], input_text=request, deadline=deadline)
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    if outcome.timed_out:
+        if not outcome.termination_attempted:
+            reason = "Native benchmark exceeded its wall-clock budget; the worker completed after the deadline."
+        elif outcome.worker_stopped:
+            reason = "Native benchmark exceeded its wall-clock budget; terminate was requested and kill was sent if needed, and the worker exited within the cleanup budget."
+        else:
+            reason = "Native benchmark exceeded its wall-clock budget; the worker was sent terminate and kill but did not exit within the cleanup budget."
+        return _result("timed_out", backend, fingerprint, config, elapsed_ms, reason)
+    if outcome.error is not None:
+        return _result("unavailable", backend, fingerprint, config, elapsed_ms, outcome.error)
+    if outcome.return_code != 0 or outcome.stdout is None:
+        return _result("unavailable", backend, fingerprint, config, elapsed_ms, "Benchmark worker exited without a usable result.")
+    result = _decode_worker_result(outcome.stdout)
+    if result is None:
+        return _result("unavailable", backend, fingerprint, config, elapsed_ms, "Benchmark worker returned an invalid result.")
+    result = replace(result, elapsed_ms=elapsed_ms, cached=False)
+    if result.status == "completed":
+        cache.put(cache_key, result)
     return result
 

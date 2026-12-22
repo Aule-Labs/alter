@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import sys
+import time
+
 from alter_engine import benchmark
 from alter_engine.benchmark import (
     BenchmarkCache,
@@ -33,7 +36,7 @@ def _cpu_probe(*, cuda: bool = False, mps: bool = False) -> NativeDeviceProbe:
 
 def test_native_benchmark_measures_fixed_workload_and_caches_by_probe() -> None:
     cache = BenchmarkCache()
-    config = BenchmarkConfig(matmul_size=32, sequence_length=8, warmup_iterations=0, timed_iterations=1, max_duration_ms=1_800)
+    config = BenchmarkConfig(matmul_size=32, sequence_length=8, warmup_iterations=0, timed_iterations=1, max_duration_ms=10_000)
     first = run_native_benchmark(_cpu_probe(), config=config, cache=cache)
 
     assert first.status == "completed", first.reason
@@ -61,20 +64,31 @@ def test_native_benchmark_does_not_fall_back_from_unavailable_backend() -> None:
     assert "not reported available" in (result.reason or "")
 
 
-def test_native_benchmark_respects_explicit_timeout(monkeypatch) -> None:
-    original = benchmark._TinyReferenceLM
+def test_bounded_worker_kills_deliberately_blocking_operation() -> None:
+    timeout_seconds = 0.08
+    cleanup_margin_seconds = 0.35
+    started = time.perf_counter()
+    outcome = benchmark._run_bounded_subprocess(
+        [sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(5)"],
+        input_text="",
+        deadline=started + timeout_seconds,
+    )
+    elapsed = time.perf_counter() - started
 
-    def slow_model(torch):
-        import time
+    assert outcome.timed_out is True
+    assert outcome.worker_stopped is True
+    assert outcome.termination_attempted is True
+    assert elapsed <= timeout_seconds + cleanup_margin_seconds
 
-        time.sleep(0.025)
-        return original(torch)
 
-    monkeypatch.setattr(benchmark, "_TinyReferenceLM", slow_model)
-    config = BenchmarkConfig(matmul_size=8, sequence_length=2, warmup_iterations=0, timed_iterations=1, max_duration_ms=5)
+def test_native_benchmark_respects_explicit_timeout_with_bounded_cleanup() -> None:
+    config = BenchmarkConfig(matmul_size=8, sequence_length=2, warmup_iterations=0, timed_iterations=1, max_duration_ms=1)
+    started = time.perf_counter()
     result = run_native_benchmark(_cpu_probe(), config=config, cache=BenchmarkCache())
+    elapsed = time.perf_counter() - started
+
     assert result.status == "timed_out"
-    assert result.elapsed_ms > config.max_duration_ms
+    assert elapsed <= config.max_duration_ms / 1000 + 0.35
 
 
 def test_native_benchmark_config_is_bounded() -> None:

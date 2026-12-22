@@ -8,16 +8,19 @@ free memory.
 from __future__ import annotations
 
 import importlib
+import json
 import platform
-import queue
-import threading
+import sys
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any, Literal
+
+from .bounded_process import run_bounded_subprocess
 
 ProbeSource = Literal["measured", "reported", "default", "unknown"]
 PROBE_SCHEMA_VERSION = "1.0"
 DEFAULT_PROBE_TIMEOUT_MS = 750
+_PROBE_WORKER_SCRIPT = "from alter_engine.device import _device_probe_subprocess_entry; _device_probe_subprocess_entry()"
 
 
 @dataclass(frozen=True)
@@ -115,6 +118,56 @@ def _empty_probe(elapsed_ms: float, detail: str, *, timed_out: bool) -> NativeDe
         elapsed_ms=_known(elapsed_ms, "measured"),
         timed_out=timed_out,
     )
+
+
+def _device_probe_subprocess_entry() -> None:
+    """Run one local device query in the killable worker process."""
+    try:
+        response = {"result": asdict(_probe_once())}
+    except Exception:  # noqa: BLE001 - contain unexpected runtime/driver failures in the child.
+        response = {"error": "A runtime query failed unexpectedly."}
+    sys.stdout.write(json.dumps(response, allow_nan=False) + "\n")
+
+
+def _decode_probe_result(stdout: str) -> NativeDeviceProbe | None:
+    sourced_fields = (
+        "platform_name",
+        "machine",
+        "cpu_available",
+        "ram_total_bytes",
+        "ram_available_bytes",
+        "cuda_available",
+        "cuda_free_bytes",
+        "cuda_total_bytes",
+        "cuda_name",
+        "cuda_compute_capability",
+        "mps_available",
+        "mps_recommended_max_bytes",
+        "mps_allocated_bytes",
+    )
+    for line in reversed(stdout.splitlines()):
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        data = payload.get("result") if isinstance(payload, dict) else None
+        if not isinstance(data, dict):
+            continue
+        try:
+            values: dict[str, SourcedValue] = {}
+            for name in sourced_fields:
+                field = data[name]
+                if not isinstance(field, dict) or field.get("source") not in {"measured", "reported", "default", "unknown"}:
+                    return None
+                values[name] = SourcedValue(field.get("value"), field["source"], field.get("detail"))
+            return NativeDeviceProbe(
+                **values,
+                elapsed_ms=_known(0.0, "measured"),
+                timed_out=False,
+            )
+        except (KeyError, TypeError, ValueError):
+            return None
+    return None
 
 
 def _probe_once() -> NativeDeviceProbe:
@@ -239,48 +292,32 @@ def _probe_once() -> NativeDeviceProbe:
 
 
 def probe_native_device(timeout_ms: int = DEFAULT_PROBE_TIMEOUT_MS) -> NativeDeviceProbe:
-    """Return local runtime facts, abandoning the caller's wait at timeout.
+    """Return local runtime facts and stop timed-out work in a child process.
 
-    A daemon thread bounds how long callers wait if a driver query stalls. The
-    operating system or driver call itself cannot be forcibly cancelled, so a
-    timed-out probe returns unknown values and the worker is left to finish.
+    The hard deadline includes subprocess startup and PyTorch import. A timed-out
+    process receives terminate, followed by kill if needed, with a fixed cleanup
+    budget. Values stay unknown if the child does not return before its deadline.
     """
-    started = time.monotonic()
+    started = time.perf_counter()
     if not isinstance(timeout_ms, int) or isinstance(timeout_ms, bool) or timeout_ms <= 0:
         return _empty_probe(0.0, "Probe timeout must be a positive integer in milliseconds.", timed_out=False)
-    result: queue.Queue[NativeDeviceProbe] = queue.Queue(maxsize=1)
-
-    def run() -> None:
-        try:
-            result.put(_probe_once())
-        except Exception:  # noqa: BLE001 - convert any unexpected driver/runtime failure to unknown fields.
-            result.put(_empty_probe(0.0, "A runtime query failed unexpectedly.", timed_out=False))
-
-    worker = threading.Thread(target=run, name="alter-device-probe", daemon=True)
-    worker.start()
-    worker.join(timeout_ms / 1000)
-    elapsed_ms = (time.monotonic() - started) * 1000
-    if worker.is_alive():
-        return _empty_probe(elapsed_ms, "Device query exceeded the configured deadline; unavailable fields remain unknown.", timed_out=True)
-    try:
-        report = result.get_nowait()
-    except queue.Empty:
-        return _empty_probe(elapsed_ms, "Device query returned no result.", timed_out=False)
-    return NativeDeviceProbe(
-        platform_name=report.platform_name,
-        machine=report.machine,
-        cpu_available=report.cpu_available,
-        ram_total_bytes=report.ram_total_bytes,
-        ram_available_bytes=report.ram_available_bytes,
-        cuda_available=report.cuda_available,
-        cuda_free_bytes=report.cuda_free_bytes,
-        cuda_total_bytes=report.cuda_total_bytes,
-        cuda_name=report.cuda_name,
-        cuda_compute_capability=report.cuda_compute_capability,
-        mps_available=report.mps_available,
-        mps_recommended_max_bytes=report.mps_recommended_max_bytes,
-        mps_allocated_bytes=report.mps_allocated_bytes,
-        elapsed_ms=_known(elapsed_ms, "measured"),
-        timed_out=report.timed_out,
-    )
+    deadline = started + timeout_ms / 1000
+    outcome = run_bounded_subprocess([sys.executable, "-c", _PROBE_WORKER_SCRIPT], input_text="", deadline=deadline)
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    if outcome.timed_out:
+        if not outcome.termination_attempted:
+            detail = "Device query exceeded its deadline; the worker completed after timeout and values remain unknown."
+        elif outcome.worker_stopped:
+            detail = "Device query exceeded its deadline; terminate was requested and kill was sent if needed, and the worker exited within cleanup."
+        else:
+            detail = "Device query exceeded its deadline; worker did not exit within cleanup after terminate and kill, and values remain unknown."
+        return _empty_probe(elapsed_ms, detail, timed_out=True)
+    if outcome.error is not None:
+        return _empty_probe(elapsed_ms, outcome.error, timed_out=False)
+    if outcome.return_code != 0 or outcome.stdout is None:
+        return _empty_probe(elapsed_ms, "Device query worker exited without a usable result.", timed_out=False)
+    report = _decode_probe_result(outcome.stdout)
+    if report is None:
+        return _empty_probe(elapsed_ms, "Device query worker returned an invalid result.", timed_out=False)
+    return replace(report, elapsed_ms=_known(elapsed_ms, "measured"))
 
