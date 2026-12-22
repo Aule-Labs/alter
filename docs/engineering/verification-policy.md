@@ -1,15 +1,16 @@
 # Verification policy
 
-Every capability is reported with separate evidence levels:
+Every capability is reported with separate evidence levels. These labels name
+the kind of evidence; they do not make a broader support claim:
 
 - **IMPLEMENTED** — code exists and is reachable through a supported path.
-- **SYNTHETICALLY VERIFIED** — deterministic fixture tests pass.
-- **REFERENCE VERIFIED** — an independent calculation agrees within a stated
+- **SYNTHETIC FIXTURE PARITY** — deterministic fixture tests pass.
+- **REFERENCE PARITY** — an independent calculation agrees within a stated
   tolerance.
-- **PRETRAINED CHECKPOINT VERIFIED** — a real, explicitly supplied checkpoint
-  was run and its identity/hash is recorded.
-- **HARDWARE VERIFIED** — the named hardware path was actually exercised.
-- **NOT VERIFIED** — implementation or evidence is incomplete.
+- **CHECKPOINT RUN** — a real, explicitly supplied checkpoint was exercised;
+  use the cited commit and test count when describing a specific run.
+- **HARDWARE RUN** — the named hardware path was actually exercised.
+- **NOT ESTABLISHED** — implementation or evidence is incomplete.
 - **UNSUPPORTED** — the engine rejects the capability explicitly.
 
 Schema validation, artifact consistency checks, and scientific reproduction are

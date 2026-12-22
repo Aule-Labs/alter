@@ -252,7 +252,7 @@ function MetadataOverview({ report, selectedBytes }: { report: ModelReport; sele
         <span>Tensor storage bytes <b>{report.tensorBytes === null ? "Unknown" : formatBytes(report.tensorBytes)}</b></span>
       </div>
       <p className="limitation-line">Metadata-only. Alter read config and Safetensors headers; it did not read weight payloads.</p>
-      <p className="limitation-line">A family report status does not establish that browser execution is implemented or verified for this model.</p>
+      <p className="limitation-line">A family report status does not establish that browser execution is supported or tested for this model.</p>
       {report.warnings.map((warning) => <p key={warning} className="limitation-line">{warning}</p>)}
     </section>
   );
@@ -327,7 +327,7 @@ function RuntimePanel({ profile, manifest, modelReport, memoryEstimate, metadata
     ? "Metadata only"
     : verdict ? VERDICT_LABELS[verdict.code] : estimate === null ? "Incomplete estimate" : "Waiting for browser probe";
   const verdictReason = metadataOnlyReason
-    ?? (hasModel && !browserExecutionAvailable ? denseExecutionReason ?? "No browser execution adapter is verified for this model." : verdict?.reason ?? denseExecutionReason ?? (profile ? "Alter has not produced a complete model estimate." : "Enable browser testing to query adapter availability and per-resource limits."));
+    ?? (hasModel && !browserExecutionAvailable ? denseExecutionReason ?? "No browser execution adapter is supported for this model." : verdict?.reason ?? denseExecutionReason ?? (profile ? "Alter has not produced a complete model estimate." : "Enable browser testing to query adapter availability and per-resource limits."));
   return (
     <section className="runtime-panel" aria-labelledby="runtime-panel-title">
       <div className="section-title-row">

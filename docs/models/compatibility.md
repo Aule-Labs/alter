@@ -9,7 +9,7 @@ not mean a checkpoint can run experiments.
 2. **Fixture parity** compares a local family loader and canonical hook mapping
    with a small deterministic Transformers reference.
 3. **Native execution compatibility** requires a supported runtime adapter,
-   local tokenizer, and verified model layout. Fixture parity alone does not
+   local tokenizer, and validated model layout. Fixture parity alone does not
    enable this path.
 
 ## Tier 0 metadata report
@@ -44,7 +44,7 @@ native adapter in this revision.
 | Mistral | Implemented when files pass inspection | Deterministic synthetic fixture parity passed | Unsupported | Unsupported | No pretrained-checkpoint parity or native experiment support. |
 | Qwen2 dense | Implemented when files pass inspection | Two deterministic synthetic GQA/RoPE fixture cases passed | Unsupported | Unsupported | No pretrained-checkpoint parity or native experiment support. |
 | GPT-NeoX / Pythia | Implemented when files pass inspection | Deterministic synthetic fixture parity passed | Unsupported | Unsupported | No pretrained-checkpoint parity or native experiment support. |
-| Mixtral, Qwen2-MoE, other, or unknown | Implemented when files pass inspection | No verified family fixture | Unsupported | Unsupported | Inspection only. |
+| Mixtral, Qwen2-MoE, other, or unknown | Implemented when files pass inspection | No tested family fixture | Unsupported | Unsupported | Inspection only. |
 
 The runtime adapter registry is intentionally conservative. It advertises
 native execution only for GPT-2-compatible models. A separate loader/hook
@@ -105,7 +105,7 @@ Enable Llama, Mistral, Qwen2, and GPT-NeoX/Pythia for native experiments only
 after each architecture has:
 
 - pretrained-checkpoint parity against an independent Transformers calculation;
-- verified local tokenizer behavior;
+- tested local tokenizer behavior;
 - explicitly supported native metrics and hook locations;
 - component enumeration tests;
 - intervention restoration and no-op tests;

@@ -120,9 +120,9 @@ The optional Python engine and Node CLI run against model files already on the
 user's computer. Alter does not download model weights automatically and does
 not execute model-supplied code. The explicitly supported native experiment
 path is local Hugging Face GPT-2-compatible causal language models with a usable
-local tokenizer and Safetensors weights. The tested pretrained path is CPU;
-CUDA parity and performance are not claimed as verified here. No other family is
-enabled for native experiments.
+local tokenizer and Safetensors weights. The exercised pretrained path is CPU;
+CUDA parity and performance have not been tested. No other family is enabled
+for native experiments.
 
 The CLI can inspect models and tensor metadata, compute deterministic sampled
 tensor statistics, run bounded experiments, verify and compare artifacts, scan
@@ -151,8 +151,10 @@ reproduce an experiment.
 The deterministic family-adapter suite in
 [the verification record](https://github.com/Aule-Labs/alter/blob/main/docs/execution/native-family-adapter-verification.md)
 compares small synthetic Safetensors fixtures with pinned Transformers reference
-models. Required CI passed for the fixture suite on PR #9. This establishes
-loader and canonical-hook parity only for the tested configurations; it does not
+models. At source commit `61950945224896f67896d820d9b76c5707de134a`, exact-head
+CI run `51127354079` passed; the local native suite passed 184/184, including
+24 synthetic family-fixture tests. This establishes loader and canonical-hook
+parity only for the tested configurations; it does not
 establish pretrained checkpoint compatibility, tokenizer behavior, metrics,
 interventions, or general support for Llama, Mistral, Qwen2, or
 GPT-NeoX/Pythia. Those families remain unsupported for native experiments.
