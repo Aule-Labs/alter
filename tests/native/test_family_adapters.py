@@ -110,9 +110,18 @@ def _initialize_reference_parameters_deterministically(model: object, seed: int,
     "qwen2-theta-50000",
     "gpt_neox",
 ])
-def test_family_loader_matches_stored_transformers_reference_fixture(tmp_path: Path, fixture_id: str) -> None:
+def test_family_loader_matches_stored_transformers_reference_fixture(
+    tmp_path: Path,
+    fixture_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     torch = pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers")
+    import alter_engine.family_adapters as adapters
+
+    # The fixture verifies adapter parity, not the host memory probe. Supply a
+    # known measurement so the test is portable to hosts that cannot report RAM.
+    monkeypatch.setattr(adapters, "_available_host_bytes", lambda: 64 * 1024**3)
     fixture_path = Path(__file__).parent / "fixtures" / "family-adapter-reference.v1.json"
     manifest = json.loads(fixture_path.read_text(encoding="utf-8"))
     assert sys.version_info[:2] >= (3, 12)
@@ -211,7 +220,13 @@ def test_family_loader_enforces_local_model_size_limit(tmp_path: Path) -> None:
     assert over_limit.value.code == "MODEL_TOO_LARGE"
 
 
-def test_family_loader_rejects_oversized_config_before_transformers_allocates(tmp_path: Path) -> None:
+def test_family_loader_rejects_oversized_config_before_transformers_allocates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import alter_engine.family_adapters as adapters
+
+    monkeypatch.setattr(adapters, "_available_host_bytes", lambda: 64 * 1024**3)
     model = tmp_path / "large-config"
     model.mkdir()
     (model / "config.json").write_text(json.dumps({
@@ -228,6 +243,49 @@ def test_family_loader_rejects_oversized_config_before_transformers_allocates(tm
 
     with pytest.raises(EngineError, match="host-memory budget"):
         LLAMA_ADAPTER.load_local(model)
+
+
+def test_adapter_memory_preflight_fails_closed_when_host_ram_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    import alter_engine.family_adapters as adapters
+
+    monkeypatch.setitem(sys.modules, "psutil", None)
+
+    def unavailable_sysconf(_name: str) -> int:
+        raise OSError("sysconf is unavailable")
+
+    monkeypatch.setattr(adapters.os, "sysconf", unavailable_sysconf, raising=False)
+    assert adapters._available_host_bytes() is None
+
+    with pytest.raises(EngineError) as unknown_memory:
+        adapters._check_adapter_memory(20 * 1024**3, "cpu", object())
+    assert unknown_memory.value.code == "MEMORY_BUDGET_EXCEEDED"
+    assert unknown_memory.value.details == {
+        "estimatedBytes": 20 * 1024**3,
+        "availableCpuBytes": None,
+        "memoryMeasurementAvailable": False,
+    }
+
+
+def test_adapter_memory_preflight_uses_measured_psutil_available_ram(monkeypatch: pytest.MonkeyPatch) -> None:
+    import alter_engine.family_adapters as adapters
+
+    available = 1 * 1024**3
+    psutil_stub = SimpleNamespace(virtual_memory=lambda: SimpleNamespace(available=available))
+    monkeypatch.setitem(sys.modules, "psutil", psutil_stub)
+
+    def unused_sysconf(_name: str) -> int:
+        pytest.fail("sysconf should not override an available psutil measurement")
+
+    monkeypatch.setattr(adapters.os, "sysconf", unused_sysconf, raising=False)
+    assert adapters._available_host_bytes() == available
+
+    with pytest.raises(EngineError) as low_memory:
+        adapters._check_adapter_memory(2 * 1024**3, "cpu", object())
+    assert low_memory.value.code == "MEMORY_BUDGET_EXCEEDED"
+    assert low_memory.value.details == {
+        "estimatedBytes": 2 * 1024**3,
+        "availableCpuBytes": available,
+    }
 
 
 def test_capture_budget_rejects_hook_output_before_cpu_copy(monkeypatch: pytest.MonkeyPatch) -> None:

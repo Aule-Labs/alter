@@ -20,6 +20,11 @@
   bytes from config dimensions, reserve two float32-equivalent parameter
   copies, and check available host and selected CUDA or MPS memory. This
   admission estimate is not a measured peak-memory guarantee.
+- Fixed the host-memory probe so it prefers `psutil.virtual_memory().available`
+  and uses Unix `sysconf` only as a measured fallback. If both sources are
+  unavailable or invalid, the adapter now fails with
+  `MEMORY_BUDGET_EXCEEDED`; the 32 GiB policy ceiling is never treated as
+  measured RAM. Added regression tests for unknown RAM and measured low RAM.
 - Added a pre-copy float32 capture-byte check for family parity hooks, keeping
   the post-conversion guard as a second check. Adapter fixture evidence remains
   separate from pretrained and intervention support.
@@ -33,14 +38,14 @@
 
 ## Verification
 
-- `/tmp/alter-py-env/bin/python -m pytest -q tests/native/test_runner.py tests/native/test_family_adapters.py`
-  — **32 passed**.
-- `/tmp/alter-py-env/bin/python -m pytest -q tests/native` — **161 passed**.
-- `/tmp/alter-py-env/bin/ruff check packages/engine tests/native` — passed.
+- `/tmp/alter-cpu-verification/bin/python -m pytest -q tests/native/test_family_adapters.py`
+  — **23 passed**, including the unknown-memory and low-memory regressions.
+- `/tmp/alter-cpu-verification/bin/python -m pytest -q tests/native` — **163 passed**.
+- `/tmp/alter-cpu-verification/bin/ruff check packages/engine tests/native` — passed.
 - The exact CPU-only CI install sequence was repeated in a fresh local
   Python 3.12 environment at `/tmp/alter-cpu-verification`; it reported Torch
   `2.16.0` with `torch.version.cuda is None`, and the family fixture test passed
-  **21/21**, including all seven stored hashes and parity outputs.
+  **23/23**, including all seven stored hashes and parity outputs.
 - `npm run lint` — passed.
 - `npm run build` — passed; TypeScript and Vite emitted no warnings.
 - `PATH=/tmp/alter-py-env/bin:$PATH npm test` — **102 passed** across shared,
@@ -48,21 +53,24 @@
 - `git diff --check` — passed.
 - Regression coverage includes shared-limit values, runner deadline clamping,
   request-line closure without draining, huge config rejection before model
-  allocation, hook-output rejection before CPU copying, and exact canonical
-  hook vocabulary equality.
+  allocation, hook-output rejection before CPU copying, exact canonical hook
+  vocabulary equality, unknown host-memory fail-closed behavior, and measured
+  low-memory rejection.
 - GitHub Actions run `50944836459` ran 164 passed, 1 skipped, and 7 failed:
   every failure was a seeded family fixture weight-hash mismatch from a CUDA
   wheel. CI now installs Torch from the official CPU-only index and the fixture
   asserts `torch.version.cuda is None`. A follow-up CPU-only Linux run,
   `50945839084`, still differed from the seeded local hashes because CPU
   architecture affected RNG initialization. The family fixtures now use the
-  integer initializer and `test_family_adapters.py` passes **21/21** in the
-  exact local CPU-only environment. The updated full local suite passed
-  **161/161**. PR #9 head `f3ca00f` then passed CI run `50947007172`: the
+  integer initializer and `test_family_adapters.py` passes **23/23** in the
+  exact local CPU-only environment. PR #9 head `f3ca00f` then passed CI run
+  `50947007172`: the
   native job passed Ruff and all 161 native tests; the JS job passed lint,
   build, all tests, and package dry-run. GitHub annotated a Node 20 action
   runtime deprecation and an unused `GPUBufferLike` test import; both jobs
-  succeeded.
+  succeeded before the host-memory fail-closed follow-up. The current local
+  branch passes **163/163** native tests and Ruff; CI for the new memory fix is
+  still required.
 - The first local `npm test` used the system Python 3.9 and failed the CLI and
   MCP subprocess checks. Re-running with the verified Python 3.12 environment
   first on `PATH` passed all 101 JavaScript/workspace tests.
@@ -85,6 +93,7 @@ account for the shared dependency commits when reviewing the final tree diff.
 
 ## Next action
 
-Have the coordinator review the combined tree against metadata PR #11,
-especially their overlapping status, engine architecture, package metadata,
-and Safetensors reader paths. Keep PR #9 draft until that review is complete.
+Push the host-memory fail-closed fix, wait for both PR #9 CI jobs, then have the
+coordinator review the combined tree against metadata PR #11, especially the
+overlapping status, engine architecture, package metadata, and Safetensors
+reader paths. Keep PR #9 draft until that review is complete.

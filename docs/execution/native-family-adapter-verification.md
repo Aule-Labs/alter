@@ -32,6 +32,15 @@ Transformers reference comparison only. It does not enable experiments or
 represent a pretrained-checkpoint check for Llama, Mistral, Qwen2, or
 GPT-NeoX/Pythia.
 
+Before Transformers allocates local family weights, the adapter estimates
+construction bytes from validated config dimensions and Safetensors headers,
+then compares that estimate with measured available host RAM. It prefers
+`psutil.virtual_memory().available` and falls back to the Unix `sysconf`
+available-page count. If neither source returns a valid measurement, loading
+fails with `MEMORY_BUDGET_EXCEEDED`; the 32 GiB adapter ceiling is only an
+upper policy bound and never stands in for measured RAM. This check is an
+admission estimate, not a measured peak-memory guarantee.
+
 ## CPU fixture parity
 
 Environment: Python 3.12.8 locally and Python 3.12.16 in CI. Native CI
@@ -97,18 +106,27 @@ Command:
 ```sh
 python -m pip install --no-deps --index-url https://download.pytorch.org/whl/cpu "torch==2.16.0"
 python -m pip install -c packages/engine/requirements-verification.txt -e "packages/engine[native,test]"
-python -m ruff check packages/engine tests/native
-/tmp/alter-py-env/bin/python -m pytest -q tests/native
+/tmp/alter-cpu-verification/bin/ruff check packages/engine tests/native
+/tmp/alter-cpu-verification/bin/python -m pytest -q tests/native
 ```
 
-Outcome: **161 passed** on this host. The MPS fixture test is skipped on hosts
-without PyTorch MPS. Ruff passed for the changed native modules and tests;
-`git diff --check` was clean.
+The memory preflight prefers psutil's available-memory report and uses
+`sysconf` only when psutil is unavailable or invalid. If both probes fail, it
+returns unknown and the adapter rejects loading with
+`MEMORY_BUDGET_EXCEEDED`; it does not substitute the 32 GiB policy ceiling for
+a measurement. Unit tests cover both unavailable probes and a measured 1 GiB
+host budget rejecting an estimate of 2 GiB.
+
+Outcome after this fix: **163 passed** in
+`/tmp/alter-cpu-verification/bin/python -m pytest -q tests/native`. The
+family-specific suite passed **23/23**; Ruff and `git diff --check` passed.
+CI for the host-memory fix is pending. Earlier CI run `50947007172` passed
+before this fail-closed update.
 
 The same CPU-index install sequence was also run in a fresh local Python 3.12
 environment at `/tmp/alter-cpu-verification`. It installed Torch `2.16.0` with
 `torch.version.cuda is None`; the seven regenerated golden family fixture
-hashes and parities passed (`test_family_adapters.py`: **21 passed**) after
+hashes and parities passed (`test_family_adapters.py`: **23 passed**) after
 switching from RNG initialization to the deterministic integer formula. CI
 run `50945839084` showed that CPU-only wheel selection by itself did not make
 RNG-based serialized weights portable across CPU architectures. The new

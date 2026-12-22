@@ -260,19 +260,49 @@ def _estimate_load_bytes(model_spec: dict[str, Any], tensor_bytes: Any) -> int:
     return max(parameter_upper_bound * 4, input_bytes) * 2
 
 
-def _available_host_bytes() -> int:
+def _psutil_available_bytes() -> int | None:
+    try:
+        import psutil
+    except (ImportError, OSError):
+        return None
+    try:
+        available = psutil.virtual_memory().available
+    except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
+        return None
+    return available if type(available) is int and available > 0 else None
+
+
+def _sysconf_available_bytes() -> int | None:
     try:
         available_pages = os.sysconf("SC_AVPHYS_PAGES")
         page_size = os.sysconf("SC_PAGE_SIZE")
         if type(available_pages) is int and type(page_size) is int and available_pages > 0 and page_size > 0:
             return available_pages * page_size
-    except (AttributeError, OSError, ValueError):
-        pass
-    return MAX_ADAPTER_CPU_BYTES
+    except (AttributeError, OSError, TypeError, ValueError):
+        return None
+    return None
+
+
+def _available_host_bytes() -> int | None:
+    """Return measured available RAM, or None when the host cannot report it."""
+
+    psutil_bytes = _psutil_available_bytes()
+    if psutil_bytes is not None:
+        return psutil_bytes
+    return _sysconf_available_bytes()
 
 
 def _check_adapter_memory(estimated_bytes: int, device_name: str, torch: Any) -> None:
-    host_available = min(_available_host_bytes(), MAX_ADAPTER_CPU_BYTES)
+    measured_host_available = _available_host_bytes()
+    if measured_host_available is None:
+        raise _fail(
+            "MEMORY_BUDGET_EXCEEDED",
+            "Available host memory could not be measured, so family model loading is blocked.",
+            estimatedBytes=estimated_bytes,
+            availableCpuBytes=None,
+            memoryMeasurementAvailable=False,
+        )
+    host_available = min(measured_host_available, MAX_ADAPTER_CPU_BYTES)
     if estimated_bytes > host_available:
         raise _fail(
             "MEMORY_BUDGET_EXCEEDED",
