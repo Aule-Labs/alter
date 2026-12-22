@@ -91,7 +91,7 @@ export function Landing() {
           <div className="landing-steps">
             <article className="landing-step"><div><h3>What is in this local file?</h3><p>Inspect Safetensors names, shapes, types, and requested sampled statistics in the browser. This describes file contents; it does not run the model or explain what its weights do.</p><a className="landing-step-link" href={workbenchHref}>Inspect a file <span aria-hidden="true">→</span></a></div></article>
             <article className="landing-step"><div><h3>Did an intervention change a GPT-2 result?</h3><p>Use the native CLI with a local GPT-2-compatible checkpoint and tokenizer. Set a prompt and target token, then compare a baseline with a supported intervention.</p><a className="landing-step-link" href={cliCommandsHref} target="_blank" rel="noreferrer">Run a local experiment <span aria-hidden="true">↗</span></a></div></article>
-            <article className="landing-step"><div><h3>Can I run it in this browser?</h3><p>Only the bundled Dense example or a matching F32 Dense v1 graph runs here, with WebGPU. Transformer checkpoints and hosted API models do not run in the browser.</p><a className="landing-step-link" href={workbenchHref}>Try the Dense example <span aria-hidden="true">→</span></a></div></article>
+            <article className="landing-step"><div><h3>Can I run it in this browser?</h3><p>Only the bundled Dense example or a matching F32 Dense v1 graph runs here, with WebGPU. Transformer checkpoints and hosted API models do not run in the browser.</p><a className="landing-step-link" href={workbenchHref}>Open Workbench <span aria-hidden="true">→</span></a></div></article>
           </div>
         </section>
 
