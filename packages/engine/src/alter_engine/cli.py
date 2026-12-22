@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import html
 import importlib.metadata
 import json
+import math
 import os
 import platform
 import re
@@ -11,6 +13,7 @@ import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from . import __version__
 from .adapters import capability_report
@@ -51,6 +54,33 @@ def _write_output(path: str, value: Any) -> None:
             raise EngineError("INVALID_REQUEST", "Output path already exists; choose a new path to avoid overwriting files.")
         os.replace(temporary_name, target)
         temporary_name = None
+    finally:
+        if temporary_name:
+            try:
+                os.unlink(temporary_name)
+            except OSError:
+                pass
+
+
+def _write_text_output(path: str, value: str) -> None:
+    """Atomically write UTF-8 text to a new path without replacing a file."""
+    target = Path(path).expanduser().resolve()
+    if target.exists():
+        raise EngineError("INVALID_REQUEST", "Output path already exists; choose a new path to avoid overwriting files.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", dir=target.parent, prefix=f".{target.name}.", suffix=".tmp", delete=False) as output:
+            temporary_name = output.name
+            output.write(value.encode("utf-8"))
+            output.flush()
+            os.fsync(output.fileno())
+        # A hard link creates the destination only if it is still absent.
+        os.link(temporary_name, target)
+        os.unlink(temporary_name)
+        temporary_name = None
+    except FileExistsError as exc:
+        raise EngineError("INVALID_REQUEST", "Output path already exists; choose a new path to avoid overwriting files.") from exc
     finally:
         if temporary_name:
             try:
@@ -737,6 +767,580 @@ def _experiment_compare(args: argparse.Namespace) -> int:
     return 0
 
 
+_WEIGHT_COMPONENTS = {
+    "embed",
+    "attn_q",
+    "attn_k",
+    "attn_v",
+    "attn_o",
+    "attn_qkv",
+    "mlp_gate",
+    "mlp_up",
+    "mlp_down",
+    "mlp",
+    "norm",
+    "lm_head",
+    "other",
+}
+_WEIGHT_COMPONENT_ALIASES = {
+    "attn": ("attn_q", "attn_k", "attn_v", "attn_o", "attn_qkv"),
+    "mlp": ("mlp_gate", "mlp_up", "mlp_down", "mlp"),
+}
+_MAX_WEIGHT_DECODE_BYTES = 256 * 1024 * 1024
+
+
+def _parse_weight_layers(values: list[str] | None) -> list[int] | None:
+    if values is None:
+        return None
+    layers: list[int] = []
+    for value in values:
+        for part in value.split(","):
+            token = part.strip()
+            try:
+                layer = int(token)
+            except ValueError as exc:
+                raise EngineError(
+                    "INVALID_REQUEST",
+                    "--layers must be comma-separated non-negative integers.",
+                    {"value": value},
+                ) from exc
+            if layer < 0:
+                raise EngineError(
+                    "INVALID_REQUEST",
+                    "--layers must contain only non-negative integers.",
+                    {"layer": layer},
+                )
+            if layer not in layers:
+                layers.append(layer)
+    if not layers:
+        raise EngineError("INVALID_REQUEST", "--layers must select at least one layer.")
+    return layers
+
+
+def _parse_weight_components(values: list[str] | None) -> list[str] | None:
+    if values is None:
+        return None
+    components: list[str] = []
+    for value in values:
+        for raw in value.split(","):
+            component = raw.strip()
+            if component in _WEIGHT_COMPONENT_ALIASES:
+                candidates = _WEIGHT_COMPONENT_ALIASES[component]
+            elif component in _WEIGHT_COMPONENTS:
+                candidates = (component,)
+            else:
+                valid = ", ".join(
+                    sorted(_WEIGHT_COMPONENTS | set(_WEIGHT_COMPONENT_ALIASES))
+                )
+                raise EngineError(
+                    "INVALID_REQUEST",
+                    "Unknown canonical component in --component.",
+                    {"component": component, "valid": valid},
+                )
+            for candidate in candidates:
+                if candidate not in components:
+                    components.append(candidate)
+    if not components:
+        raise EngineError(
+            "INVALID_REQUEST",
+            "--component must select at least one canonical component.",
+        )
+    return components
+
+
+def _validate_tensor_patterns(values: list[str] | None) -> list[str] | None:
+    if values is None:
+        return None
+    result: list[str] = []
+    for value in values:
+        pattern = value.strip()
+        if not pattern or len(pattern) > 512:
+            raise EngineError(
+                "INVALID_REQUEST",
+                "Tensor-name patterns must contain 1 to 512 characters.",
+            )
+        if pattern.startswith("regex:"):
+            expression = pattern[len("regex:") :]
+            if not expression:
+                raise EngineError(
+                    "INVALID_REQUEST", "A regex tensor-name pattern cannot be empty."
+                )
+            try:
+                re.compile(expression)
+            except re.error as exc:
+                raise EngineError(
+                    "INVALID_REQUEST",
+                    "Invalid regular expression in --tensor-pattern.",
+                    {"reason": str(exc)},
+                ) from exc
+        result.append(pattern)
+    return result
+
+
+def _collect_tensor_patterns(
+    globs: list[str] | None, regexes: list[str] | None
+) -> list[str] | None:
+    patterns = list(globs or [])
+    for expression in regexes or []:
+        if not expression or len(expression) > 512:
+            raise EngineError(
+                "INVALID_REQUEST",
+                "Tensor-name regular expressions must contain 1 to 512 characters.",
+            )
+        patterns.append(f"regex:{expression}")
+    return _validate_tensor_patterns(patterns) if patterns else None
+
+
+def _ensure_new_output_paths(*paths: str | None) -> None:
+    resolved: list[Path] = []
+    for raw in paths:
+        if raw is None:
+            continue
+        path = Path(raw).expanduser().resolve()
+        if path in resolved:
+            raise EngineError(
+                "INVALID_REQUEST", "JSON and HTML outputs must use different paths."
+            )
+        if path.exists():
+            raise EngineError(
+                "INVALID_REQUEST",
+                "Output path already exists; choose a new path to avoid overwriting files.",
+                {"path": str(path)},
+            )
+        resolved.append(path)
+
+
+def _metric_map(item: dict[str, Any]) -> dict[str, Any]:
+    value = item.get("metrics")
+    return value if isinstance(value, dict) else {}
+
+
+def _display_value(value: Any) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return "—"
+        return f"{value:.6g}"
+    if isinstance(value, (list, tuple)):
+        return "×".join(str(part) for part in value)
+    if isinstance(value, dict):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return str(value)
+
+
+_HTTP_URL_PATTERN = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+
+
+def _redact_url_match(match: re.Match[str]) -> str:
+    raw = match.group(0)
+    suffix = ""
+    while raw and raw[-1] in ".,;:)]}":
+        suffix = raw[-1] + suffix
+        raw = raw[:-1]
+    try:
+        parsed = urlsplit(raw)
+        hostname = parsed.hostname
+        if parsed.scheme not in {"http", "https"} or not hostname:
+            return "[redacted URL]" + suffix
+        if ":" in hostname and not hostname.startswith("["):
+            hostname = f"[{hostname}]"
+        netloc = hostname
+        if parsed.port is not None:
+            netloc += f":{parsed.port}"
+        # Query and fragment may carry presigned credentials; omit both.
+        return urlunsplit((parsed.scheme, netloc, parsed.path, "", "")) + suffix
+    except ValueError:
+        return "[redacted URL]" + suffix
+
+
+def _sanitize_report_for_output(value: Any) -> Any:
+    """Remove URL credentials and reject non-finite numeric JSON values."""
+    if isinstance(value, dict):
+        return {key: _sanitize_report_for_output(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_report_for_output(item) for item in value]
+    if isinstance(value, tuple):
+        return [_sanitize_report_for_output(item) for item in value]
+    if isinstance(value, str):
+        return _HTTP_URL_PATTERN.sub(_redact_url_match, value)
+    if isinstance(value, float) and not math.isfinite(value):
+        raise EngineError(
+            "MODEL_INVALID",
+            "A report contains a non-finite JSON number and cannot be serialized.",
+        )
+    return value
+
+
+def _report_rows(report: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = report.get("tensors", [])
+    return (
+        [item for item in raw if isinstance(item, dict)]
+        if isinstance(raw, list)
+        else []
+    )
+
+
+def _heatmap_svg(report: dict[str, Any], *, radar: bool) -> str:
+    """Create an inline SVG layer × component summary from tensor metrics."""
+    fields: dict[tuple[int, str], list[float]] = {}
+    components: set[str] = set()
+    layers: set[int] = set()
+    metric_key = "signConflictRate" if radar else "relativeL2Delta"
+    for tensor in _report_rows(report):
+        layer = tensor.get("layerIndex")
+        component = tensor.get("component")
+        metrics = _metric_map(tensor)
+        value = metrics.get(metric_key)
+        if (
+            type(layer) is not int
+            or not isinstance(component, str)
+            or type(value) not in (int, float)
+            or not math.isfinite(float(value))
+        ):
+            continue
+        layers.add(layer)
+        components.add(component)
+        fields.setdefault((layer, component), []).append(float(value))
+    ordered_layers = sorted(layers)
+    ordered_components = sorted(components)
+    cell = 34
+    left = 88
+    top = 44
+    width = left + max(1, len(ordered_components)) * cell + 12
+    height = top + max(1, len(ordered_layers)) * cell + 16
+    parts = [
+        f'<svg role="img" aria-label="Layer by component heatmap using {html.escape(metric_key)}" viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg">'
+    ]
+    parts.append(f'<text x="4" y="16" font-size="10">{html.escape(metric_key)}</text>')
+    if not ordered_layers or not ordered_components:
+        parts.append(
+            f'<text x="8" y="{top + 18}" font-size="12">No layer-indexed tensor metrics in this report</text>'
+        )
+    else:
+        for col, component in enumerate(ordered_components):
+            x = left + col * cell + cell / 2
+            parts.append(
+                f'<text x="{x}" y="34" text-anchor="middle" font-size="8">{html.escape(component)}</text>'
+            )
+        max_abs = (
+            max(
+                (abs(value) for values in fields.values() for value in values),
+                default=0.0,
+            )
+            or 1.0
+        )
+        for row, layer in enumerate(ordered_layers):
+            y = top + row * cell
+            parts.append(
+                f'<text x="{left - 8}" y="{y + 21}" text-anchor="end" font-size="9">{layer}</text>'
+            )
+            for col, component in enumerate(ordered_components):
+                values = fields.get((layer, component), [])
+                if values:
+                    score = max(values)
+                    opacity = min(0.88, max(0.08, abs(score) / max_abs * 0.88))
+                    title = f"layer {layer} · {component} · {metric_key}={score:.8g} · {len(values)} tensor(s)"
+                    fill = f"rgba(188, 66, 34, {opacity:.3f})"
+                else:
+                    score = None
+                    title = f"layer {layer} · {component} · no selected tensor"
+                    fill = "#f2f0e9"
+                x = left + col * cell
+                parts.append(
+                    f'<rect x="{x}" y="{y}" width="{cell - 2}" height="{cell - 2}" rx="2" fill="{fill}" stroke="#d6d3ca"><title>{html.escape(title)}</title></rect>'
+                )
+                if score is not None:
+                    parts.append(
+                        f'<text x="{x + (cell - 2) / 2}" y="{y + 19}" text-anchor="middle" font-size="8">{score:.3g}</text>'
+                    )
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def _render_report_html(report: dict[str, Any], *, radar: bool) -> str:
+    title = "Conflict Radar" if radar else "Weight Diff"
+    source_json = json.dumps(
+        report.get("sources", {}), ensure_ascii=False, sort_keys=True, allow_nan=False
+    )
+    assumptions_json = json.dumps(
+        report.get("noiseFloorPolicy", {}),
+        ensure_ascii=False,
+        sort_keys=True,
+        allow_nan=False,
+    )
+    limits_json = json.dumps(
+        report.get("limitsApplied", {}),
+        ensure_ascii=False,
+        sort_keys=True,
+        allow_nan=False,
+    )
+    advisory_json = json.dumps(
+        report.get("mergeAdvisory", {}),
+        ensure_ascii=False,
+        sort_keys=True,
+        allow_nan=False,
+    )
+    warnings = report.get("warnings", [])
+    warning_text = (
+        "This report describes weight geometry only. Its conflict labels do not predict merge quality."
+        if radar
+        else "This report compares stored weights. It does not establish behavioral change or model quality."
+    )
+    columns = [
+        ("name", "Tensor"),
+        ("status", "Status"),
+        ("layerIndex", "Layer"),
+        ("component", "Component"),
+        ("baseShape", "Base shape"),
+        ("targetShape", "Target / A shape"),
+        ("modelBShape", "B shape"),
+        ("baseDtype", "Base dtype"),
+        ("targetDtype", "Target / A dtype"),
+        ("modelBDtype", "B dtype"),
+        ("addedRowsBase", "Base rows added"),
+        ("addedRowsTarget", "Target rows added"),
+        ("noiseFloorUsed", "Noise floor τ"),
+        ("relativeL2Delta", "Relative ΔL2"),
+        ("cosineSimilarity", "Cosine"),
+        ("deltaCosineSimilarity", "Δ cosine"),
+        ("signConflictRate", "Sign conflict"),
+        ("activeOverlapFraction", "Active overlap"),
+        ("magnitudeRatio", "Magnitude ratio"),
+    ]
+    rows: list[str] = []
+    for tensor in _report_rows(report):
+        metrics = _metric_map(tensor)
+        fallbacks = {
+            "name": tensor.get("name"),
+            "status": tensor.get("status"),
+            "layerIndex": tensor.get("layerIndex"),
+            "component": tensor.get("component"),
+            "baseShape": tensor.get("baseShape"),
+            "targetShape": tensor.get("targetShape", tensor.get("modelAShape")),
+            "modelBShape": tensor.get("modelBShape"),
+            "baseDtype": tensor.get("baseDtype"),
+            "targetDtype": tensor.get("targetDtype", tensor.get("modelADtype")),
+            "modelBDtype": tensor.get("modelBDtype"),
+            "addedRowsBase": tensor.get("addedRowsBase"),
+            "addedRowsTarget": tensor.get(
+                "addedRowsTarget", tensor.get("addedRowsModelA")
+            ),
+            "noiseFloorUsed": tensor.get("noiseFloorUsed"),
+        }
+        values = {
+            key: fallbacks[key] if key in fallbacks else metrics.get(key)
+            for key, _ in columns
+        }
+        cells = "".join(
+            f"<td>{html.escape(_display_value(values[key]))}</td>" for key, _ in columns
+        )
+        rows.append(f"<tr>{cells}</tr>")
+    headings = "".join(
+        f'<th scope="col" data-key="{html.escape(key)}"><button type="button">{html.escape(label)}</button></th>'
+        for key, label in columns
+    )
+    table_rows = (
+        "".join(rows)
+        or f'<tr><td colspan="{len(columns)}">No tensor entries are present.</td></tr>'
+    )
+    payload = json.dumps(
+        report, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    )
+    payload = (
+        payload.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+    )
+    heatmap = _heatmap_svg(report, radar=radar)
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Alter {title} report</title><style>
+:root{{color-scheme:light;--paper:#f8f7f2;--ink:#252522;--muted:#66675f;--line:#d6d3ca;--accent:#bc4222}}
+*{{box-sizing:border-box}}body{{margin:0;background:var(--paper);color:var(--ink);font:14px/1.5 system-ui,-apple-system,sans-serif}}
+main{{max-width:1200px;margin:0 auto;padding:36px 22px}}h1,h2{{font-family:Georgia,'Times New Roman',serif;font-weight:400}}h1{{font-size:clamp(30px,5vw,48px);margin:0}}h2{{font-size:26px;margin:28px 0 10px}}p{{margin:8px 0}}.sub{{color:var(--muted)}}.notice{{border-left:3px solid var(--accent);padding:10px 14px;background:#efeee8;margin:20px 0}}.meta{{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;border-block:1px solid var(--line);padding:14px 0;margin:20px 0}}.meta code{{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}}.heatmap{{overflow:auto;border-bottom:1px solid var(--line);padding-bottom:8px}}svg{{max-width:100%;height:auto}}.toolbar{{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:12px 0}}input{{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:3px;background:white;min-width:min(360px,100%)}}.table-wrap{{overflow:auto;border:1px solid var(--line)}}table{{border-collapse:collapse;width:100%;min-width:1080px;font-size:12px}}th,td{{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}}th{{position:sticky;top:0;background:#eeede6;white-space:nowrap}}th button{{border:0;background:none;font:inherit;font-weight:700;color:inherit;cursor:pointer;padding:0}}tbody tr:hover{{background:#efeee8}}footer{{margin-top:22px;color:var(--muted);font-size:12px}}.num{{font-variant-numeric:tabular-nums}}
+@media(max-width:600px){{main{{padding:24px 14px}}h2{{font-size:23px}}}}
+</style></head><body><main>
+<header><h1>Alter {title}</h1><p class="sub">Schema <code>{html.escape(_display_value(report.get("schemaVersion")))}</code> · created <code>{html.escape(_display_value(report.get("createdUtc")))}</code></p></header>
+<p class="notice">{html.escape(warning_text)}</p>
+<section class="meta"><div><strong>Sources</strong><br><code>{html.escape(source_json)}</code></div><div><strong>Noise-floor assumptions</strong><br><code>{html.escape(assumptions_json)}</code></div><div><strong>Limits applied</strong><br><code>{html.escape(limits_json)}</code></div><div><strong>Merge advisory</strong><br><code>{html.escape(advisory_json)}</code></div></section>
+<section><h2>Layer × component</h2><div class="heatmap">{heatmap}</div></section>
+<section><h2>Tensor measurements</h2><div class="toolbar"><label for="tensor-filter">Filter tensors</label><input id="tensor-filter" type="search" placeholder="Name, status, component…" autocomplete="off"><span id="row-count" aria-live="polite"></span></div>
+<div class="table-wrap"><table><thead><tr>{headings}</tr></thead><tbody id="tensor-rows">{table_rows}</tbody></table></div></section>
+<section><h2>Warnings</h2><pre>{html.escape(_display_value(warnings))}</pre></section>
+<footer>Generated by Alter CLI. Reports contain weight metrics, not raw tensor values. No external scripts, fonts, or services are loaded.</footer>
+</main><script type="application/json" id="alter-report-data">{payload}</script><script>
+(()=>{{const table=document.querySelector('table');const body=document.getElementById('tensor-rows');const filter=document.getElementById('tensor-filter');const count=document.getElementById('row-count');let direction=1;let sortKey='name';
+const rows=Array.from(body.querySelectorAll('tr'));function update(){{const term=filter.value.toLocaleLowerCase();let visible=0;for(const row of rows){{const show=row.textContent.toLocaleLowerCase().includes(term);row.hidden=!show;if(show)visible++;}}count.textContent=visible+' tensor row(s)';}}
+filter.addEventListener('input',update);for(const th of table.querySelectorAll('th[data-key]')){{th.querySelector('button').addEventListener('click',()=>{{const index=Array.from(th.parentElement.children).indexOf(th);if(sortKey===th.dataset.key)direction*=-1;else{{sortKey=th.dataset.key;direction=1;}}const ordered=rows.slice().sort((a,b)=>a.children[index].textContent.localeCompare(b.children[index].textContent,undefined,{{numeric:true}})*direction);for(const row of ordered)body.appendChild(row);update();}});}}update();}})();
+</script></body></html>"""
+
+
+def _print_weight_report(
+    report: dict[str, Any], *, radar: bool, json_path: str | None, html_path: str | None
+) -> None:
+    title = "Conflict Radar" if radar else "Weight Diff"
+    print(f"Alter {title}: {report.get('schemaVersion', 'schema unknown')}")
+    summary = report.get("summary", {})
+    if isinstance(summary, dict):
+        for key, value in summary.items():
+            print(f"{key}: {_display_value(value)}")
+    metric_key = "signConflictRate" if radar else "relativeL2Delta"
+    for collection_key, heading in (
+        ("layerRollups", "Layer roll-up"),
+        ("componentRollups", "Component roll-up"),
+    ):
+        items = report.get(collection_key, [])
+        if not isinstance(items, list) or not items:
+            continue
+        sorted_items = (
+            sorted(
+                items,
+                key=lambda item: float(_metric_map(item).get(metric_key, 0) or 0),
+                reverse=True,
+            )
+            if all(isinstance(item, dict) for item in items)
+            else []
+        )
+        print(f"{heading} (top 10 by {metric_key}):")
+        for item in sorted_items[:10]:
+            metrics = _metric_map(item)
+            if collection_key == "componentRollups":
+                layer_index = item.get("layerIndex")
+                layer_label = (
+                    f"layer {layer_index}" if type(layer_index) is int else "global"
+                )
+                label = f"{layer_label} / component {item.get('component', 'unknown')}"
+            else:
+                label = f"layer {item.get('layerIndex', 'unknown')}"
+            print(
+                f"  {label}: {metric_key}={_display_value(metrics.get(metric_key))}; tensors={_display_value(item.get('tensorCount'))}"
+            )
+            if radar:
+                print(
+                    f"    active overlap={_display_value(metrics.get('activeOverlapFraction'))}; delta cosine={_display_value(metrics.get('deltaCosineSimilarity'))}; magnitude ratio={_display_value(metrics.get('magnitudeRatio'))}"
+                )
+                classification = metrics.get("classification")
+                if classification:
+                    print(f"    weight-geometry label={classification}")
+    if not radar:
+        resized = [
+            item
+            for item in _report_rows(report)
+            if item.get("status") == "vocabResized"
+        ]
+        if resized:
+            print("Vocabulary-resized tensors (shared prefix compared):")
+            for item in resized:
+                print(
+                    f"  {item.get('name')}: base rows added={_display_value(item.get('addedRowsBase'))}; target rows added={_display_value(item.get('addedRowsTarget'))}"
+                )
+    else:
+        labels: dict[str, int] = {}
+        for item in _report_rows(report):
+            label = _metric_map(item).get("classification")
+            if isinstance(label, str):
+                labels[label] = labels.get(label, 0) + 1
+        if labels:
+            print(
+                "Weight-geometry heuristic labels: "
+                + ", ".join(f"{key}={value}" for key, value in sorted(labels.items()))
+            )
+            print("These labels are not evidence of merge quality.")
+    advisory = report.get("mergeAdvisory")
+    if isinstance(advisory, dict):
+        summary_text = advisory.get("summary")
+        if isinstance(summary_text, str) and summary_text:
+            print(f"Advisory: {summary_text}")
+        recommendations = advisory.get("recommendations", [])
+        if isinstance(recommendations, list):
+            for item in recommendations[:10]:
+                if isinstance(item, dict):
+                    print(
+                        "  "
+                        + _display_value(item.get("kind"))
+                        + ": "
+                        + _display_value(item.get("explanation"))
+                    )
+    warnings = report.get("warnings", [])
+    if isinstance(warnings, list) and warnings:
+        print(f"Warnings ({len(warnings)}):")
+        for warning in warnings[:20]:
+            if isinstance(warning, dict):
+                tensor_name = warning.get("tensorName")
+                suffix = f" [{tensor_name}]" if isinstance(tensor_name, str) else ""
+                print(
+                    f"  {warning.get('code', 'warning')}{suffix}: {warning.get('message', '')}"
+                )
+    if json_path:
+        print(f"JSON report: {Path(json_path).expanduser().resolve()}")
+    if html_path:
+        print(f"HTML report: {Path(html_path).expanduser().resolve()}")
+
+
+def _run_weight_report(args: argparse.Namespace, *, radar: bool) -> int:
+    _ensure_new_output_paths(args.out, args.html)
+    options = {
+        "layers": _parse_weight_layers(args.layers),
+        "components": _parse_weight_components(args.components),
+        "tensor_patterns": _collect_tensor_patterns(
+            args.tensor_pattern, args.tensor_regex
+        ),
+        "include_heads": args.heads,
+        "max_remote_bytes": args.max_remote_bytes,
+        "noise_floor": args.noise_floor,
+        "limits": {"maxMemoryBytes": args.max_working_memory_bytes},
+    }
+    from .conflict_radar import radar_checkpoints
+    from .weight_diff import compare_checkpoints
+
+    report = (
+        radar_checkpoints(args.base, args.model_a, args.model_b, **options)
+        if radar
+        else compare_checkpoints(args.base, args.target, **options)
+    )
+    report = _sanitize_report_for_output(report)
+    if args.out:
+        _write_output(args.out, report)
+    if args.html:
+        _write_text_output(args.html, _render_report_html(report, radar=radar))
+    if args.json:
+        _emit(report, as_json=True)
+    else:
+        _print_weight_report(
+            report, radar=radar, json_path=args.out, html_path=args.html
+        )
+    return 0
+
+
+def _positive_bytes_arg(raw: str) -> int:
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive byte count") from exc
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be a positive byte count")
+    return value
+
+
+def _working_memory_arg(raw: str) -> int:
+    value = _positive_bytes_arg(raw)
+    if value > _MAX_WEIGHT_DECODE_BYTES:
+        raise argparse.ArgumentTypeError(
+            f"must not exceed {_MAX_WEIGHT_DECODE_BYTES} bytes (256 MiB)"
+        )
+    return value
+
+
+def _noise_floor_arg(raw: str) -> float:
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a finite, positive number") from exc
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError("must be a finite, positive number")
+    return value
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="alter-engine",
@@ -744,25 +1348,176 @@ def _parser() -> argparse.ArgumentParser:
         epilog=f"Example: alter model inspect ./model --json\nNative setup from the repository root: {_native_setup_command()}",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--version", action="version", version=f"alter-engine {__version__}")
+    parser.add_argument(
+        "--version", action="version", version=f"alter-engine {__version__}"
+    )
     commands = parser.add_subparsers(dest="group", required=True)
-    doctor = commands.add_parser("doctor", help="Check Python backend availability and usable compute devices.")
+    doctor = commands.add_parser(
+        "doctor", help="Check Python backend availability and usable compute devices."
+    )
     doctor.add_argument("--json", action="store_true")
     doctor.set_defaults(handler=lambda args: _doctor(as_json=args.json))
 
     model = commands.add_parser("model", help="Inspect local model files.")
     model_commands = model.add_subparsers(dest="model_command", required=True)
-    inspect = model_commands.add_parser("inspect", help="Validate and describe Safetensors model files.")
+    inspect = model_commands.add_parser(
+        "inspect", help="Validate and describe Safetensors model files."
+    )
     inspect.add_argument("path")
     inspect.add_argument("--json", action="store_true")
     _add_common_model_limits(inspect)
     inspect.set_defaults(handler=_model_inspect)
 
-    metadata_inspect = commands.add_parser("inspect", help="Read local config and Safetensors headers without loading tensor payloads.")
+    metadata_inspect = commands.add_parser(
+        "inspect",
+        help="Read local config and Safetensors headers without loading tensor payloads.",
+    )
     metadata_inspect.add_argument("path")
     metadata_inspect.add_argument("--json", action="store_true")
     _add_common_model_limits(metadata_inspect)
     metadata_inspect.set_defaults(handler=_metadata_inspect)
+
+    diff = commands.add_parser(
+        "diff",
+        help="Compare selected checkpoint tensor weights with bounded CPU memory.",
+    )
+    diff.add_argument(
+        "base",
+        help="Base checkpoint file, model directory, or explicit HTTP(S) Safetensors/index URL.",
+    )
+    diff.add_argument(
+        "target",
+        help="Target checkpoint file, model directory, or explicit HTTP(S) Safetensors/index URL.",
+    )
+    diff.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the versioned WeightDiffReport JSON to stdout.",
+    )
+    diff.add_argument(
+        "--out",
+        help="Write the versioned JSON report to a new file; existing files are never overwritten.",
+    )
+    diff.add_argument(
+        "--html",
+        help="Write a self-contained HTML report with inline SVG and a sortable/filterable table.",
+    )
+    diff.add_argument(
+        "--layers",
+        action="append",
+        help="Comma-separated zero-based layers (repeatable), e.g. 0,14,31.",
+    )
+    diff.add_argument(
+        "--component",
+        dest="components",
+        action="append",
+        help="Canonical component names (repeatable/comma-separated); attn and mlp aliases expand to their canonical components.",
+    )
+    diff.add_argument(
+        "--tensor-pattern",
+        action="append",
+        help="Tensor-name glob; repeat to select multiple patterns.",
+    )
+    diff.add_argument(
+        "--tensor-regex",
+        action="append",
+        help="Tensor-name regular expression; repeat to select multiple patterns.",
+    )
+    diff.add_argument(
+        "--heads",
+        action="store_true",
+        help="Include per-head slices when model metadata provides a safe layout.",
+    )
+    diff.add_argument(
+        "--max-remote-bytes",
+        type=_positive_bytes_arg,
+        help="Maximum network bytes for this operation (positive byte count).",
+    )
+    diff.add_argument(
+        "--max-working-memory-bytes",
+        type=_working_memory_arg,
+        default=_MAX_WEIGHT_DECODE_BYTES,
+        help="Decoded working-memory ceiling; may be lowered but cannot exceed 268435456 bytes (256 MiB).",
+    )
+    diff.add_argument(
+        "--noise-floor",
+        type=_noise_floor_arg,
+        help="Explicit finite, positive absolute weight-delta threshold.",
+    )
+    diff.set_defaults(handler=lambda args: _run_weight_report(args, radar=False))
+
+    radar = commands.add_parser(
+        "radar",
+        help="Compare two checkpoint deltas against a base using CPU-only weight geometry.",
+    )
+    radar.add_argument(
+        "base",
+        help="Base checkpoint file, model directory, or explicit HTTP(S) Safetensors/index URL.",
+    )
+    radar.add_argument(
+        "model_a",
+        help="First candidate checkpoint file, model directory, or HTTP(S) URL.",
+    )
+    radar.add_argument(
+        "model_b",
+        help="Second candidate checkpoint file, model directory, or HTTP(S) URL.",
+    )
+    radar.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the versioned ConflictRadarReport JSON to stdout.",
+    )
+    radar.add_argument(
+        "--out",
+        help="Write the versioned JSON report to a new file; existing files are never overwritten.",
+    )
+    radar.add_argument(
+        "--html",
+        help="Write a self-contained HTML report with inline SVG and a sortable/filterable table.",
+    )
+    radar.add_argument(
+        "--layers",
+        action="append",
+        help="Comma-separated zero-based layers (repeatable), e.g. 0,14,31.",
+    )
+    radar.add_argument(
+        "--component",
+        dest="components",
+        action="append",
+        help="Canonical component names (repeatable/comma-separated); attn and mlp aliases expand to their canonical components.",
+    )
+    radar.add_argument(
+        "--tensor-pattern",
+        action="append",
+        help="Tensor-name glob; repeat to select multiple patterns.",
+    )
+    radar.add_argument(
+        "--tensor-regex",
+        action="append",
+        help="Tensor-name regular expression; repeat to select multiple patterns.",
+    )
+    radar.add_argument(
+        "--heads",
+        action="store_true",
+        help="Include per-head slices when model metadata provides a safe layout.",
+    )
+    radar.add_argument(
+        "--max-remote-bytes",
+        type=_positive_bytes_arg,
+        help="Maximum network bytes for this operation (positive byte count).",
+    )
+    radar.add_argument(
+        "--max-working-memory-bytes",
+        type=_working_memory_arg,
+        default=_MAX_WEIGHT_DECODE_BYTES,
+        help="Decoded working-memory ceiling; may be lowered but cannot exceed 268435456 bytes (256 MiB).",
+    )
+    radar.add_argument(
+        "--noise-floor",
+        type=_noise_floor_arg,
+        help="Explicit finite, positive absolute weight-delta threshold.",
+    )
+    radar.set_defaults(handler=lambda args: _run_weight_report(args, radar=True))
 
     tensors = model_commands.add_parser("tensors", help="List bounded tensor metadata.")
     tensors.add_argument("path")
@@ -775,7 +1530,9 @@ def _parser() -> argparse.ArgumentParser:
     _add_common_model_limits(tensors)
     tensors.set_defaults(handler=_model_tensors)
 
-    stats = model_commands.add_parser("stats", help="Calculate bounded tensor statistics.")
+    stats = model_commands.add_parser(
+        "stats", help="Calculate bounded tensor statistics."
+    )
     stats.add_argument("path")
     stats.add_argument("--tensor", required=True)
     stats.add_argument("--max-elements", type=int, default=1_000_000)
@@ -784,26 +1541,66 @@ def _parser() -> argparse.ArgumentParser:
     _add_common_model_limits(stats)
     stats.set_defaults(handler=_model_stats)
 
-    experiment = commands.add_parser("experiment", help="Run and validate native controlled experiments.")
-    experiment_commands = experiment.add_subparsers(dest="experiment_command", required=True)
-    run = experiment_commands.add_parser("run", help="Compare baseline and one intervention on identical examples.")
+    experiment = commands.add_parser(
+        "experiment", help="Run and validate native controlled experiments."
+    )
+    experiment_commands = experiment.add_subparsers(
+        dest="experiment_command", required=True
+    )
+    run = experiment_commands.add_parser(
+        "run", help="Compare baseline and one intervention on identical examples."
+    )
     run.add_argument("path")
     run.add_argument("--evaluation", help="JSON file with metric and examples fields.")
     run.add_argument("--prompt")
     run.add_argument("--target-token")
-    run.add_argument("--intervention", choices=("mlp-channel-ablation", "attention-head-ablation", "layer-contribution-ablation", "activation-scaling", "weight-masking"), required=True)
-    run.add_argument("--metric", choices=("target-token-probability", "logit-difference", "cross-entropy", "perplexity"))
-    run.add_argument("--negative-token", help="Negative token text for --metric logit-difference; must encode to one token.")
+    run.add_argument(
+        "--intervention",
+        choices=(
+            "mlp-channel-ablation",
+            "attention-head-ablation",
+            "layer-contribution-ablation",
+            "activation-scaling",
+            "weight-masking",
+        ),
+        required=True,
+    )
+    run.add_argument(
+        "--metric",
+        choices=(
+            "target-token-probability",
+            "logit-difference",
+            "cross-entropy",
+            "perplexity",
+        ),
+    )
+    run.add_argument(
+        "--negative-token",
+        help="Negative token text for --metric logit-difference; must encode to one token.",
+    )
     run.add_argument("--layer", type=int)
     run.add_argument("--channel", type=int)
     run.add_argument("--head", type=int)
     run.add_argument("--component", choices=("attn", "mlp"))
     run.add_argument("--scale", type=float)
-    run.add_argument("--tensor", help="Supported parameter name for weight-masking (manifest name or transformer-prefixed alias).")
-    run.add_argument("--flat-index", type=int, help="One flattened weight element to mask temporarily.")
-    run.add_argument("--mask-value", type=float, help="Replacement value for weight-masking (default: zero; range: -100 to 100).")
+    run.add_argument(
+        "--tensor",
+        help="Supported parameter name for weight-masking (manifest name or transformer-prefixed alias).",
+    )
+    run.add_argument(
+        "--flat-index",
+        type=int,
+        help="One flattened weight element to mask temporarily.",
+    )
+    run.add_argument(
+        "--mask-value",
+        type=float,
+        help="Replacement value for weight-masking (default: zero; range: -100 to 100).",
+    )
     run.add_argument("--token-positions", type=int, nargs="+")
-    run.add_argument("--output", help="Write a portable experiment artifact to a new file.")
+    run.add_argument(
+        "--output", help="Write a portable experiment artifact to a new file."
+    )
     run.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     run.add_argument("--max-model-bytes", type=int, default=DEFAULT_BUDGET["maxModelBytes"])
     run.add_argument("--max-memory", type=int, default=DEFAULT_BUDGET["maxCpuBytes"])
@@ -826,23 +1623,62 @@ def _parser() -> argparse.ArgumentParser:
     patch.add_argument("--location", choices=SUPPORTED_LOCATIONS, required=True)
     patch.add_argument("--source-positions", type=int, nargs="+", required=True)
     patch.add_argument("--destination-positions", type=int, nargs="+", required=True)
-    patch.add_argument("--output", help="Write a versioned activation-patch result to a new file.")
+    patch.add_argument(
+        "--output", help="Write a versioned activation-patch result to a new file."
+    )
     patch.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
-    patch.add_argument("--max-model-bytes", type=int, default=DEFAULT_BUDGET["maxModelBytes"])
+    patch.add_argument(
+        "--max-model-bytes", type=int, default=DEFAULT_BUDGET["maxModelBytes"]
+    )
     patch.add_argument("--max-memory", type=int, default=DEFAULT_BUDGET["maxCpuBytes"])
-    patch.add_argument("--max-gpu-memory", type=int, default=DEFAULT_BUDGET["maxGpuBytes"])
-    patch.add_argument("--max-context", type=int, default=DEFAULT_BUDGET["maxContextTokens"])
-    patch.add_argument("--max-forward-passes", type=int, default=DEFAULT_BUDGET["maxForwardPasses"])
-    patch.add_argument("--timeout", type=int, default=DEFAULT_BUDGET["maxOperationMs"] // 1000)
+    patch.add_argument(
+        "--max-gpu-memory", type=int, default=DEFAULT_BUDGET["maxGpuBytes"]
+    )
+    patch.add_argument(
+        "--max-context", type=int, default=DEFAULT_BUDGET["maxContextTokens"]
+    )
+    patch.add_argument(
+        "--max-forward-passes", type=int, default=DEFAULT_BUDGET["maxForwardPasses"]
+    )
+    patch.add_argument(
+        "--timeout", type=int, default=DEFAULT_BUDGET["maxOperationMs"] // 1000
+    )
     patch.add_argument("--json", action="store_true")
     patch.set_defaults(handler=_experiment_patch)
 
-    dataset = experiment_commands.add_parser("dataset", help="Run one bounded intervention over a local JSONL dataset.")
+    dataset = experiment_commands.add_parser(
+        "dataset", help="Run one bounded intervention over a local JSONL dataset."
+    )
     dataset.add_argument("path")
-    dataset.add_argument("--dataset", required=True, help="JSONL rows with id, prompt, target, and optional alternative/metadata.")
-    dataset.add_argument("--intervention", choices=("mlp-channel-ablation", "attention-head-ablation", "layer-contribution-ablation", "activation-scaling", "weight-masking"), required=True)
-    dataset.add_argument("--metric", choices=("target-token-probability", "logit-difference", "cross-entropy", "perplexity"), default="target-token-probability")
-    dataset.add_argument("--negative-token", help="Fallback negative token when rows omit alternative.")
+    dataset.add_argument(
+        "--dataset",
+        required=True,
+        help="JSONL rows with id, prompt, target, and optional alternative/metadata.",
+    )
+    dataset.add_argument(
+        "--intervention",
+        choices=(
+            "mlp-channel-ablation",
+            "attention-head-ablation",
+            "layer-contribution-ablation",
+            "activation-scaling",
+            "weight-masking",
+        ),
+        required=True,
+    )
+    dataset.add_argument(
+        "--metric",
+        choices=(
+            "target-token-probability",
+            "logit-difference",
+            "cross-entropy",
+            "perplexity",
+        ),
+        default="target-token-probability",
+    )
+    dataset.add_argument(
+        "--negative-token", help="Fallback negative token when rows omit alternative."
+    )
     dataset.add_argument("--layer", type=int)
     dataset.add_argument("--channel", type=int)
     dataset.add_argument("--head", type=int)
@@ -899,17 +1735,31 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
+    args: argparse.Namespace | None = None
     try:
         args = parser.parse_args(argv)
         return args.handler(args)
     except EngineError as exc:
-        payload = {"error": exc.to_dict()}
+        is_weight_report = args is not None and args.group in {"diff", "radar"}
+        error = (
+            _sanitize_report_for_output(exc.to_dict())
+            if is_weight_report
+            else exc.to_dict()
+        )
+        payload = {"error": error}
         if "--json" in (argv if argv is not None else sys.argv[1:]):
             print(_dump(payload), file=sys.stderr)
         else:
-            print(f"alter: {exc.code}: {exc.message}", file=sys.stderr)
-            if exc.details:
-                print(_dump(exc.details), file=sys.stderr)
+            print(f"alter: {error['code']}: {error['message']}", file=sys.stderr)
+            if error.get("details"):
+                print(_dump(error["details"]), file=sys.stderr)
+        if is_weight_report:
+            if exc.code in {"INVALID_REQUEST", "MODEL_INVALID", "TENSOR_INVALID"}:
+                return 2
+            if exc.code == "MODEL_TOO_LARGE":
+                return 3
+            if exc.code in {"REMOTE_FETCH_FAILED", "OPERATION_TIMEOUT"}:
+                return 4
         return 2 if exc.code == "INVALID_REQUEST" else 1
     except KeyboardInterrupt:
         print("alter: EXPERIMENT_CANCELLED: interrupted by user", file=sys.stderr)

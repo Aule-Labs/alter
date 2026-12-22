@@ -23,6 +23,8 @@ Commands:
   model inspect <path>           Inspect a Safetensors model manifest
   model tensors <path>           List bounded tensor metadata
   model stats <path>             Calculate statistics for one tensor
+  diff <base> <target>           Compare matching checkpoint tensor weights
+  radar <base> <model-a> <model-b> Compare two candidate deltas against a base
   experiment run <path>          Compare a baseline with one intervention
   experiment patch <path>        Patch an aligned activation between prompts
   experiment dataset <path>      Run one intervention across local JSONL rows
@@ -49,6 +51,8 @@ function printCommandHelp(command) {
   const helps = {
     doctor: "Usage: alter doctor [--json]\nCheck Python, PyTorch, Transformers, Safetensors, CUDA, and explicit architecture adapter capabilities.",
     inspect: "Usage: alter inspect <path> [--json] [--max-model-bytes <n>]\nRead local config and Safetensors headers only. Tensor payloads are not loaded.",
+    diff: "Usage: alter diff <base> <target> [--json] [--out <file>] [--html <file>] [--layers 0,14,31] [--component attn,mlp] [--tensor-pattern <glob>] [--tensor-regex <expression>] [--heads] [--max-remote-bytes <bytes>] [--max-working-memory-bytes <bytes>] [--noise-floor <value>]\nStream selected tensor ranges on CPU and write per-tensor, layer, and component comparisons. `--html` creates a self-contained report with inline SVG and a sortable/filterable tensor table. Local model files stay local; HTTP(S) inputs use byte ranges and the configured cap.",
+    radar: "Usage: alter radar <base> <model-a> <model-b> [--json] [--out <file>] [--html <file>] [--layers 0,14,31] [--component attn,mlp] [--tensor-pattern <glob>] [--tensor-regex <expression>] [--heads] [--max-remote-bytes <bytes>] [--max-working-memory-bytes <bytes>] [--noise-floor <value>]\nStream selected tensor ranges and compare candidate deltas from the base. Conflict labels are weight-geometry heuristics and do not predict merge quality. `--html` creates a self-contained report with inline SVG and a sortable/filterable tensor table.",
     "model inspect": "Usage: alter model inspect <path> [--json] [--max-model-bytes <n>]\nValidate local Safetensors headers and report model metadata.",
     "model tensors": "Usage: alter model tensors <path> [--name <text>] [--layer <n>] [--component attn|mlp] [--dtype <dtype>] [--limit <n>] [--json]\nList bounded tensor metadata without dumping weight values.",
     "model stats": "Usage: alter model stats <path> --tensor <name> [--max-elements <n>] [--json]\nCalculate actual statistics, using a deterministic stride when sampling large tensors.",
