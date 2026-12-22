@@ -69,16 +69,17 @@ type MockPipeline = { code: string };
 type MockBindGroup = { buffers: MockBuffer[] };
 type MockCommand = { pipeline: MockPipeline; bindGroup: MockBindGroup; copies: Array<{ source: MockBuffer; destination: MockBuffer; sourceOffset: number; destinationOffset: number; size: number }> };
 
-function mockGpu(options: { pendingMap?: boolean; failBufferAt?: number } = {}): { gpu: GPUApiLike; mapStarted: Promise<void>; releaseMap: () => void; buffers: MockBuffer[] } {
+function mockGpu(options: { pendingMap?: boolean; failBufferAt?: number; limits?: Partial<{ maxBufferSize: number; maxStorageBufferBindingSize: number; maxComputeWorkgroupsPerDimension: number }> } = {}): { gpu: GPUApiLike; mapStarted: Promise<void>; releaseMap: () => void; buffers: MockBuffer[] } {
   let started!: () => void;
   let release!: () => void;
   const mapStarted = new Promise<void>((resolve) => { started = resolve; });
   const mapDeferred = new Promise<void>((resolve) => { release = resolve; });
   const buffers: MockBuffer[] = [];
+  const limits = { maxBufferSize: 1024 ** 3, maxStorageBufferBindingSize: 1024 ** 3, maxComputeWorkgroupsPerDimension: 65_535, ...options.limits };
 
   const device = {
     lost: new Promise<{ reason?: string; message?: string }>(() => undefined),
-    limits: { maxBufferSize: 1024 ** 3, maxStorageBufferBindingSize: 1024 ** 3, maxComputeWorkgroupsPerDimension: 65_535 },
+    limits,
     createBuffer({ size }: { size: number }) {
       if (options.failBufferAt === buffers.length + 1) throw new Error("injected GPU buffer allocation failure");
       const buffer: MockBuffer = {
@@ -130,8 +131,6 @@ function mockGpu(options: { pendingMap?: boolean; failBufferAt?: number } = {}):
           const code = command.pipeline.code;
           const inputSize = Number(/column < (\d+)u/.exec(code)?.[1]);
           const outputSize = Number(/row >= (\d+)u/.exec(code)?.[1]);
-          const scale = Number(/output_values\[row\] = value \* (-?[\d.]+);/.exec(code)?.[1]);
-          const relu = code.includes("max(sum, 0.0)");
           const [inputBuffer, weightsBuffer, biasBuffer, outputBuffer] = command.bindGroup.buffers;
           const input = new Float32Array(inputBuffer!.bytes);
           const weights = new Float32Array(weightsBuffer!.bytes);
@@ -142,7 +141,7 @@ function mockGpu(options: { pendingMap?: boolean; failBufferAt?: number } = {}):
             for (let column = 0; column < inputSize; column += 1) {
               sum = Math.fround(sum + Math.fround(weights[row * inputSize + column]! * input[column]!));
             }
-            output[row] = Math.fround((relu ? Math.max(sum, 0) : sum) * scale);
+            output[row] = Math.fround(sum);
           }
           for (const copy of command.copies) {
             new Uint8Array(copy.destination.bytes, copy.destinationOffset, copy.size)
@@ -157,7 +156,7 @@ function mockGpu(options: { pendingMap?: boolean; failBufferAt?: number } = {}):
     async requestAdapter() {
       return {
         features: [],
-        limits: { maxBufferSize: 1024 ** 3, maxStorageBufferBindingSize: 1024 ** 3, maxComputeWorkgroupsPerDimension: 65_535 },
+        limits,
         async requestDevice() { return device; },
       };
     },
@@ -259,6 +258,30 @@ describe("local Dense Safetensors execution", () => {
       expect(Math.abs((selectedActivation.baseline.logits[index] ?? 0) - value)).toBeLessThanOrEqual(tolerance);
     }
 
+    expect(engine.tracker.allocatedBytes).toBe(0);
+    engine.dispose();
+  });
+
+  it("tiles matrix rows and columns under synthetic adapter buffer limits", async () => {
+    const files = await filesFor();
+    const loaded = await loadDenseSafetensorsModel(files, describeDenseSafetensorsModel(files, config));
+    const mock = mockGpu({ limits: { maxBufferSize: 8, maxStorageBufferBindingSize: 8, maxComputeWorkgroupsPerDimension: 1 } });
+    const engine = await createWebGpuEngine(mock.gpu);
+    const result = await engine.runDenseExperiment(
+      loaded.model,
+      config.evaluation.input,
+      config.evaluation.target_index,
+      parityFixture.intervention,
+    );
+
+    for (const [index, value] of cpuForward(loaded.model, config.evaluation.input, null, 1).entries()) {
+      expect(result.baseline.logits[index]).toBeCloseTo(value, 5);
+    }
+    for (const [index, value] of cpuForward(loaded.model, config.evaluation.input, parityFixture.intervention.layer, parityFixture.intervention.scale).entries()) {
+      expect(result.modified.logits[index]).toBeCloseTo(value, 5);
+    }
+    expect(mock.buffers.length).toBeGreaterThan(20);
+    expect(mock.buffers.every((buffer) => buffer.bytes.byteLength <= 8)).toBe(true);
     expect(engine.tracker.allocatedBytes).toBe(0);
     engine.dispose();
   });
