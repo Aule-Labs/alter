@@ -1,29 +1,43 @@
 # Public crawler policy
 
-The static site serves public Alter pages and assets at `rangan.xyz/alter-ai/`.
-The policy for the next static-site revision explicitly allows GPTBot,
-OAI-SearchBot, and ChatGPT-User, then allows all other user agents. There are
-no disallow rules. The currently deployed root file uses the equivalent
-wildcard allow rule; the named-agent version is in the pending static-site
-feature branch and is not deployed yet.
+## Decision
 
-This is a crawl preference for public content. It does not grant access to
-protected resources, bypass an edge challenge, guarantee indexing, or change
-how search products rank a page. The site does not receive selected local model
-files through the browser workbench.
+The public site allows GPTBot, OAI-SearchBot, ChatGPT-User, and all other
+user-agent groups to request public pages and assets. This is a deliberate
+discovery choice for the public portfolio and Alter pages. The policy has no
+`Disallow` rules and publishes the sitemap at
+`https://www.rangan.xyz/sitemap.xml`.
 
-The policy lives in `TaxCollector23/ranganbalaji/robots.txt` and is copied to
-the deployed root by `scripts/build-static.mjs`. Verify the deployed response
-for each named agent after the site PR is merged:
+This is a crawl preference for public content. It does not bypass authentication,
+an edge challenge, or network policy, and it does not guarantee indexing,
+ranking, caching, or retrieval. The public site has no model checkpoints or
+private files. Selecting local model files in Alter does not send them to the
+static site.
+
+## Deployed response
+
+The policy is served from the site root at `https://www.rangan.xyz/robots.txt`.
+The apex domain redirects to the `www` host. The current response explicitly
+allows GPTBot, OAI-SearchBot, ChatGPT-User, and `*` with `Allow: /`.
+
+The static site policy lives in `TaxCollector23/ranganbalaji/robots.txt` and is
+copied to the deployment root by `scripts/build-static.mjs`. Alter's
+`llms.txt` remains under `/alter-ai/llms.txt`; it is a public product guide and
+does not change crawler permissions.
+
+## Verification
+
+On 2026-12-22, direct requests followed the apex redirect and returned HTTP 200
+for all named agents. The sitemap and Alter guide also returned HTTP 200:
 
 ```sh
 for agent in GPTBot OAI-SearchBot ChatGPT-User; do
-  curl -sS -A "$agent" -o /dev/null -w "$agent %{http_code}\n" \
-    https://www.rangan.xyz/robots.txt
+  curl -sSL -A "$agent" -o /dev/null -w "$agent %{http_code} %{url_effective}\n" \
+    https://rangan.xyz/robots.txt
 done
+curl -sSL -o /dev/null -w 'sitemap %{http_code}\n' https://rangan.xyz/sitemap.xml
+curl -sSL -o /dev/null -w 'llms %{http_code}\n' https://rangan.xyz/alter-ai/llms.txt
 ```
 
-The expected response is HTTP 200 for all three requests, with the public
-allow rules above in the body. This checks direct reachability and the
-published policy; it does not claim that an AI service has indexed or cached
-the site.
+These checks establish direct reachability and the published crawl preference;
+they do not establish that a crawler indexed or cached the content.
