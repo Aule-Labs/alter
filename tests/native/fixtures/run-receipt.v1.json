@@ -1,0 +1,71 @@
+{
+  "alter_commit": "0000000000000000000000000000000000000000",
+  "created_utc": "2026-12-22T07:00:00Z",
+  "device": {
+    "adapter": {
+      "source": "reported",
+      "value": "software"
+    },
+    "free_memory_bytes": {
+      "source": "unknown",
+      "value": null
+    }
+  },
+  "hooks": [
+    {
+      "dtype": "float32",
+      "name": "resid_pre",
+      "shape": [
+        1,
+        4
+      ]
+    }
+  ],
+  "interventions": [],
+  "limits_applied": [
+    {
+      "name": "max_context_tokens",
+      "unit": "tokens",
+      "value": 32
+    }
+  ],
+  "model": {
+    "config_sha256": "a265ef9ec8db09b57b2fe9df6dca12c025bcc59075c78f8a84a1efad0e39ea54",
+    "family_id": "synthetic-fixture",
+    "file_sha256": {
+      "fixture.safetensors": "866fc02dceb6fe67cd4976060463a35bb887a8af298ecdb6afad3fa8388176c3"
+    },
+    "source": "synthetic://fixture"
+  },
+  "notes": "Synthetic receipt fixture; no model data or measured result.",
+  "prompts": [
+    {
+      "sha256": "3cf2acaf1080a172aea20b6da8d346a9e7723b810de5bb90332a78ca42cf9caa",
+      "text": "Synthetic fixture prompt"
+    }
+  ],
+  "results": {
+    "values": {
+      "delta": 0.0
+    }
+  },
+  "runtime": {
+    "backend": "synthetic",
+    "compute_dtype": "float32",
+    "library_versions": {
+      "python": "3.12"
+    }
+  },
+  "sampling_parameters": {
+    "sample_count": 0
+  },
+  "schema_version": "1.0",
+  "seed": 17,
+  "tokenizer": {
+    "name": "synthetic-tokenizer",
+    "revision": "fixture-v1",
+    "token_counts_per_prompt": [
+      3
+    ]
+  }
+}
