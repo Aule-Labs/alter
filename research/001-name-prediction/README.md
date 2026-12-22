@@ -33,10 +33,13 @@ engine's architecture limits in mind.
 
 The case study includes a completed 96-example run on a local
 `openai-community/gpt2` checkpoint using Alter's native CPU engine. All 12
-layer-0 attention heads were measured across three IOI-style templates and one
-explicit-name selection control (192/192 cells; no warnings). The task dataset
-balances target identity and whether the target or alternative name is
-introduced first. The raw result
+layer-0 attention heads were measured in each of 16 evaluation groups, for
+192/192 head/group cells (144 task cells and 48 explicit-name control cells;
+no warnings). The 16 groups are three IOI-style templates crossed with four
+alternative-name groups (12 task groups), plus one explicit-name control crossed
+with the same four alternative-name groups (four control groups). Each group
+contains six examples. The task dataset balances target identity and whether
+the target or alternative name is introduced first. The raw result
 records the checkpoint manifest fingerprint, locally computed weight-file
 SHA-256, dataset SHA-256, counts, resource limits, and device, without exposing
 a local model path. The Hugging Face revision string is operator-supplied

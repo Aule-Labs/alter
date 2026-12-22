@@ -209,6 +209,14 @@ const baselineRows = templateRows.flatMap((templateRow) => alternatives.map((alt
 const totalForwardPasses = Number(report.resourceBudget?.completedTotalForwardPasses ?? groups.reduce((sum, group) => sum + Number(group.scan?.forwardPasses ?? 0), 0));
 const cumulativeNativeMs = groups.reduce((sum, group) => sum + Number(group.scan?.elapsedMs ?? 0), 0);
 const totalWarnings = groups.reduce((sum, group) => sum + (group.scan?.warnings?.length ?? 0), 0);
+const groupSizes = [...new Set(groups.map((group) => Number(group.exampleCount)))].sort((a, b) => a - b);
+const groupSizeLabel = groupSizes.length === 1
+  ? `${groupSizes[0]} examples per group`
+  : `${groupSizes.join("–")} examples per group`;
+const conditionGroupSummaries = conditions.map((condition) => {
+  const conditionGroups = groups.filter((group) => (group.condition ?? "unspecified") === condition);
+  return `- ${condition}: ${conditionGroups.length} groups, ${new Set(conditionGroups.map((group) => Number(group.template))).size} template(s) × ${new Set(conditionGroups.map((group) => group.negativeTokenText)).size} alternative-name groups, ${conditionGroups.reduce((sum, group) => sum + Number(group.exampleCount), 0)} examples.`;
+});
 const summary = [
   "# GPT-2 layer-0 attention-head scan",
   "",
@@ -224,6 +232,8 @@ const summary = [
   `- Dataset: ${report.dataset?.exampleCount ?? "unknown"} examples across ${templateRows.length} templates; ${report.dataset?.bytes ?? "unknown"} bytes; SHA-256 ${report.dataset?.sha256 ?? "not recorded"}.`,
   `- Execution: ${report.device ?? "unknown"}; GPT-2 layer ${report.layer}; all ${heads.length} heads scanned.`,
   `- Completed cells: ${cellMap.size}/${expectedCells}; missing cells: ${missingCells.length}; scan warnings: ${totalWarnings}.`,
+  `- Coverage: ${heads.length} candidate heads × ${groups.length} condition/template/alternative-name groups = ${cellMap.size} completed cells; ${groupSizeLabel}.`,
+  ...conditionGroupSummaries,
   `- Forward passes: ${totalForwardPasses} completed (runner estimate ${report.resourceBudget?.estimatedTotalForwardPasses ?? "not recorded"}; configured cap ${report.resourceBudget?.maxTotalForwardPasses ?? "not recorded"}).`,
   `- Runner wall time: ${Number(report.elapsedMs ?? 0).toFixed(0)} ms including hashing, child-process startup, and orchestration; cumulative native scan time was ${cumulativeNativeMs.toFixed(3)} ms and excludes runner overhead.`,
   `- Aggregate limits: ${report.resourceBudget?.maxDatasetBytes ?? "unknown"} dataset bytes, ${report.resourceBudget?.maxModelWeightBytes ?? "unknown"} weight bytes, ${report.resourceBudget?.maxExamples ?? "unknown"} rows, ${report.resourceBudget?.maxGroups ?? "unknown"} groups, ${report.resourceBudget?.maxComponentsPerGroup ?? "unknown"} candidates per group, ${report.resourceBudget?.maxTotalForwardPasses ?? "unknown"} forwards, ${report.resourceBudget?.aggregateTimeoutSeconds ?? "unknown"} seconds.`,
