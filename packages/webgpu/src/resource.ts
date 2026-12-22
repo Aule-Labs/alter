@@ -1,9 +1,10 @@
 import { AlterBrowserError } from "./errors.js";
+import { RUNTIME_LIMITS_V1 } from "@alter/shared";
 
 export const MAX_MODEL_BYTES = 3_000_000_000;
-export const MAX_CONFIG_JSON_BYTES = 1024 * 1024;
-export const MAX_SAFETENSORS_HEADER_BYTES = 16 * 1024 * 1024;
-export const MAX_COMBINED_SAFETENSORS_HEADER_BYTES = 32 * 1024 * 1024;
+export const MAX_CONFIG_JSON_BYTES = RUNTIME_LIMITS_V1.maxConfigJsonBytes;
+export const MAX_SAFETENSORS_HEADER_BYTES = RUNTIME_LIMITS_V1.maxHeaderBytes;
+export const MAX_COMBINED_SAFETENSORS_HEADER_BYTES = RUNTIME_LIMITS_V1.maxTotalHeaderBytes;
 export const MAX_SAFETENSORS_SHARDS = 64;
 export const MAX_SAFETENSORS_TENSORS = 100_000;
 export const MAX_TENSOR_DIMENSION = 2_147_483_647;
@@ -30,7 +31,7 @@ export const conservativeBrowserProfile: Readonly<BrowserResourceProfile> = Obje
   maxBatchSize: 1,
   maxCandidateComponents: 8,
   maxEvaluationExamples: 8,
-  maxOperationMs: 120_000,
+  maxOperationMs: RUNTIME_LIMITS_V1.maxOperationMs,
   maxForwardPasses: 16,
   maxConcurrentExperiments: 1,
 });

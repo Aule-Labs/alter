@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alter.aulelabs.dev/schemas/model-spec.v1.schema.json",
+  "title": "Alter ModelSpec v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "familyId", "modelType", "numLayers", "hiddenSize", "numAttentionHeads", "numKvHeads", "headDim", "intermediateSize", "vocabSize", "maxPositionEmbeddings", "tensorDTypes", "tiedEmbeddings", "numExperts", "expertsPerToken", "configSha256"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "familyId": { "type": "string", "minLength": 1 },
+    "modelType": { "type": ["string", "null"], "minLength": 1 },
+    "numLayers": { "$ref": "#/$defs/positiveIntegerOrNull" },
+    "hiddenSize": { "$ref": "#/$defs/positiveIntegerOrNull" },
+    "numAttentionHeads": { "$ref": "#/$defs/positiveIntegerOrNull" },
+    "numKvHeads": { "$ref": "#/$defs/positiveIntegerOrNull" },
+    "headDim": { "$ref": "#/$defs/positiveIntegerOrNull" },
+    "intermediateSize": { "$ref": "#/$defs/positiveIntegerOrNull" },
+    "vocabSize": { "$ref": "#/$defs/positiveIntegerOrNull" },
+    "maxPositionEmbeddings": { "$ref": "#/$defs/positiveIntegerOrNull" },
+    "tensorDTypes": { "$ref": "#/$defs/tensorDTypes" },
+    "tiedEmbeddings": { "type": ["boolean", "null"] },
+    "numExperts": { "$ref": "#/$defs/positiveIntegerOrNull" },
+    "expertsPerToken": { "$ref": "#/$defs/positiveIntegerOrNull" },
+    "configSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+  },
+  "$defs": {
+    "positiveIntegerOrNull": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] },
+    "dtypeOrNull": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] },
+    "tensorDTypes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default", "embeddings", "attention", "mlp", "output", "kvCache"],
+      "properties": {
+        "default": { "$ref": "#/$defs/dtypeOrNull" },
+        "embeddings": { "$ref": "#/$defs/dtypeOrNull" },
+        "attention": { "$ref": "#/$defs/dtypeOrNull" },
+        "mlp": { "$ref": "#/$defs/dtypeOrNull" },
+        "output": { "$ref": "#/$defs/dtypeOrNull" },
+        "kvCache": { "$ref": "#/$defs/dtypeOrNull" }
+      }
+    }
+  }
+}

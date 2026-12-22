@@ -2,6 +2,13 @@
 
 `packages/engine` is a Python package that inspects local Safetensors models and runs bounded experiments through PyTorch and Hugging Face Transformers. `packages/cli` is a Node executable that forwards supported commands to the local Python module. Neither package uploads model files.
 
+Tier 0 metadata inspection is also available for an explicitly supplied
+remote HTTP or HTTPS model URL. It fetches bounded config/index JSON and uses
+HTTP Range requests for Safetensors prefixes and headers only; it never
+downloads tensor payloads. Native execution continues to require local files.
+For local files, `alter inspect <path>` exposes the same metadata-only reader
+at the CLI; `alter model inspect <path>` remains the execution-manifest path.
+
 ## Supported checkpoint path
 
 The native execution path accepts local Hugging Face GPT-2-compatible causal language model directories with a usable local tokenizer and Safetensors weights. The loader uses local files only and does not enable model-supplied code. Unknown architectures, unsupported layouts, missing tokenizers, and ambiguous target-token mappings fail explicitly.

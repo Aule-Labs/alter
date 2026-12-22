@@ -1,14 +1,15 @@
-import type {
-  EngineError,
-  EvaluationSpec,
-  ExperimentArtifact,
-  ExperimentResult,
-  ExperimentSpec,
-  ModelManifest,
-  RemoteOperation,
-  ResourceBudget,
-  SessionDescriptor,
-  TensorDescriptor,
+import {
+  RUNTIME_LIMITS_V1,
+  type EngineError,
+  type EvaluationSpec,
+  type ExperimentArtifact,
+  type ExperimentResult,
+  type ExperimentSpec,
+  type ModelManifest,
+  type RemoteOperation,
+  type ResourceBudget,
+  type SessionDescriptor,
+  type TensorDescriptor,
 } from "@alter/shared";
 
 export interface McpLimits {
@@ -38,7 +39,7 @@ export const DEFAULT_LIMITS: Readonly<McpLimits> = {
   maxRunningJobsPerSession: 1,
   maxRunningJobsTotal: 4,
   maxJobsTotal: 128,
-  maxRequestBytes: 256 * 1024,
+  maxRequestBytes: RUNTIME_LIMITS_V1.maxRequestBytes,
   maxResultBytes: 1024 * 1024,
   sessionIdleMs: 15 * 60 * 1000,
   jobTtlMs: 30 * 60 * 1000,
@@ -53,7 +54,7 @@ export const DEFAULT_LIMITS: Readonly<McpLimits> = {
     maxCandidateComponents: 32,
     maxEvaluationExamples: 8,
     maxForwardPasses: 96,
-    maxOperationMs: 120_000,
+    maxOperationMs: RUNTIME_LIMITS_V1.maxOperationMs,
     maxConcurrentExperiments: 1,
   },
 };

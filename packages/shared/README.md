@@ -1,6 +1,6 @@
 # @alter/shared
 
-Authoritative TypeScript contracts and runtime validation for Alter's model manifests, experiments, results, artifacts, errors, and MCP session bridge. JSON schemas under `schemas/` use the same `schemaVersion: "1.0"` contract revision.
+Authoritative TypeScript contracts and runtime validation for Alter's model manifests, model IR/reports, experiments, results, artifacts, errors, and MCP session bridge. JSON schemas under `schemas/` use the same `schemaVersion: "1.0"` contract revision. `src/runtime-limits.v1.json` is the common source for new parser/request/operation bounds; its exported TypeScript loader is `loadRuntimeLimits()`.
 
 Use these contracts from browser, CLI, MCP, and SDK packages instead of defining parallel wire types. Runtime limits are enforced by the engine; the shared package validates the shape and arithmetic of requests and artifacts.
 

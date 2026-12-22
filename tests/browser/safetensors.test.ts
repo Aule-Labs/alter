@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { RUNTIME_LIMITS_V1 } from "@alter/shared";
 import { AlterBrowserError } from "../../packages/webgpu/src/errors.js";
-import { inspectSafetensorsFiles, parseSafetensorsHeader, sampleTensorStatistics } from "../../packages/webgpu/src/safetensors.js";
+import { inspectSafetensorsFiles, parseSafetensorsHeader, parseSafetensorsHeaderSource, sampleTensorStatistics } from "../../packages/webgpu/src/safetensors.js";
 import { parseJsonRejectingDuplicateKeys } from "../../packages/webgpu/src/strict-json.js";
 import { MAX_CONFIG_JSON_BYTES, MAX_MODEL_BYTES, MAX_SAFETENSORS_HEADER_BYTES, MAX_SAFETENSORS_SHARDS, MAX_SAFETENSORS_TENSORS } from "../../packages/webgpu/src/resource.js";
 
@@ -69,12 +70,25 @@ describe("Safetensors browser inspector", () => {
     await expect(parseSafetensorsHeader(hugeShape)).rejects.toMatchObject({ code: "TENSOR_INVALID" });
   });
 
+  it("rejects a direct header tensor-limit override above the browser parser cap", async () => {
+    await expect(parseSafetensorsHeaderSource(new File([], "empty.safetensors"), { tensorLimit: MAX_SAFETENSORS_TENSORS + 1 }))
+      .rejects.toThrow(`tensorLimit cannot exceed the browser parser cap of ${MAX_SAFETENSORS_TENSORS}`);
+  });
+
   it("rejects overlapping tensor ranges", async () => {
     const file = fileWithTensors({
       a: { dtype: "F32", shape: [2], data_offsets: [0, 8] },
       b: { dtype: "F32", shape: [2], data_offsets: [4, 12] },
     }, new Float32Array([1, 2, 3]));
     await expect(parseSafetensorsHeader(file)).rejects.toThrow(/overlaps/);
+  });
+
+  it("keeps direct header parser overrides under shared v1 ceilings", async () => {
+    const file = fileWithTensors({ x: { dtype: "F32", shape: [1], data_offsets: [0, 4] } }, new Float32Array([1]));
+    await expect(parseSafetensorsHeaderSource(file, { maxHeaderBytes: RUNTIME_LIMITS_V1.maxHeaderBytes + 1 }))
+      .rejects.toThrow(/maxHeaderBytes cannot exceed the shared runtime limit v1 ceiling/);
+    await expect(parseSafetensorsHeaderSource(file, { maxCombinedHeaderBytes: RUNTIME_LIMITS_V1.maxTotalHeaderBytes + 1 }))
+      .rejects.toThrow(/maxCombinedHeaderBytes cannot exceed the shared runtime limit v1 ceiling/);
   });
 
   it("rejects duplicate tensor names and nested header keys", async () => {

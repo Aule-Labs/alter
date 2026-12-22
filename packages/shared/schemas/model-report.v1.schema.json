@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alter.aulelabs.dev/schemas/model-report.v1.schema.json",
+  "title": "Alter ModelReport v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "spec", "layerCount", "attentionLayout", "parameterCount", "parameterCountConfidence", "tensorCount", "bytesByDType", "tensorBytes", "tensorBytesConfidence", "files", "supportStatus", "warnings"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "spec": { "$ref": "model-spec.v1.schema.json" },
+    "layerCount": { "$ref": "#/$defs/positiveIntegerOrNull" },
+    "attentionLayout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["queryHeads", "kvHeads", "headDim"],
+      "properties": {
+        "queryHeads": { "$ref": "#/$defs/positiveIntegerOrNull" },
+        "kvHeads": { "$ref": "#/$defs/positiveIntegerOrNull" },
+        "headDim": { "$ref": "#/$defs/positiveIntegerOrNull" }
+      }
+    },
+    "parameterCount": { "$ref": "#/$defs/nonNegativeIntegerOrNull" },
+    "parameterCountConfidence": { "$ref": "#/$defs/confidence" },
+    "tensorCount": { "type": "integer", "minimum": 0 },
+    "bytesByDType": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+    "tensorBytes": { "$ref": "#/$defs/nonNegativeIntegerOrNull" },
+    "tensorBytesConfidence": { "$ref": "#/$defs/confidence" },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "scope", "sha256"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "scope": { "enum": ["config", "header", "full"] },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+        }
+      }
+    },
+    "supportStatus": { "enum": ["supported", "not-yet-supported", "unknown"] },
+    "warnings": { "type": "array", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "positiveIntegerOrNull": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] },
+    "nonNegativeIntegerOrNull": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
+    "confidence": { "enum": ["exact", "estimate", "unknown"] }
+  }
+}

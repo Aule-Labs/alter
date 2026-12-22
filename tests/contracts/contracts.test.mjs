@@ -9,10 +9,222 @@ import {
   validateExperimentResult,
   validateExperimentSpec,
   validateModelManifest,
+  CANONICAL_HOOK_NAMES,
+  createCanonicalHookManifest,
+  deserializeCanonicalHookManifest,
+  deserializeModelSpec,
+  estimateModelMemory,
+  loadRuntimeLimits,
+  modelSpecFromConfig,
+  serializeCanonicalHookManifest,
+  serializeModelSpec,
 } from "../../packages/shared/dist/index.js";
 import { ArtifactValidationError, parseExperimentArtifact, validateExperimentArtifact as sdkValidate } from "../../packages/sdk/dist/index.js";
 
 const fixture = async (name) => JSON.parse(await readFile(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
+
+test("ModelSpec and canonical hook manifest round-trip with schema versions", () => {
+  const spec = modelSpecFromConfig({
+    model_type: "gpt2", n_layer: 12, n_embd: 768, n_head: 12, n_inner: 3072,
+    vocab_size: 50257, n_positions: 1024, torch_dtype: "float32", tie_word_embeddings: true,
+  }, "a".repeat(64));
+  assert.equal(spec.schemaVersion, "1.0");
+  assert.equal(spec.familyId, "gpt2");
+  assert.equal(spec.numKvHeads, 12);
+  assert.equal(spec.headDim, 64);
+  assert.deepEqual(deserializeModelSpec(serializeModelSpec(spec)), spec);
+
+  const manifest = createCanonicalHookManifest();
+  assert.equal(manifest.schemaVersion, "1.0");
+  assert.deepEqual(manifest.hooks.map((hook) => hook.name), CANONICAL_HOOK_NAMES);
+  const embedHook = manifest.hooks.find((hook) => hook.name === "embed");
+  assert.equal(embedHook?.stage, "at the input to the first transformer layer; positional information may be combined with the token embedding or encoded in attention");
+  assert.equal(embedHook?.description, "Embedding stream entering the first transformer layer.");
+  assert.deepEqual(deserializeCanonicalHookManifest(serializeCanonicalHookManifest(manifest)), manifest);
+});
+
+test("unknown config types remain metadata-only and valid ModelSpec JSON", () => {
+  const spec = modelSpecFromConfig({ model_type: "future-architecture", hidden_size: 64 }, "b".repeat(64));
+  assert.equal(spec.familyId, "unknown");
+  assert.equal(spec.modelType, "future-architecture");
+  assert.equal(deserializeModelSpec(serializeModelSpec(spec)).familyId, "unknown");
+});
+
+test("memory estimator uses KV heads, exact tensor bytes, and explicit tied aliases", () => {
+  const gpt2 = modelSpecFromConfig({
+    model_type: "gpt2", n_layer: 12, n_embd: 768, n_head: 12, n_inner: 3072,
+    vocab_size: 50257, n_positions: 1024, torch_dtype: "float32", tie_word_embeddings: true,
+  }, "f".repeat(64));
+  const gpt2Estimate = estimateModelMemory({
+    spec: gpt2,
+    tensors: [{ name: "gpt2-small-unique-weights", shape: [124_439_808], dtype: "F32", byteLength: 497_759_232 }],
+    contextLength: 1024,
+  });
+  assert.equal(gpt2Estimate.weights.bytes, 497_759_232);
+  assert.equal(gpt2Estimate.kvCache.bytes, 75_497_472);
+
+  const llama = modelSpecFromConfig({
+    model_type: "llama", num_hidden_layers: 32, hidden_size: 4096, num_attention_heads: 32,
+    num_key_value_heads: 32, head_dim: 128, intermediate_size: 11008, vocab_size: 32000,
+    max_position_embeddings: 4096, torch_dtype: "float16",
+  }, "c".repeat(64));
+  const tensor = [{ name: "model.layers.0.weight", shape: [7_000_000_000], dtype: "F16", byteLength: 14_000_000_000 }];
+  const llamaEstimate = estimateModelMemory({ spec: llama, tensors: tensor, contextLength: 2048, activationDType: "F16" });
+  assert.equal(llamaEstimate.kvCache.bytes, 1_073_741_824);
+  assert.equal(llamaEstimate.weights.bytes, 14_000_000_000);
+  assert.equal(llamaEstimate.weights.confidence, "exact");
+
+  const gqa = { ...llama, numKvHeads: 8 };
+  const gqaEstimate = estimateModelMemory({ spec: gqa, tensors: tensor, contextLength: 2048, activationDType: "F16" });
+  assert.equal(gqaEstimate.kvCache.bytes, 268_435_456);
+  assert.ok(gqaEstimate.kvCache.bytes < llamaEstimate.kvCache.bytes);
+
+  const tied = { ...llama, tiedEmbeddings: true };
+  const tiedEstimate = estimateModelMemory({
+    spec: tied,
+    tensors: [
+      { name: "model.embed_tokens.weight", shape: [10, 4], dtype: "F16", byteLength: 80 },
+      { name: "lm_head.weight", shape: [10, 4], dtype: "F16", byteLength: 80, tiedTo: "model.embed_tokens.weight" },
+    ],
+    contextLength: 8,
+    activationDType: "F16",
+  });
+  assert.equal(tiedEstimate.weights.bytes, 80);
+});
+
+test("memory estimator rejects tied-weight cycles and counts valid alias chains once", () => {
+  const spec = modelSpecFromConfig({ model_type: "llama", tie_word_embeddings: false }, "a".repeat(64));
+  const estimate = (tensors) => estimateModelMemory({ spec, tensors, contextLength: 8 });
+  const tensor = (name, tiedTo) => ({ name, shape: [10, 4], dtype: "F16", byteLength: 80, ...(tiedTo === undefined ? {} : { tiedTo }) });
+
+  assert.throws(() => estimate([tensor("self", "self")]), /cannot alias itself/);
+  assert.throws(() => estimate([tensor("a", "b"), tensor("b", "a")]), /contains a cycle/);
+  assert.throws(() => estimate([{ ...tensor("malformed"), tiedTo: 7 }]), /tiedTo must name a tensor/);
+  const chain = estimate([tensor("a", "b"), tensor("b", "c"), tensor("c")]);
+  assert.equal(chain.weights.bytes, 80);
+  assert.equal(chain.weights.confidence, "exact");
+
+  const tiedSpec = modelSpecFromConfig({ model_type: "llama", tie_word_embeddings: true }, "b".repeat(64));
+  const tiedInput = { name: "model.embed_tokens.weight", shape: [10, 4], dtype: "F16", byteLength: 80, tiedTo: "lm_head.weight" };
+  const tiedOutput = { name: "lm_head.weight", shape: [10, 4], dtype: "F16", byteLength: 80 };
+  const explicitReverse = estimateModelMemory({ spec: tiedSpec, tensors: [tiedInput, tiedOutput], contextLength: 8 });
+  assert.equal(explicitReverse.weights.bytes, 80, "the explicit reverse alias must suppress the inferred edge");
+  assert.equal(explicitReverse.weights.confidence, "exact");
+});
+
+test("memory estimator infers only named tied-embedding pairs and keeps aggregate estimates conservative", () => {
+  const pairs = [
+    ["gpt2", "transformer.wte.weight", "lm_head.weight"],
+    ["gpt_neox", "gpt_neox.embed_in.weight", "embed_out.weight"],
+    ["pythia", "gpt_neox.embed_in.weight", "embed_out.weight"],
+    ["llama", "model.embed_tokens.weight", "lm_head.weight"],
+    ["mistral", "model.embed_tokens.weight", "lm_head.weight"],
+    ["qwen2", "model.embed_tokens.weight", "lm_head.weight"],
+  ];
+  for (const [modelType, inputName, outputName] of pairs) {
+    const spec = modelSpecFromConfig({ model_type: modelType, tie_word_embeddings: true }, "b".repeat(64));
+    const estimate = (tensors) => estimateModelMemory({ spec, tensors, contextLength: 8 });
+    const input = { name: inputName, shape: [10, 4], dtype: "F16", byteLength: 80 };
+    const output = { name: outputName, shape: [10, 4], dtype: "F16", byteLength: 80 };
+    const matching = estimate([input, output]);
+    assert.equal(matching.weights.bytes, 80, `${modelType} output alias should count once`);
+    assert.equal(matching.weights.confidence, "estimate");
+    assert.match(matching.weights.assumptions.join(" "), /tie_word_embeddings.*metadata cannot verify resident parameter aliasing/);
+
+    const missing = estimate([input]);
+    assert.equal(missing.weights.bytes, 80, `${modelType} missing pair must retain all bytes`);
+    assert.equal(missing.weights.confidence, "estimate");
+    assert.match(missing.weights.assumptions.join(" "), /counted available tensor bytes separately/);
+
+    const mismatched = estimate([input, { ...output, shape: [10, 5], byteLength: 100 }]);
+    assert.equal(mismatched.weights.bytes, 180, `${modelType} mismatched pair must retain all bytes`);
+    assert.equal(mismatched.weights.confidence, "estimate");
+  }
+
+  const aggregateSpec = modelSpecFromConfig({ model_type: "llama", tie_word_embeddings: true }, "c".repeat(64));
+  const aggregate = estimateModelMemory({
+    spec: aggregateSpec,
+    tensors: [{ name: "safetensors-aggregate", shape: [80], dtype: "F16", byteLength: 160 }],
+    contextLength: 8,
+  });
+  assert.equal(aggregate.weights.bytes, 160);
+  assert.equal(aggregate.weights.confidence, "estimate");
+  assert.match(aggregate.weights.assumptions.join(" "), /no name pair descriptors|not both present/i);
+});
+
+test("ModelSpec applies only documented KV-head defaults and keeps incompatible layouts unknown", () => {
+  const base = { num_hidden_layers: 2, hidden_size: 128, num_attention_heads: 32, intermediate_size: 64, vocab_size: 100, torch_dtype: "float16" };
+  const expected = new Map([
+    ["gpt2", 32], ["gpt_neox", 32], ["pythia", 32], ["llama", 32],
+    ["mistral", 8], ["mixtral", 8], ["qwen2", 32],
+  ]);
+  for (const [modelType, kvHeads] of expected) {
+    const spec = modelSpecFromConfig({ ...base, model_type: modelType }, "d".repeat(64));
+    assert.equal(spec.numKvHeads, kvHeads, `${modelType} KV-head default`);
+    const estimate = estimateModelMemory({ spec, tensors: [{ name: "w", shape: [1], dtype: "F16", byteLength: 2 }], contextLength: 4 });
+    assert.equal(estimate.kvCache.bytes, 128 * kvHeads, `${modelType} KV-cache estimate`);
+  }
+  const incompatibleQwen = modelSpecFromConfig({ ...base, model_type: "qwen2", num_attention_heads: 16 }, "e".repeat(64));
+  assert.equal(incompatibleQwen.numKvHeads, null);
+  const malformedKv = modelSpecFromConfig({ ...base, model_type: "llama", num_key_value_heads: 0 }, "e".repeat(64));
+  assert.equal(malformedKv.numKvHeads, null);
+  const ambiguous = modelSpecFromConfig({ ...base, model_type: "future-model" }, "f".repeat(64));
+  assert.equal(ambiguous.numKvHeads, null);
+});
+
+test("ModelSpec and canonical hook manifest match their JSON Schemas", async () => {
+  const specSchema = JSON.parse(await readFile(new URL("../../packages/shared/schemas/model-spec.v1.schema.json", import.meta.url), "utf8"));
+  const reportSchema = JSON.parse(await readFile(new URL("../../packages/shared/schemas/model-report.v1.schema.json", import.meta.url), "utf8"));
+  const hookSchema = JSON.parse(await readFile(new URL("../../packages/shared/schemas/canonical-hooks.v1.schema.json", import.meta.url), "utf8"));
+  const validator = new Ajv2020({ strict: false });
+  validator.addSchema(specSchema);
+  const validSpec = validator.compile(specSchema);
+  const validReport = validator.compile(reportSchema);
+  const validHooks = validator.compile(hookSchema);
+  const spec = modelSpecFromConfig({ model_type: "gpt2", n_layer: 2, n_embd: 8, n_head: 2 }, "1".repeat(64));
+  assert.equal(validSpec(spec), true);
+  assert.equal(validReport({
+    schemaVersion: "1.0", spec, layerCount: 2, attentionLayout: { queryHeads: 2, kvHeads: 2, headDim: 4 },
+    parameterCount: 4, parameterCountConfidence: "exact", tensorCount: 1, bytesByDType: { F32: 16 },
+    tensorBytes: 16, tensorBytesConfidence: "exact", files: [{ name: "model.safetensors", scope: "header", sha256: "2".repeat(64) }],
+    supportStatus: "supported", warnings: [],
+  }), true);
+  const canonicalHooks = createCanonicalHookManifest();
+  assert.equal(validHooks(canonicalHooks), true);
+  const invalidEmbedHook = structuredClone(canonicalHooks);
+  invalidEmbedHook.hooks[0].stage = "after token and position embeddings are combined";
+  assert.equal(validHooks(invalidEmbedHook), false);
+});
+
+test("versioned runtime limits are loaded from the shared JSON and match the engine package copy", async () => {
+  const shared = JSON.parse(await readFile(new URL("../../packages/shared/src/runtime-limits.v1.json", import.meta.url), "utf8"));
+  const engineCopy = JSON.parse(await readFile(new URL("../../packages/engine/src/alter_engine/runtime-limits.v1.json", import.meta.url), "utf8"));
+  const schema = JSON.parse(await readFile(new URL("../../packages/shared/schemas/runtime-limits.v1.schema.json", import.meta.url), "utf8"));
+  assert.deepEqual(loadRuntimeLimits(), shared);
+  assert.deepEqual(engineCopy, shared);
+  assert.deepEqual(shared.modelMetadata, {
+    browser: { maxShards: 64, maxTensors: 100000 },
+    native: { maxShards: 128, maxTensors: 50000 },
+  });
+  assert.equal(new Ajv2020({ strict: false }).compile(schema)(shared), true);
+  const invalidCaps = structuredClone(shared);
+  invalidCaps.modelMetadata.native.maxTensors = 0;
+  assert.equal(new Ajv2020({ strict: false }).compile(schema)(invalidCaps), false);
+});
+
+test("memory estimate grows with context and dtype width and includes requested hooks", () => {
+  const spec = modelSpecFromConfig({
+    model_type: "llama", num_hidden_layers: 2, hidden_size: 16, num_attention_heads: 4,
+    num_key_value_heads: 2, intermediate_size: 32, vocab_size: 100, torch_dtype: "float16",
+  }, "d".repeat(64));
+  const tensors = [{ name: "w", shape: [16], dtype: "F16", byteLength: 32 }];
+  const short = estimateModelMemory({ spec, tensors, contextLength: 16, activationDType: "F16", hooks: [{ name: "attn_pattern", layerCount: 1 }] });
+  const long = estimateModelMemory({ spec, tensors, contextLength: 32, activationDType: "F16", hooks: [{ name: "attn_pattern", layerCount: 1 }] });
+  const wide = estimateModelMemory({ spec, tensors, contextLength: 16, activationDType: "F32", hooks: [{ name: "attn_pattern", layerCount: 1 }] });
+  assert.ok(long.totalBytes > short.totalBytes);
+  assert.ok(wide.hooks.bytes > short.hooks.bytes);
+  assert.equal(short.hooks.bytes, 4 * 16 * 16 * 2);
+});
 
 function syncResultMetricAggregates(artifact) {
   const { baseline, modified, metrics } = artifact.result;

@@ -26,6 +26,7 @@ from .experiments import (
     validate_artifact,
 )
 from .interpretability import SUPPORTED_LOCATIONS
+from .metadata_reader import inspect_model_metadata
 from .safetensors import inspect_model, list_tensors, tensor_stats
 
 
@@ -118,6 +119,32 @@ def _model_inspect(args: argparse.Namespace) -> int:
         print("Supported operations: " + ", ".join(manifest["supportedOperations"]))
         for limitation in manifest["limitations"]:
             print(f"Limitation: {limitation}")
+    return 0
+
+
+def _metadata_inspect(args: argparse.Namespace) -> int:
+    """Tier 0 inspection: read local model config and Safetensors headers only."""
+    report = inspect_model_metadata(args.path, max_model_bytes=args.max_model_bytes)
+    if args.json:
+        _emit(report, as_json=True)
+        return 0
+    spec = report["spec"]
+    layout = report["attentionLayout"]
+    parameter_count = report["parameterCount"]
+    tensor_bytes = report["tensorBytes"]
+    formatted_parameters = f"{parameter_count:,}" if type(parameter_count) is int and parameter_count >= 0 else "unknown"
+    formatted_tensor_bytes = f"{tensor_bytes:,}" if type(tensor_bytes) is int and tensor_bytes >= 0 else "unknown"
+    print(f"Model type: {spec.get('modelType') or 'unknown'}")
+    print(f"Family: {spec['familyId']}")
+    print(f"Execution support: {report['supportStatus']}")
+    print(f"Parameters: {formatted_parameters} ({report['parameterCountConfidence']})")
+    print(f"Layers: {report.get('layerCount') or 'unknown'}")
+    print(f"Attention: query heads={layout.get('queryHeads') or 'unknown'}, KV heads={layout.get('kvHeads') or 'unknown'}, head dim={layout.get('headDim') or 'unknown'}")
+    print(f"Tensors: {report['tensorCount']:,}")
+    print(f"Tensor storage described by headers: {formatted_tensor_bytes} bytes")
+    print("Read scope: config.json, optional Safetensors index, and Safetensors headers only; tensor payloads were not loaded.")
+    for warning in report["warnings"]:
+        print(f"Note: {warning}")
     return 0
 
 
@@ -730,6 +757,12 @@ def _parser() -> argparse.ArgumentParser:
     inspect.add_argument("--json", action="store_true")
     _add_common_model_limits(inspect)
     inspect.set_defaults(handler=_model_inspect)
+
+    metadata_inspect = commands.add_parser("inspect", help="Read local config and Safetensors headers without loading tensor payloads.")
+    metadata_inspect.add_argument("path")
+    metadata_inspect.add_argument("--json", action="store_true")
+    _add_common_model_limits(metadata_inspect)
+    metadata_inspect.set_defaults(handler=_metadata_inspect)
 
     tensors = model_commands.add_parser("tensors", help="List bounded tensor metadata.")
     tensors.add_argument("path")

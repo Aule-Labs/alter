@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alter.aulelabs.dev/schemas/canonical-hooks.v1.schema.json",
+  "title": "Alter Canonical Hook Manifest v1",
+  "$comment": "The embed hook marks the input to the first transformer layer. Positional information may be combined with token embeddings or encoded in attention.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "hooks"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "hooks": {
+      "type": "array",
+      "minItems": 10,
+      "maxItems": 10,
+      "items": { "$ref": "#/$defs/hook" }
+    }
+  },
+  "$defs": {
+    "hook": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "scope", "stage", "shape", "description"],
+      "properties": {
+        "name": { "enum": ["embed", "resid_pre", "attn_in", "attn_out", "attn_pattern", "mlp_in", "mlp_out", "resid_post", "ln_final", "logits"] },
+        "scope": { "enum": ["model", "layer"] },
+        "stage": { "type": "string", "minLength": 1 },
+        "shape": { "type": "array", "items": { "enum": ["batch", "sequence", "hidden_size", "attention_heads", "query_sequence", "key_sequence", "vocab_size"] } },
+        "description": { "type": "string", "minLength": 1 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "name": { "const": "embed" } }, "required": ["name"] },
+          "then": {
+            "properties": {
+              "stage": { "const": "at the input to the first transformer layer; positional information may be combined with the token embedding or encoded in attention" },
+              "description": { "const": "Embedding stream entering the first transformer layer." }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
