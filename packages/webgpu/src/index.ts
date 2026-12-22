@@ -5,4 +5,6 @@ export * from "./strict-json.js";
 export * from "./webgpu.js";
 export * from "./fixtures.js";
 export * from "./dense-safetensors.js";
+export * from "./device-probe.js";
+export * from "./device-benchmark.js";
 export * from "./worker/protocol.js";
