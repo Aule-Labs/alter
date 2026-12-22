@@ -61,7 +61,12 @@ Browser inspection reports validated tensor metadata and bounded sampled
 statistics. Statistics are samples when the tensor is larger than the configured
 sample budget. The viewer reports architecture metadata only when it appears in
 the supplied files; a tensor collection without a supported graph is not a
-runnable model.
+runnable model. A Tier 0 metadata report can summarize validated configuration
+fields, Safetensors headers, tensor counts, dtypes, and storage without executing
+the weights. The model-derived memory report separates exact header-byte totals
+from estimated cache, activation, hook, and overhead terms; missing dimensions
+or dtypes stay unknown. A metadata report or estimate does not guarantee that
+execution will fit.
 
 Browser execution supports either the deterministic bundled fixture or a user
 supplied `alter-dense-safetensors-v1` model. The supplied model must include a
@@ -95,14 +100,27 @@ run every file under the file-size cap. WebGPU availability and driver behavior
 vary. If WebGPU is unavailable, the app reports the limitation. It does not
 silently switch to an unverified inference path.
 
+## Model access and provider boundary
+
+Alter has no adapter for a closed or API-only model and does not send inference
+prompts to a hosted model provider. It does not download model weights
+automatically. A user supplies files for local execution. Explicit remote
+metadata inspection is separate: it can read a remote configuration, index, and
+Safetensors headers, but does not fetch tensor payloads or execute the model.
+
+The optional MCP service is a separate coordination boundary. Its local bridge
+runs supported work on the machine that has model files; the service does not
+perform cloud inference.
+
 ## Native engine and command-line interface
 
 The optional Python engine and Node CLI run against model files already on the
 user's computer. Alter does not download model weights automatically and does
-not execute model-supplied code. The explicitly supported native checkpoint
+not execute model-supplied code. The explicitly supported native experiment
 path is local Hugging Face GPT-2-compatible causal language models with a usable
 local tokenizer and Safetensors weights. The tested pretrained path is CPU;
-CUDA behavior is not claimed as verified here.
+CUDA parity and performance are not claimed as verified here. No other family is
+enabled for native experiments.
 
 The CLI can inspect models and tensor metadata, compute deterministic sampled
 tensor statistics, run bounded experiments, verify and compare artifacts, scan
@@ -127,6 +145,15 @@ evaluation, intervention, budget, measurements, warnings, and limitations.
 Artifacts do not include model weights or local file paths by default. Artifact
 validation checks recorded structure and consistency; it does not independently
 reproduce an experiment.
+
+The deterministic family-adapter suite in
+[the verification record](https://github.com/Aule-Labs/alter/blob/main/docs/execution/native-family-adapter-verification.md)
+compares small synthetic Safetensors fixtures with pinned Transformers reference
+models. Required CI passed for the fixture suite on PR #9. This establishes
+loader and canonical-hook parity only for the tested configurations; it does not
+establish pretrained checkpoint compatibility, tokenizer behavior, metrics,
+interventions, or general support for Llama, Mistral, Qwen2, or
+GPT-NeoX/Pythia. Those families remain unsupported for native experiments.
 
 ## Research 001: name preference
 
@@ -165,23 +192,35 @@ native inference, and remote MCP operations remain separate.
 
 ## Privacy and scientific boundaries
 
-- Local file selection does not send model weights to the landing host.
-- The CLI and native engine operate on explicitly supplied local files.
-- Optional remote MCP use sends bounded requests and results to the configured
-  service; it has a distinct security and deployment boundary.
+- Local browser file selection does not send model weights to the landing host.
+- The CLI and native engine operate on explicitly supplied local files; Alter
+  does not download model weights automatically.
+- There are no closed-model or API-only model adapters and no hosted inference
+  calls. Optional remote MCP use sends bounded coordination requests and results
+  to its configured service; the local bridge runs model work on the machine
+  that has the files.
+- Explicit remote metadata inspection reads configuration, index, and header
+  data only; it does not fetch weight payloads or run inference.
 - Inspection establishes file structure and reported statistics, not behavioral
   function.
 - A measured change is conditional on model, inputs, metric, intervention,
   backend, budget, and implementation correctness.
 - Ablation, parameter count, and file size do not establish speed improvement,
   permanent pruning, quantization, fine-tuning, or removal of a broad capability.
-- GPT-NeoX/Pythia and Llama-family native execution, browser transformer
-  interventions, and verified CUDA parity are not supported claims.
+- GPT-NeoX/Pythia, Llama, Mistral, and Qwen2 native experiment execution,
+  browser transformer interventions, CUDA parity, and physical-GPU WebGPU
+  parity or performance are not supported claims.
+- WebGPU device probes report fields exposed by the current browser and adapter.
+  Fixed matmul and tiny prefill benchmark rates are measured for that session;
+  they are not a general computer score or a forecast for a selected model.
 
 ## Source documentation
 
 - [Browser workbench](https://github.com/Aule-Labs/alter/blob/main/docs/browser/workbench.md)
 - [Browser resource limits](https://github.com/Aule-Labs/alter/blob/main/docs/browser/resource-limits.md)
+- [Metadata reader](https://github.com/Aule-Labs/alter/blob/main/docs/models/metadata-reader.md)
+- [Model memory estimate](https://github.com/Aule-Labs/alter/blob/main/docs/models/memory-estimator.md)
+- [Family adapter interface](https://github.com/Aule-Labs/alter/blob/main/docs/models/family-adapter-interface.md)
 - [Browser architecture](https://github.com/Aule-Labs/alter/blob/main/docs/architecture/browser.md)
 - [Native engine](https://github.com/Aule-Labs/alter/blob/main/docs/architecture/engine.md)
 - [CLI commands](https://github.com/Aule-Labs/alter/blob/main/docs/cli/commands.md)
