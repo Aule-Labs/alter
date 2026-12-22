@@ -54,7 +54,8 @@ Canonical component names are `embed`, `attn_q`, `attn_k`, `attn_v`, `attn_o`,
 `attn_qkv`, `mlp_gate`, `mlp_up`, `mlp_down`, `mlp`, `norm`, `lm_head`, and
 `other`. Layer rollups use `layerIndex`; component rollups use the compound
 key `(layerIndex, component)` so the heatmap cannot hide layer boundaries.
-Unknown names safely map to `other`.
+Global embedding, norm, and output-head tensors use `layerIndex: null`, not a
+fabricated layer 0. Unknown names safely map to `other`.
 
 Conflict labels are explicitly heuristic weight-geometry labels. Apply in this
 order: `dormant` if both deltas have no element above tau; `single_sided` if
