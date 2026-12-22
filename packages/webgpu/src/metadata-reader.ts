@@ -42,6 +42,16 @@ interface ResolvedLimits {
   maxOperationMs: number;
 }
 
+function monotonicNow(): number {
+  return globalThis.performance?.now() ?? Date.now();
+}
+
+function checkOperationDeadline(deadline: number): void {
+  if (monotonicNow() >= deadline) {
+    throw new AlterBrowserError("OPERATION_TIMEOUT", "Model metadata inspection exceeded the configured operation limit.");
+  }
+}
+
 function positiveLimit(value: number | undefined, fallback: number, name: string): number {
   const result = value ?? fallback;
   if (!Number.isSafeInteger(result) || result <= 0) throw new TypeError(`${name} must be a positive safe integer.`);
@@ -245,6 +255,19 @@ async function buildReport(
   };
 }
 
+async function buildReportWithinDeadline(
+  sources: readonly SafetensorsByteSource[],
+  configurationBytes: ArrayBuffer,
+  indexBytes: ArrayBuffer | undefined,
+  limits: ResolvedLimits,
+  deadline: number,
+): Promise<ModelReport> {
+  checkOperationDeadline(deadline);
+  const report = await buildReport(sources, configurationBytes, indexBytes, limits);
+  checkOperationDeadline(deadline);
+  return report;
+}
+
 /** Inspect selected local files by reading config/index JSON and Safetensors headers only. */
 export async function inspectModelMetadata(files: readonly NamedBlob[], options: InspectModelMetadataOptions): Promise<ModelReport> {
   if (!Array.isArray(files)) throw new AlterBrowserError("MODEL_INVALID", "Safetensors files must be supplied as a list.");
@@ -252,10 +275,13 @@ export async function inspectModelMetadata(files: readonly NamedBlob[], options:
     throw new AlterBrowserError("MODEL_INVALID", "A config.json Blob is required for Tier 0 metadata inspection.");
   }
   const limits = resolveLimits(options);
+  const deadline = monotonicNow() + limits.maxOperationMs;
   const configurationBytes = await readBlob(options.configurationFile, limits.maxConfigBytes, "config.json");
   const indexBytes = options.indexFile ? await readBlob(options.indexFile, limits.maxConfigBytes, "model.safetensors.index.json") : undefined;
   const sources = files.map(sourceFromBlob);
-  return buildReport(sources, configurationBytes, indexBytes, limits);
+  const report = await buildReportWithinDeadline(sources, configurationBytes, indexBytes, limits, deadline);
+  checkOperationDeadline(deadline);
+  return report;
 }
 
 async function cancelResponseBody(response: Response): Promise<void> {
@@ -403,6 +429,7 @@ export async function inspectRemoteModelMetadata(options: InspectRemoteModelMeta
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   if (!fetchImpl) throw new AlterBrowserError("OPERATION_UNSUPPORTED", "Fetch is unavailable in this browser context.");
   const controller = new AbortController();
+  const deadline = monotonicNow() + limits.maxOperationMs;
   const timeout = setTimeout(() => controller.abort(new DOMException("Remote metadata request exceeded the shared operation limit.", "TimeoutError")), limits.maxOperationMs);
   try {
   let configUrl: URL;
@@ -420,7 +447,9 @@ export async function inspectRemoteModelMetadata(options: InspectRemoteModelMeta
     await cancelResponseBody(indexResponse);
     const weightUrl = new URL("model.safetensors", baseUrl);
     const source = await openRemoteSafetensorsSource(fetchImpl, weightUrl.toString(), "model.safetensors", controller.signal);
-    return buildReport([source], configurationBytes, undefined, limits);
+    const report = await buildReportWithinDeadline([source], configurationBytes, undefined, limits, deadline);
+    checkOperationDeadline(deadline);
+    return report;
   }
   if (!indexResponse.ok) {
     await cancelResponseBody(indexResponse);
@@ -433,7 +462,9 @@ export async function inspectRemoteModelMetadata(options: InspectRemoteModelMeta
   if (shardNames.length > limits.maxShards) throw new AlterBrowserError("MODEL_TOO_LARGE", `Remote model exceeds the configured ${limits.maxShards}-shard limit.`);
   if (Object.keys(weightMap).length > limits.maxTensors) throw new AlterBrowserError("MODEL_TOO_LARGE", `Remote index exceeds the configured ${limits.maxTensors}-tensor limit.`);
   const sources = await Promise.all(shardNames.map((name) => openRemoteSafetensorsSource(fetchImpl, shardUrl(baseUrl, name).toString(), name, controller.signal)));
-  return buildReport(sources, configurationBytes, indexBytes, limits);
+  const report = await buildReportWithinDeadline(sources, configurationBytes, indexBytes, limits, deadline);
+  checkOperationDeadline(deadline);
+  return report;
   } catch (cause) {
     if (controller.signal.aborted) throw new AlterBrowserError("OPERATION_TIMEOUT", "Remote model metadata inspection exceeded the configured operation limit.", { cause });
     throw cause;

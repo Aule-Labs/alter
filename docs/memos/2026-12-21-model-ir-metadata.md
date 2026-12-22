@@ -55,19 +55,23 @@ the requested interval, cancel the response stream on overflow and status,
 range, content-length, or body-length mismatch, and never call `arrayBuffer()`
 on a Range response. Native config/index/range reads stream through `read1`,
 set the underlying socket timeout to the remaining absolute deadline before
-each read, and check the deadline after each read. A slow-drip regression test
-confirms that partial bytes cannot reset the whole operation timeout. Shared v1
-header, aggregate-header, config/index, and operation limits are hard ceilings
-across metadata-reader options and the direct browser Safetensors-header API;
-callers can lower them.
+each read, and check the deadline after each read. Slow-drip regression tests
+confirm that partial bytes cannot reset the whole operation timeout. Both
+implementations check deadlines before and after report construction and at
+the final return. Parsing, hashing, and report materialization are bounded by
+the metadata already accepted but cannot be preempted mid-operation; if they
+finish late, inspection returns `OPERATION_TIMEOUT`. Shared v1 header,
+aggregate-header, config/index, and operation limits are hard ceilings across
+metadata-reader options and the direct browser Safetensors-header API; callers
+can lower them.
 
 Follow-up verification:
 
-- `./node_modules/.bin/vitest run --root . tests/browser/metadata-reader.test.ts tests/browser/safetensors.test.ts` — 25/25 passed, including oversized range cancellation, mismatched range cancellation, and shared-ceiling overrides.
-- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest -q tests/native/test_metadata_reader.py` — 14/14 passed, including shared-ceiling overrides and slow-drip deadline enforcement.
+- `./node_modules/.bin/vitest run --root . tests/browser/metadata-reader.test.ts tests/browser/safetensors.test.ts` — 26/26 passed, including oversized range cancellation, mismatched range cancellation, shared-ceiling overrides, and timeout on late digest completion.
+- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest -q tests/native/test_metadata_reader.py` — 15/15 passed, including shared-ceiling overrides, slow-drip deadline enforcement, and timeout on late report finalization.
 - `npm run build` — all workspaces passed without TypeScript/Vite warnings.
-- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src npm test` — 101/101 JavaScript and Node tests passed across contracts/research, CLI, WebGPU, web guide, and MCP.
-- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest -q tests/native` — 123/123 passed.
+- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src npm test` — 102/102 JavaScript and Node tests passed across contracts/research, CLI, WebGPU, web guide, and MCP.
+- `PATH=/tmp/alter-py-env/bin:$PATH PYTHONPATH=packages/engine/src python -m pytest -q tests/native` — 124/124 passed.
 - Targeted Ruff, `npm run lint`, and `git diff --check` — passed.
 
 The first Python ceiling regression run identified that the local metadata

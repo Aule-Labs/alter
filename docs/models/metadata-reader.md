@@ -47,7 +47,11 @@ Remote body reads stream into bounded buffers. Range replies must have the
 requested byte length; the browser cancels the response stream on overflow or
 any status/range/length mismatch. Native reads reapply the remaining absolute
 operation deadline to each socket read so a slow-drip response cannot extend
-the full request duration by resetting a per-read timeout.
+the full request duration by resetting a per-read timeout. Both readers check
+the deadline before and after report construction. Parsing, digest computation,
+and report materialization are bounded by the bytes already accepted but are
+not preempted mid-operation; if they finish after the deadline, the reader
+returns `OPERATION_TIMEOUT`.
 
 The TypeScript entry points are `inspectModelMetadata` and
 `inspectRemoteModelMetadata` from `@alter/webgpu`. Python exports

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { RUNTIME_LIMITS_V1 } from "@alter/shared";
 import { inspectModelMetadata, inspectRemoteModelMetadata } from "../../packages/webgpu/src/metadata-reader.js";
 import { MAX_COMBINED_SAFETENSORS_HEADER_BYTES, MAX_CONFIG_JSON_BYTES, MAX_SAFETENSORS_HEADER_BYTES, conservativeBrowserProfile } from "../../packages/webgpu/src/resource.js";
@@ -195,6 +195,44 @@ describe("Tier 0 metadata reader", () => {
     await expect(inspectRemoteModelMetadata({ configUrl: "https://example.test/model/config.json", fetchImpl }))
       .rejects.toThrow(/mismatched HTTP range/);
     expect(cancelled).toBe(true);
+  });
+
+  it("returns OPERATION_TIMEOUT when report hashing finishes after the deadline", async () => {
+    const header = encoder.encode(JSON.stringify({ weight: { dtype: "F32", shape: [1], data_offsets: [0, 4] } }));
+    const modelBytes = new Uint8Array(8 + header.byteLength + 4);
+    new DataView(modelBytes.buffer).setBigUint64(0, BigInt(header.byteLength), true);
+    modelBytes.set(header, 8);
+    const configBytes = encoder.encode(JSON.stringify({ model_type: "gpt2" }));
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("config.json")) return new Response(configBytes, { status: 200 });
+      if (url.endsWith("model.safetensors.index.json")) return new Response(null, { status: 404 });
+      const value = new Headers(init?.headers).get("Range");
+      const match = value ? /^bytes=(\d+)-(\d+)$/.exec(value) : null;
+      if (!match) return new Response(null, { status: 416 });
+      const start = Number(match[1]);
+      const end = Number(match[2]);
+      return new Response(modelBytes.slice(start, end + 1), {
+        status: 206,
+        headers: { "Content-Range": `bytes ${start}-${end}/${modelBytes.byteLength}` },
+      });
+    }) as typeof fetch;
+    const subtle = globalThis.crypto.subtle;
+    const originalDigest = subtle.digest.bind(subtle);
+    const digestSpy = vi.spyOn(subtle, "digest").mockImplementation(async (algorithm, data) => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return originalDigest(algorithm, data);
+    });
+    try {
+      await expect(inspectRemoteModelMetadata({
+        configUrl: "https://example.test/model/config.json",
+        fetchImpl,
+        maxOperationMs: 200,
+      })).rejects.toMatchObject({ code: "OPERATION_TIMEOUT" });
+      expect(digestSpy).toHaveBeenCalled();
+    } finally {
+      digestSpy.mockRestore();
+    }
   });
 
   it("rejects credentialed URLs and aborts remote metadata work at its configured deadline", async () => {

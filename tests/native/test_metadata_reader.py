@@ -8,6 +8,7 @@ from typing import Self
 from urllib.request import Request
 
 import pytest
+from alter_engine import metadata_reader
 from alter_engine.errors import EngineError
 from alter_engine.metadata_reader import (
     inspect_model_metadata,
@@ -269,6 +270,39 @@ def test_remote_reader_enforces_absolute_deadline_during_slow_drip_range_reads()
     elapsed = time.monotonic() - started
     assert error.value.code == "OPERATION_TIMEOUT"
     assert elapsed < 0.2
+
+
+def test_remote_reader_returns_timeout_when_report_finalization_finishes_late(monkeypatch: pytest.MonkeyPatch) -> None:
+    header = json.dumps({"weight": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}}, separators=(",", ":")).encode()
+    model_bytes = struct.pack("<Q", len(header)) + header + b"\0" * 4
+    config_bytes = json.dumps({"model_type": "gpt2"}).encode()
+    report_called = False
+    original_report = metadata_reader._report
+
+    def opener(request: Request, timeout: int = 15) -> _FakeResponse:
+        del timeout
+        url = request.full_url
+        if url.endswith("config.json"):
+            return _FakeResponse(200, config_bytes, {"Content-Length": str(len(config_bytes))})
+        if url.endswith("model.safetensors.index.json"):
+            return _FakeResponse(404, b"")
+        range_header = request.get_header("Range")
+        assert range_header is not None
+        start_text, end_text = range_header.removeprefix("bytes=").split("-")
+        start, end = int(start_text), int(end_text)
+        return _FakeResponse(206, model_bytes[start : end + 1], {"Content-Range": f"bytes {start}-{end}/{len(model_bytes)}"})
+
+    def slow_report(configuration: dict[str, object], config: bytes, rows: list[dict[str, object]], digests: list[dict[str, str]], warnings: list[str]) -> metadata_reader.ModelReport:
+        nonlocal report_called
+        report_called = True
+        time.sleep(0.15)
+        return original_report(configuration, config, rows, digests, warnings)
+
+    monkeypatch.setattr(metadata_reader, "_report", slow_report)
+    with pytest.raises(EngineError) as error:
+        inspect_remote_model_metadata("https://example.test/model/config.json", opener=opener, max_operation_ms=100)
+    assert report_called
+    assert error.value.code == "OPERATION_TIMEOUT"
 
 
 def test_remote_reader_rejects_embedded_credentials_before_network_access() -> None:

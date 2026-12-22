@@ -4,7 +4,7 @@ The browser applies separate caps to selected file size, metadata parsing, execu
 
 | Resource | Default limit | Behavior |
 | --- | ---: | --- |
-| Combined selected model bytes | 3,000,000,000 bytes | Rejects selections above the cap before model data is loaded. |
+| Combined selected model bytes | 3,000,000,000 bytes | Blocks execution above the cap; config and Safetensors-header-only inspection can proceed under their independent metadata caps. |
 | Safetensors headers | 16 MiB per file and 32 MiB combined | Reads each 8-byte prefix first and rejects oversize headers before reading header JSON. |
 | Config JSON metadata | 1 MiB | Bounds the config bytes parsed by the metadata reader. |
 | Safetensors shards | 64 files | Rejects larger selections before reading prefixes. |
@@ -17,9 +17,9 @@ The browser applies separate caps to selected file size, metadata parsing, execu
 | Component scan candidates | 8 | Default profile ceiling. |
 | Forward passes | 16 | Default profile ceiling. |
 | Concurrent experiments | 1 | A second run is rejected while one is active. |
-| Operation duration | 120 seconds | Worker operation is cancelled on timeout. |
+| Operation duration | 120 seconds | Remote I/O is cancelled on timeout; bounded report finalization is checked before and after it. |
 
-Memory estimates account conservatively for weight copies and activation storage, but browsers cannot report all available RAM or VRAM and drivers may allocate opaque internal buffers. The 3 GB file cap is a hard selection limit; CPU/GPU estimates are separate safeguards, not guarantees that a device can execute every file below the cap.
+Memory estimates account conservatively for weight copies and activation storage, but browsers cannot report all available RAM or VRAM and drivers may allocate opaque internal buffers. The 3 GB cap blocks execution; metadata-only inspection can still read config and headers within their separate caps. CPU/GPU estimates are separate safeguards, not guarantees that a device can execute every file below the cap.
 
 WebGPU reports per-resource limits such as maximum buffer sizes; it does not
 report total free GPU memory. A runtime verdict that depends on cumulative
@@ -28,6 +28,11 @@ that total. The 512 MiB allocation tracker is an Alter-owned application
 guard for buffers Alter requests, not a measurement of device capacity.
 
 Cancellation stops worker-side loops and releases Alter-owned resources. Already submitted GPU commands may finish before the browser releases their resources.
+
+Metadata deadline checks also cover config/header parsing, hashing, and report
+construction. These bounded finalization steps cannot be preempted while a
+Web Crypto digest or synchronous parser is running; if they finish after the
+deadline, inspection returns `OPERATION_TIMEOUT`.
 
 The per-header, aggregate-header, config JSON, JSON control-request, and
 operation limits come from the versioned shared file

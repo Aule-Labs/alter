@@ -530,4 +530,7 @@ def inspect_remote_model_metadata(
                 raise EngineError("TENSOR_INVALID", f"Remote Safetensors index maps tensor {row['name']} to the wrong shard.")
     _remaining_timeout(deadline)
     clean_rows = [{key: value for key, value in row.items() if key not in {"start", "end", "fileName"}} for row in rows]
-    return _report(configuration, config_bytes, clean_rows, digests, []).to_dict()
+    _remaining_timeout(deadline)
+    report = _report(configuration, config_bytes, clean_rows, digests, []).to_dict()
+    _remaining_timeout(deadline)
+    return report
