@@ -1,7 +1,7 @@
 # Integrated blocker closeout
 
 Date: 2026-12-22 UTC. The source tree under review is
-`5dbe62f0906016c93e4828acaaaa466b8500c57d` on
+`81560d8dcf886bbff028585897108009ae912068` on
 `codex/alter-product-rebased`.
 
 ## What changed and why
@@ -21,7 +21,7 @@ release gates and explicit unsupported boundaries.
 
 ## Verification
 
-On the exact clean source tree `5dbe62f0906016c93e4828acaaaa466b8500c57d`:
+On the exact clean source tree `81560d8dcf886bbff028585897108009ae912068`:
 
 - `npm run build` passed across all five workspaces without TypeScript or Vite
   warnings.
@@ -41,8 +41,8 @@ remains.
 
 ## Remaining gates and risks
 
-Source PR #20 is open at `6da7c6735874100140cc32cec1c2ae4c7894f96c`, and its
-two required CI jobs passed on run `51137572958`. The static-site branch must
+Source PR #20 is open at `81560d8dcf886bbff028585897108009ae912068`, and its
+two required CI jobs passed on run `51139316949`. The static-site branch must
 be refreshed from merged source, tested on a Vercel preview, merged, and checked
 in production. Then regenerate and inspect the Full Summary PDF and update
 AIOS/Notion with the actual release evidence.
@@ -52,6 +52,6 @@ listed in `docs/STATUS.md` and `docs/testing/verification-matrix.md`.
 
 ## Next action
 
-Recheck the current docs-only PR head, merge source PR #20, rebuild the static
+Recheck the current count-document PR head, merge source PR #20, rebuild the static
 bundle from merged `main`, then verify preview and production before closing
 this memo.

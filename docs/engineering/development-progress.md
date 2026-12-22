@@ -20,7 +20,7 @@ program. It intentionally distinguishes implementation from evidence.
 | Research case study | CHECKPOINT RUN | root | Balanced 96-example dataset, measured scan and SVG, exact selected HF parity, documented limits |
 | Release/onboarding audit | TESTED | adapters_release | Python wheel/sdist and clean Python 3.14 install; npm tarball local install; not published |
 | Final integration matrix | TESTED | root | Canonical record `docs/dev/test-counts.md`: build, 149 JS tests, 218 native tests, lint/Ruff, and 12 Playwright/axe cases |
-| GitHub source publication | IN PROGRESS | root | PR #20 exact-head CI run 51137572958 passed at `6da7c67`; source merge is pending |
+| GitHub source publication | IN PROGRESS | root | PR #20 exact-head CI run 51139316949 passed at `81560d8`; source merge is pending |
 | Static site deployment | IN PROGRESS | root | Head 10 qualifier and current Alter bundle are staged for preview through the site's GitHub/Vercel flow |
 | Render MCP deployment | BLOCKED | root | Requires configured Render service and production `ALTER_MCP_API_KEY` |
 

@@ -2,7 +2,7 @@
 
 Date: 2026-12-22 UTC
 
-Integration tree reviewed: `5dbe62f0906016c93e4828acaaaa466b8500c57d` on
+Integration tree reviewed: `81560d8dcf886bbff028585897108009ae912068` on
 `codex/alter-product-rebased`.
 
 ## Integrated source
@@ -42,10 +42,10 @@ or held-out prompt validation.
 5. Merge the site PR and repeat the route, crawler, and browser checks against
    production.
 
-Source PR #20 is open at `6da7c6735874100140cc32cec1c2ae4c7894f96c`; both
-required CI jobs passed on exact-head run `51137572958`. It still needs the
-current docs-only follow-up check and merge. The static-site correction remains
-on its local branch; no new preview or production deploy has yet been verified.
+Source PR #20 is open at `81560d8dcf886bbff028585897108009ae912068`; both
+required CI jobs passed on exact-head run `51139316949`. The source merge is
+pending. The static-site correction remains on its local branch; no new preview
+or production deploy has yet been checked.
 Its bundle matches the source Workbench build, the copy-boundary script passed,
 and its local static build/browser/route checks passed. The existing public
 crawler policy is live. Vercel's normal GitHub integration is the deployment

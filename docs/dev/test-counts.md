@@ -3,7 +3,7 @@
 This is the single current test-count source. Historical memos keep their
 original counts and refer here when a current total is needed.
 
-**Source tree tested:** `5dbe62f0906016c93e4828acaaaa466b8500c57d`
+**Source tree tested:** `81560d8dcf886bbff028585897108009ae912068`
 
 **Run date:** 2026-12-22 UTC
 

@@ -12,7 +12,7 @@ This source-oriented snapshot covers the frontend/LLM guide, Tier 0 metadata and
 
 ## Evidence and discrepancies
 
-- Current integrated verification is recorded in [`docs/dev/test-counts.md`](dev/test-counts.md) and [`docs/dev/run-report.md`](dev/run-report.md). At source commit `5dbe62f0906016c93e4828acaaaa466b8500c57d`, the five-workspace build passed without TypeScript/Vite warnings; JavaScript tests passed 149/149, native pytest 218/218, lint and Ruff passed, and 12 local browser route/viewport cases passed Playwright/axe. Headless Chromium reported WebGPU and its fixed probe unavailable, so there is no physical-GPU claim.
+- Current integrated verification is recorded in [`docs/dev/test-counts.md`](dev/test-counts.md) and [`docs/dev/run-report.md`](dev/run-report.md). At source commit `81560d8dcf886bbff028585897108009ae912068`, the five-workspace build passed without TypeScript/Vite warnings; JavaScript tests passed 149/149, native pytest 218/218, lint and Ruff passed, and 12 local browser route/viewport cases passed Playwright/axe. Headless Chromium reported WebGPU and its fixed probe unavailable, so there is no physical-GPU claim.
 
 - `packages/engine/src/alter_engine/adapters.py` advertises runtime execution only for GPT-2. `family_adapters.py` has deterministic fixture-parity loaders for Llama, Mistral, Qwen2, and GPT-NeoX/Pythia; these are not pretrained inference adapters.
 - packages/webgpu/src/dense-safetensors.ts implements only the explicit Dense v1 config; worker protocol tests do not imply general model support.

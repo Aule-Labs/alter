@@ -7,8 +7,8 @@ unsupported are listed separately so they are not mistaken for completed work.
 ## Release gates
 
 1. **Integrated Alter source PR:** PR #20 is open from
-   `codex/alter-product-rebased` at head `6da7c6735874100140cc32cec1c2ae4c7894f96c`.
-   Both required CI jobs passed on exact-head run `51137572958`. Merge through
+   `codex/alter-product-rebased` at head `81560d8dcf886bbff028585897108009ae912068`.
+   Both required CI jobs passed on exact-head run `51139316949`. Merge through
    GitHub after the current docs-only follow-up is rechecked. The original
    dirty checkout `/Users/rangan/Desktop/Code/Alter` must remain untouched.
 2. **Static-site release:** after source `main` includes the integrated tree,
