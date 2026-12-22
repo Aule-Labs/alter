@@ -28,14 +28,15 @@ established. The optional MCP service is a separate request and result boundary.
 Its local bridge runs the model on the machine that has the files; the service is
 not a cloud inference engine.
 
-The deterministic native family-adapter fixture suite in PR #9 passed required
-JavaScript and native CI on head
-`188f4bb5ecf38d7280edc007e44afc0f25ddd960` (run `50947316036`). The tests
-establish loader and canonical-hook parity only for the named synthetic
-configurations. They do not establish pretrained checkpoint compatibility,
-tokenizer handling, metrics, interventions, or general support for Llama,
-Mistral, Qwen2, or GPT-NeoX/Pythia. GPT-2 remains the only family enabled for
-native experiments.
+The deterministic native family-adapter fixture suite in PR #9 passed both
+required GitHub Actions jobs on source head
+`61950945224896f67896d820d9b76c5707de134a` (run `51127354079`). The local
+native suite passed 184/184 tests, including 24 synthetic family fixture cases.
+The tests establish loader and canonical-hook parity only for the named
+synthetic configurations. They do not establish pretrained checkpoint
+compatibility, tokenizer handling, metrics, interventions, or general support
+for Llama, Mistral, Qwen2, or GPT-NeoX/Pythia. GPT-2 remains the only family
+enabled for native experiments.
 
 Metadata-only inspection reports architecture fields, tensor counts, shapes,
 dtypes, storage sizes, and scoped file or header digests without loading tensor
