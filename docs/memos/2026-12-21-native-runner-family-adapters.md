@@ -117,9 +117,11 @@ documentation-only compatibility correction) passed:
   packages/engine` — passed; the wheel contains the shared runtime-limits JSON
   and native runner/family adapter modules.
 - `git diff --check` — passed on the code tree before the documentation-only
-  compatibility correction; rerun after that correction.
+  compatibility correction; the complete final diff check passed afterward.
 
 Family evidence remains deterministic local fixture parity only for the
 non-GPT-2 families. It does not establish pretrained inference or native
-experiment support. The exact rebased PR head still needs a push and fresh
-GitHub CI before merge.
+experiment support. The rebased code head `bbee802b01f211901f5163f7edc56336975eec7b`
+passed exact-head GitHub CI run [51126725591](https://github.com/Aule-Labs/alter/actions/runs/51126725591)
+for both JavaScript packages and the native engine. A later documentation-only
+follow-up is covered by its own exact-head CI before merge.
