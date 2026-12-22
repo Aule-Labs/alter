@@ -6,8 +6,8 @@ Implemented the selection-aware research statistics helpers and reproducible run
 
 ## 2. Branches and pull requests
 
-- `feat/research-stats` is pushed at `9194131a699abdda182fb8e8cd0a01e39ba45b0e`. No PR was opened.
-- `feat/run-receipts` is pushed at `73218898575d1cb7b10157d8ce3bba7579c2df0b`, with implementation head `766903ab25725e6d5f1b99bfb89be9cb53abad09` as its parent. No PR was opened.
+- `feat/research-stats` is pushed with implementation commit `9194131a699abdda182fb8e8cd0a01e39ba45b0e` and follow-up documentation commit `ffbe559`; no PR was opened.
+- `feat/run-receipts` is pushed with implementation commit `766903ab25725e6d5f1b99bfb89be9cb53abad09` and docs/handoff follow-ups; no PR was opened.
 - `feat/tier0-inspect-cli` remains local and unchanged at `origin/main` (`7bb05e3e5152445f950074b69b87f0d65864755e`).
 - No branches were merged and GitHub CI was not triggered.
 
