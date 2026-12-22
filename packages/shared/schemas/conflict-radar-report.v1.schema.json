@@ -1,0 +1,796 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alter.aulelabs.dev/schemas/conflict-radar-report.v1.schema.json",
+  "title": "Alter ConflictRadarReport v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "operation",
+    "createdUtc",
+    "alterCommit",
+    "sources",
+    "noiseFloorPolicy",
+    "limitsApplied",
+    "summary",
+    "layerRollups",
+    "componentRollups",
+    "tensors",
+    "warnings",
+    "mergeAdvisory"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "operation": {
+      "const": "conflict-radar"
+    },
+    "createdUtc": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 40,
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+    },
+    "alterCommit": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "sources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "base",
+        "modelA",
+        "modelB"
+      ],
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/source"
+        },
+        "modelA": {
+          "$ref": "#/$defs/source"
+        },
+        "modelB": {
+          "$ref": "#/$defs/source"
+        }
+      }
+    },
+    "noiseFloorPolicy": {
+      "$ref": "#/$defs/noiseFloorPolicy"
+    },
+    "limitsApplied": {
+      "$ref": "#/$defs/limitsApplied"
+    },
+    "summary": {
+      "$ref": "#/$defs/summary"
+    },
+    "layerRollups": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "$ref": "#/$defs/layerRollup"
+      }
+    },
+    "componentRollups": {
+      "type": "array",
+      "maxItems": 53248,
+      "items": {
+        "$ref": "#/$defs/componentRollup"
+      }
+    },
+    "headSlices": {
+      "type": "array",
+      "maxItems": 65536,
+      "items": {
+        "$ref": "#/$defs/headSlice"
+      }
+    },
+    "tensors": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "#/$defs/tensor"
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "#/$defs/warning"
+      }
+    },
+    "mergeAdvisory": {
+      "$ref": "#/$defs/mergeAdvisory"
+    }
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "location",
+        "headerSha256",
+        "shardCount"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "local",
+            "http"
+          ]
+        },
+        "location": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "configSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "headerSha256": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "shardCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 128
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "http"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "location": {
+                "pattern": "^https?://[^?#]+$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "noiseFloorPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tau",
+        "perDtypeDefaults",
+        "description"
+      ],
+      "properties": {
+        "tau": {
+          "type": "number",
+          "minimum": 0
+        },
+        "perDtypeDefaults": {
+          "type": "object",
+          "maxProperties": 32,
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0
+          },
+          "required": [
+            "F32",
+            "F16",
+            "BF16"
+          ],
+          "properties": {
+            "F32": {
+              "type": "number",
+              "const": 1e-06,
+              "minimum": 0
+            },
+            "F16": {
+              "type": "number",
+              "const": 0.001,
+              "minimum": 0
+            },
+            "BF16": {
+              "type": "number",
+              "const": 0.01,
+              "minimum": 0
+            }
+          }
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "override": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "limitsApplied": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bytesRead",
+        "peakDecodedBytes",
+        "selectedTensorCount",
+        "maxHeaderBytes",
+        "maxCombinedHeaderBytes",
+        "maxTensorBytes",
+        "maxRemoteBytes",
+        "maxDecodedBytes",
+        "maxShards",
+        "maxTensors",
+        "maxOperationMs"
+      ],
+      "properties": {
+        "bytesRead": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "peakDecodedBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "selectedTensorCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "maxHeaderBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxCombinedHeaderBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxTensorBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxRemoteBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxDecodedBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxShards": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 128
+        },
+        "maxTensors": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "maxOperationMs": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "selectedTensorCount",
+        "matchedTensorCount",
+        "vocabResizedTensorCount",
+        "shapeMismatchTensorCount",
+        "missingInBaseCount",
+        "missingInTargetCount",
+        "skippedNonFiniteValuesCount",
+        "skippedUnsupportedDtypeCount",
+        "matchedElementCount"
+      ],
+      "properties": {
+        "selectedTensorCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matchedTensorCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "vocabResizedTensorCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "shapeMismatchTensorCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missingInBaseCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missingInTargetCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skippedUnsupportedDtypeCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matchedElementCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skippedNonFiniteValuesCount": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "component": {
+      "enum": [
+        "embed",
+        "attn_q",
+        "attn_k",
+        "attn_v",
+        "attn_o",
+        "attn_qkv",
+        "mlp_gate",
+        "mlp_up",
+        "mlp_down",
+        "mlp",
+        "norm",
+        "lm_head",
+        "other"
+      ]
+    },
+    "shape": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "warning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "tensorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      }
+    },
+    "recommendation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "explanation"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "highConflictLayer",
+            "magnitudeImbalance",
+            "nearIdentical"
+          ]
+        },
+        "layerIndex": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "component": {
+          "$ref": "#/$defs/component"
+        },
+        "tensorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "explanation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      }
+    },
+    "mergeAdvisory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "basis",
+        "summary",
+        "recommendations"
+      ],
+      "properties": {
+        "basis": {
+          "const": "weight-geometry-heuristic"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "recommendations": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/recommendation"
+          }
+        }
+      }
+    },
+    "radarMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deltaAL2",
+        "deltaBL2",
+        "relativeDeltaA",
+        "relativeDeltaB",
+        "deltaCosineSimilarity",
+        "signConflictRate",
+        "activeOverlapFraction",
+        "magnitudeRatio",
+        "classification"
+      ],
+      "properties": {
+        "deltaAL2": {
+          "type": "number",
+          "minimum": 0
+        },
+        "deltaBL2": {
+          "type": "number",
+          "minimum": 0
+        },
+        "relativeDeltaA": {
+          "type": "number",
+          "minimum": 0
+        },
+        "relativeDeltaB": {
+          "type": "number",
+          "minimum": 0
+        },
+        "deltaCosineSimilarity": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": -1.0000001,
+              "maximum": 1.0000001
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signConflictRate": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "activeOverlapFraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "magnitudeRatio": {
+          "type": "number",
+          "minimum": 0
+        },
+        "classification": {
+          "enum": [
+            "dormant",
+            "single_sided",
+            "aligned",
+            "orthogonal",
+            "mild_conflict",
+            "high_conflict"
+          ]
+        }
+      }
+    },
+    "tensor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "status",
+        "noiseFloorUsed"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "status": {
+          "enum": [
+            "matched",
+            "vocabResized",
+            "shapeMismatch",
+            "missingInBase",
+            "missingInTarget",
+            "skippedNonFiniteValues",
+            "skippedUnsupportedDtype"
+          ]
+        },
+        "baseShape": {
+          "$ref": "#/$defs/shape"
+        },
+        "modelAShape": {
+          "$ref": "#/$defs/shape"
+        },
+        "modelBShape": {
+          "$ref": "#/$defs/shape"
+        },
+        "baseDtype": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "modelADtype": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "modelBDtype": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "layerIndex": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "component": {
+          "$ref": "#/$defs/component"
+        },
+        "addedRowsBase": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "addedRowsModelA": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "addedRowsModelB": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "metrics": {
+          "$ref": "#/$defs/radarMetrics"
+        },
+        "noiseFloorUsed": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "matched",
+                  "vocabResized"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "baseShape",
+              "modelAShape",
+              "modelBShape",
+              "baseDtype",
+              "modelADtype",
+              "modelBDtype",
+              "metrics"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "vocabResized"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "addedRowsBase",
+              "addedRowsModelA",
+              "addedRowsModelB"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "shapeMismatch",
+                  "missingInBase",
+                  "missingInTarget",
+                  "skippedNonFiniteValues",
+                  "skippedUnsupportedDtype"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "metrics"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "rollup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tensorCount",
+        "matchedElementCount"
+      ],
+      "properties": {
+        "tensorCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matchedElementCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "metrics": {
+          "$ref": "#/$defs/radarMetrics"
+        }
+      }
+    },
+    "layerRollup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "layerIndex",
+        "tensorCount",
+        "matchedElementCount"
+      ],
+      "properties": {
+        "tensorCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matchedElementCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "metrics": {
+          "$ref": "#/$defs/radarMetrics"
+        },
+        "layerIndex": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "componentRollup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "layerIndex",
+        "component",
+        "tensorCount",
+        "matchedElementCount"
+      ],
+      "properties": {
+        "tensorCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matchedElementCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "metrics": {
+          "$ref": "#/$defs/radarMetrics"
+        },
+        "layerIndex": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "component": {
+          "$ref": "#/$defs/component"
+        }
+      }
+    },
+    "headSlice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "layerIndex",
+        "component",
+        "headIndex",
+        "tensorName",
+        "metrics"
+      ],
+      "properties": {
+        "layerIndex": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "component": {
+          "$ref": "#/$defs/component"
+        },
+        "headIndex": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tensorName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "metrics": {
+          "$ref": "#/$defs/radarMetrics"
+        }
+      }
+    }
+  }
+}
