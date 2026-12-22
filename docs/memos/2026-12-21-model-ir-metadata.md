@@ -91,3 +91,17 @@ reader still accepted an override above the common cap; this was fixed before
 the passing runs. One initial Vitest command passed runner flags through npm
 incorrectly and discovered Node test files as Vitest suites; the direct Vitest
 command listed above passed.
+
+## Canonical embedding boundary correction
+
+Corrected the v1 `embed` hook description to mean the embedding stream at the
+input to the first transformer layer. Positional information may be combined
+with token embeddings or encoded in attention, so the shared definition covers
+both GPT-2-style learned position embeddings and RoPE families. The Python and
+TypeScript descriptors now match, and the JSON Schema rejects the superseded
+position-summed wording. Focused native model-spec tests passed (11/11), the
+contract suite passed (21/21 after rebuilding `@alter/shared`), and full gates
+passed: `npm run build`, `npm test` (102/102 across Node/Vitest suites),
+`python -m pytest -q tests/native` (127/127), targeted Ruff, `npm run lint`,
+and `git diff --check`. No family execution or pretrained inference support is
+claimed by this metadata boundary correction.

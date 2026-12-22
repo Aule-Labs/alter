@@ -26,7 +26,7 @@ KNOWN_MODEL_TYPES = {"gpt2", "gpt_neox", "pythia", "llama", "mistral", "mixtral"
 SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 
 HOOK_DEFINITIONS: tuple[dict[str, Any], ...] = (
-    {"name": "embed", "scope": "model", "stage": "after token and position embeddings are combined", "shape": ["batch", "sequence", "hidden_size"], "description": "Input representation entering the first transformer layer."},
+    {"name": "embed", "scope": "model", "stage": "at the input to the first transformer layer; positional information may be combined with the token embedding or encoded in attention", "shape": ["batch", "sequence", "hidden_size"], "description": "Embedding stream entering the first transformer layer."},
     {"name": "resid_pre", "scope": "layer", "stage": "at the start of a transformer layer, before its attention branch", "shape": ["batch", "sequence", "hidden_size"], "description": "Residual stream entering a layer."},
     {"name": "attn_in", "scope": "layer", "stage": "after the layer's attention input normalization and before Q/K/V projections", "shape": ["batch", "sequence", "hidden_size"], "description": "Normalized input to the attention projections."},
     {"name": "attn_out", "scope": "layer", "stage": "after attention aggregation and output projection, before residual addition", "shape": ["batch", "sequence", "hidden_size"], "description": "Attention branch output in residual-stream width."},

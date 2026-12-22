@@ -63,6 +63,9 @@ def test_model_spec_and_canonical_hooks_round_trip_with_versions() -> None:
     assert hook_manifest["schemaVersion"] == "1.0"
     assert tuple(item["name"] for item in hook_manifest["hooks"]) == CANONICAL_HOOK_NAMES
     assert hook_manifest["hooks"] == list(HOOK_DEFINITIONS)
+    embed_hook = hook_manifest["hooks"][0]
+    assert embed_hook["stage"] == "at the input to the first transformer layer; positional information may be combined with the token embedding or encoded in attention"
+    assert embed_hook["description"] == "Embedding stream entering the first transformer layer."
 
 
 def test_unknown_config_family_is_safe_and_preserves_raw_type() -> None:

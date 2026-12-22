@@ -37,6 +37,9 @@ test("ModelSpec and canonical hook manifest round-trip with schema versions", ()
   const manifest = createCanonicalHookManifest();
   assert.equal(manifest.schemaVersion, "1.0");
   assert.deepEqual(manifest.hooks.map((hook) => hook.name), CANONICAL_HOOK_NAMES);
+  const embedHook = manifest.hooks.find((hook) => hook.name === "embed");
+  assert.equal(embedHook?.stage, "at the input to the first transformer layer; positional information may be combined with the token embedding or encoded in attention");
+  assert.equal(embedHook?.description, "Embedding stream entering the first transformer layer.");
   assert.deepEqual(deserializeCanonicalHookManifest(serializeCanonicalHookManifest(manifest)), manifest);
 });
 
@@ -106,7 +109,11 @@ test("ModelSpec and canonical hook manifest match their JSON Schemas", async () 
     tensorBytes: 16, tensorBytesConfidence: "exact", files: [{ name: "model.safetensors", scope: "header", sha256: "2".repeat(64) }],
     supportStatus: "supported", warnings: [],
   }), true);
-  assert.equal(validHooks(createCanonicalHookManifest()), true);
+  const canonicalHooks = createCanonicalHookManifest();
+  assert.equal(validHooks(canonicalHooks), true);
+  const invalidEmbedHook = structuredClone(canonicalHooks);
+  invalidEmbedHook.hooks[0].stage = "after token and position embeddings are combined";
+  assert.equal(validHooks(invalidEmbedHook), false);
 });
 
 test("versioned runtime limits are loaded from the shared JSON and match the engine package copy", async () => {
