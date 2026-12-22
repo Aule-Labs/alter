@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import hashlib
+import importlib.metadata
+import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +15,7 @@ from alter_engine.family_adapters import (
     LLAMA_ADAPTER,
     MISTRAL_ADAPTER,
     QWEN2_ADAPTER,
+    _capture_canonical,
     adapter_status_report,
     detect_adapter,
 )
@@ -41,6 +46,7 @@ def test_supported_family_specs_resolve_to_one_explicit_adapter(spec: dict[str, 
 def test_gpt2_adapter_declares_every_canonical_hook_once() -> None:
     names = tuple(binding.name for binding in GPT2_ADAPTER.hook_bindings)
     assert names == CANONICAL_HOOK_NAMES
+    assert tuple(GPT2_ADAPTER.hooks) == CANONICAL_HOOK_NAMES
     assert len(set(names)) == len(names)
 
 
@@ -53,97 +59,103 @@ def test_adapter_registry_separates_fixture_parity_from_pretrained_and_intervent
     assert all(rows[family]["interventionsVerified"] is False for family in rows if family != "gpt2")
 
 
-@pytest.mark.parametrize(
-    ("config_name", "adapter", "config_values"),
-    [
-        ("LlamaConfig", LLAMA_ADAPTER, {"vocab_size": 16, "hidden_size": 8, "intermediate_size": 16, "num_hidden_layers": 1, "num_attention_heads": 2, "num_key_value_heads": 2, "max_position_embeddings": 16}),
-        ("MistralConfig", MISTRAL_ADAPTER, {"vocab_size": 16, "hidden_size": 8, "intermediate_size": 16, "num_hidden_layers": 1, "num_attention_heads": 2, "num_key_value_heads": 2, "max_position_embeddings": 16, "sliding_window": 8}),
-        ("Qwen2Config", QWEN2_ADAPTER, {"vocab_size": 16, "hidden_size": 8, "intermediate_size": 16, "num_hidden_layers": 1, "num_attention_heads": 2, "num_key_value_heads": 1, "max_position_embeddings": 16}),
-        ("GPTNeoXConfig", GPT_NEOX_ADAPTER, {"vocab_size": 16, "hidden_size": 8, "intermediate_size": 16, "num_hidden_layers": 1, "num_attention_heads": 2, "max_position_embeddings": 16}),
-    ],
-)
-def test_family_loader_and_canonical_hooks_match_transformers_reference(
-    tmp_path: Path,
-    config_name: str,
-    adapter: object,
-    config_values: dict[str, object],
-) -> None:
+def _hook_sample(name: str, value: object) -> list[float]:
+    if name.startswith("attn_pattern:"):
+        sample = value[0, 0, 0, :]
+    elif value.ndim >= 3:
+        sample = value[0, 0, :]
+    else:
+        sample = value.reshape(-1)[:8]
+    return [float(item) for item in sample.tolist()]
+
+
+@pytest.mark.parametrize("fixture_id", [
+    "gpt2",
+    "llama-bias-off",
+    "llama-bias-on",
+    "mistral",
+    "qwen2-theta-10000",
+    "qwen2-theta-50000",
+    "gpt_neox",
+])
+def test_family_loader_matches_stored_transformers_reference_fixture(tmp_path: Path, fixture_id: str) -> None:
     torch = pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers")
-    config_type = getattr(transformers, config_name)
-    model_path = tmp_path / config_name.removesuffix("Config").lower()
-    model_path.mkdir()
-    torch.manual_seed(173)
-    config = config_type(**config_values)
+    fixture_path = Path(__file__).parent / "fixtures" / "family-adapter-reference.v1.json"
+    manifest = json.loads(fixture_path.read_text(encoding="utf-8"))
+    assert sys.version_info[:2] == (3, 12)
+    assert manifest["pythonVersion"] == "3.12"
+    assert manifest["referenceSource"].startswith("Hugging Face Transformers AutoModelForCausalLM")
+    assert torch.__version__ == manifest["torchVersion"]
+    assert transformers.__version__ == manifest["transformersVersion"]
+    assert importlib.metadata.version("safetensors") == manifest["safetensorsVersion"]
+    assert importlib.metadata.version("tokenizers") == manifest["tokenizersVersion"]
+    assert manifest["schemaVersion"] == "1.0"
+    fixture = next(item for item in manifest["fixtures"] if item["fixtureId"] == fixture_id)
+    adapter_by_family = {
+        "gpt2": GPT2_ADAPTER,
+        "llama": LLAMA_ADAPTER,
+        "mistral": MISTRAL_ADAPTER,
+        "qwen2": QWEN2_ADAPTER,
+        "gpt_neox": GPT_NEOX_ADAPTER,
+    }
+    config_by_family = {
+        "gpt2": "GPT2Config",
+        "llama": "LlamaConfig",
+        "mistral": "MistralConfig",
+        "qwen2": "Qwen2Config",
+        "gpt_neox": "GPTNeoXConfig",
+    }
+    adapter = adapter_by_family[fixture["familyId"]]
+    config = getattr(transformers, config_by_family[fixture["familyId"]])(**fixture["config"])
     config._attn_implementation = "eager"
+    torch.manual_seed(fixture["seed"])
     reference = transformers.AutoModelForCausalLM.from_config(config).eval()
+    model_path = tmp_path / fixture_id
+    model_path.mkdir()
     reference.save_pretrained(model_path, safe_serialization=True)
 
-    candidate = adapter.load_local(model_path, device="cpu")
-    input_ids = torch.tensor([[1, 2, 3, 4]], dtype=torch.long)
-    result = adapter.verify_pair(reference, candidate, input_ids, top_k=5, absolute_tolerance=1e-6)
+    def sha256(path: Path) -> str:
+        digest = hashlib.sha256()
+        digest.update(path.read_bytes())
+        return digest.hexdigest()
 
+    assert sha256(model_path / "config.json") == fixture["configSha256"]
+    assert sha256(model_path / "model.safetensors") == fixture["weightSha256"]
+    identity = "\0".join((fixture["fixtureId"], fixture["modelType"], fixture["configSha256"], fixture["weightSha256"]))
+    assert hashlib.sha256(identity.encode()).hexdigest() == fixture["fixtureRevisionSha256"]
+    input_ids = torch.tensor([fixture["promptTokenIds"]], dtype=torch.long)
+    reference_logits, reference_hooks = _capture_canonical(reference, input_ids, adapter.hook_bindings, torch)
+    assert reference_logits[0, -1, :].tolist() == pytest.approx(fixture["expectedFinalPositionLogits"], abs=manifest["absoluteTolerance"])
+    assert set(reference_hooks) == set(fixture["expectedHookSamples"])
+    for name, expected in fixture["expectedHookSamples"].items():
+        assert _hook_sample(name, reference_hooks[name]) == pytest.approx(expected, abs=manifest["absoluteTolerance"])
+
+    candidate = adapter.load(model_path, device="cpu")
+    result = adapter.verify(
+        reference,
+        candidate,
+        input_ids,
+        top_k=manifest["topK"],
+        absolute_tolerance=manifest["absoluteTolerance"],
+    )
     assert result.passed is True
     assert result.family_id == adapter.family_id
     assert result.model_type == config.model_type
-    assert result.max_abs_logit_difference == 0.0
+    assert result.max_abs_logit_difference <= manifest["absoluteTolerance"]
     assert result.top_k_agreement == 1.0
     assert tuple(binding.name for binding in adapter.hook_bindings) == CANONICAL_HOOK_NAMES
-    assert all(error == 0.0 for error in result.hook_max_abs_differences.values())
-    assert all(not module._forward_hooks and not module._forward_pre_hooks for module in reference.modules())
-    assert all(not module._forward_hooks and not module._forward_pre_hooks for module in candidate.modules())
-
-
-def test_gpt2_local_loader_and_canonical_hooks_match_reference(tmp_path: Path) -> None:
-    torch = pytest.importorskip("torch")
-    pytest.importorskip("transformers")
-    from transformers import GPT2Config, GPT2LMHeadModel
-
-    model_path = tmp_path / "tiny-gpt2"
-    model_path.mkdir()
-    torch.manual_seed(17)
-    config = GPT2Config(
-        vocab_size=16,
-        n_positions=16,
-        n_ctx=16,
-        n_embd=8,
-        n_layer=2,
-        n_head=2,
-        n_inner=16,
-    )
-    config._attn_implementation = "eager"
-    reference = GPT2LMHeadModel(config).eval()
-    reference.save_pretrained(model_path, safe_serialization=True)
-
-    candidate = GPT2_ADAPTER.load_local(model_path, device="cpu")
-    input_ids = torch.tensor([[1, 2, 3, 4]], dtype=torch.long)
-    result = GPT2_ADAPTER.verify_pair(reference, candidate, input_ids, top_k=5, absolute_tolerance=1e-6)
-
-    assert result.passed is True
-    assert result.family_id == "gpt2"
-    assert result.model_type == "gpt2"
-    assert result.max_abs_logit_difference == 0.0
-    assert result.top_k_agreement == 1.0
-    assert set(result.hook_max_abs_differences) == {
-        "embed",
-        "resid_pre:0",
-        "resid_pre:1",
-        "attn_in:0",
-        "attn_in:1",
-        "attn_out:0",
-        "attn_out:1",
-        "attn_pattern:0",
-        "attn_pattern:1",
-        "mlp_in:0",
-        "mlp_in:1",
-        "mlp_out:0",
-        "mlp_out:1",
-        "resid_post:0",
-        "resid_post:1",
-        "ln_final",
-        "logits",
-    }
-    assert all(error == 0.0 for error in result.hook_max_abs_differences.values())
+    assert set(result.hook_max_abs_differences) == set(reference_hooks)
+    assert all(error <= manifest["absoluteTolerance"] for error in result.hook_max_abs_differences.values())
+    if fixture["familyId"] in {"llama", "mistral", "qwen2"}:
+        attention = reference.model.layers[0].self_attn
+        if isinstance(fixture["qkvBias"], bool):
+            assert (attention.q_proj.bias is not None) is fixture["qkvBias"]
+            assert (attention.k_proj.bias is not None) is fixture["qkvBias"]
+            assert (attention.v_proj.bias is not None) is fixture["qkvBias"]
+    if fixture["familyId"] == "qwen2":
+        assert config.num_key_value_heads == 1
+        assert config.rope_theta in {10_000, 50_000}
     assert all(not module._forward_hooks and not module._forward_pre_hooks for module in reference.modules())
     assert all(not module._forward_hooks and not module._forward_pre_hooks for module in candidate.modules())
 
@@ -168,3 +180,24 @@ def test_family_loader_rejects_remote_url_before_transformers_loading() -> None:
     with pytest.raises(EngineError) as remote:
         GPT2_ADAPTER.load_local("https://example.com/model")
     assert remote.value.code == "INVALID_REQUEST"
+
+
+def test_family_verification_bounds_prompt_size_and_rejects_nonfinite_tolerance() -> None:
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+    model = transformers.GPT2LMHeadModel(transformers.GPT2Config(
+        vocab_size=16,
+        n_positions=256,
+        n_ctx=256,
+        n_embd=8,
+        n_layer=1,
+        n_head=2,
+    )).eval()
+
+    with pytest.raises(EngineError) as oversized_prompt:
+        GPT2_ADAPTER.verify_pair(model, model, torch.ones((1, 129), dtype=torch.long))
+    assert oversized_prompt.value.code == "MEMORY_BUDGET_EXCEEDED"
+
+    with pytest.raises(EngineError) as invalid_tolerance:
+        GPT2_ADAPTER.verify_pair(model, model, torch.ones((1, 1), dtype=torch.long), absolute_tolerance=float("nan"))
+    assert invalid_tolerance.value.code == "INVALID_REQUEST"

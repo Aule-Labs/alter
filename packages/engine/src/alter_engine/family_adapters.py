@@ -7,6 +7,7 @@ those remain separately gated in the native capability report.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -65,6 +66,9 @@ class FamilyAdapter(Protocol):
     model_types: tuple[str, ...]
     hook_bindings: tuple[HookBinding, ...]
 
+    @property
+    def hooks(self) -> dict[str, HookBinding]: ...
+
     def detect(self, spec: ModelSpec | dict[str, Any]) -> bool: ...
 
     def load_local(
@@ -74,6 +78,10 @@ class FamilyAdapter(Protocol):
         device: str = "cpu",
         max_model_bytes: int = 10 * 1024**3,
     ) -> Any: ...
+
+    def load(self, weights: str | Path, *, device: str = "cpu", max_model_bytes: int = 10 * 1024**3) -> Any: ...
+
+    def verify(self, reference: Any, candidate: Any, input_ids: Any, *, top_k: int = 5, absolute_tolerance: float = 1e-6) -> VerifyResult: ...
 
     def verify_pair(
         self,
@@ -98,6 +106,10 @@ CANONICAL_HOOK_NAMES = (
     "ln_final",
     "logits",
 )
+MAX_VERIFY_BATCH_SIZE = 1
+MAX_VERIFY_SEQUENCE_TOKENS = 128
+MAX_VERIFY_CAPTURE_BYTES = 256 * 1024 * 1024
+MAX_VERIFY_ATTENTION_BYTES = 128 * 1024 * 1024
 
 GPT2_HOOK_BINDINGS = (
     HookBinding("embed", "module-output", "transformer.drop"),
@@ -199,7 +211,44 @@ def _as_tensor(value: Any, torch: Any, *, tuple_index: int | None = None) -> Any
 def _capture_canonical(model: Any, input_ids: Any, bindings: tuple[HookBinding, ...], torch: Any) -> tuple[Any, dict[str, Any]]:
     captures: dict[str, Any] = {}
     handles: list[Any] = []
+    captured_bytes = 0
+
+    def record(capture_key: str, value: Any, *, tuple_index: int | None = None) -> None:
+        nonlocal captured_bytes
+        tensor = _as_tensor(value, torch, tuple_index=tuple_index)
+        tensor_bytes = int(tensor.numel()) * int(tensor.element_size())
+        if captured_bytes + tensor_bytes > MAX_VERIFY_CAPTURE_BYTES:
+            raise _fail(
+                "MEMORY_BUDGET_EXCEEDED",
+                "Canonical hook captures exceed the family verification memory limit.",
+                captureBytes=captured_bytes + tensor_bytes,
+                maxCaptureBytes=MAX_VERIFY_CAPTURE_BYTES,
+            )
+        captures[capture_key] = tensor
+        captured_bytes += tensor_bytes
+
     try:
+        batch_size, sequence_length = (int(item) for item in input_ids.shape)
+        if batch_size > MAX_VERIFY_BATCH_SIZE or sequence_length > MAX_VERIFY_SEQUENCE_TOKENS:
+            raise _fail(
+                "MEMORY_BUDGET_EXCEEDED",
+                "Family verification inputs exceed the batch or sequence limit.",
+                batchSize=batch_size,
+                maxBatchSize=MAX_VERIFY_BATCH_SIZE,
+                sequenceLength=sequence_length,
+                maxSequenceTokens=MAX_VERIFY_SEQUENCE_TOKENS,
+            )
+        config = getattr(model, "config", None)
+        layer_count = int(getattr(config, "num_hidden_layers", getattr(config, "n_layer", 1)))
+        head_count = int(getattr(config, "num_attention_heads", getattr(config, "n_head", 1)))
+        attention_bytes = batch_size * layer_count * head_count * sequence_length * sequence_length * 4
+        if attention_bytes > MAX_VERIFY_ATTENTION_BYTES:
+            raise _fail(
+                "MEMORY_BUDGET_EXCEEDED",
+                "Attention-pattern verification output exceeds the family verification memory limit.",
+                attentionBytes=attention_bytes,
+                maxAttentionBytes=MAX_VERIFY_ATTENTION_BYTES,
+            )
         for binding in bindings:
             if binding.site == "model-output":
                 continue
@@ -216,11 +265,11 @@ def _capture_canonical(model: Any, input_ids: Any, bindings: tuple[HookBinding, 
                     def capture_input(_module: Any, inputs: Any, *, capture_key: str = key) -> None:
                         if not isinstance(inputs, (tuple, list)) or not inputs:
                             raise _fail("ADAPTER_VERIFY_FAILED", "A canonical pre-hook received no positional tensor.", hook=capture_key)
-                        captures[capture_key] = _as_tensor(inputs[0], torch)
+                        record(capture_key, inputs[0])
                     handles.append(module.register_forward_pre_hook(capture_input))
                 else:
                     def capture_output(_module: Any, _inputs: Any, output: Any, *, capture_key: str = key, index: int | None = binding.tuple_index) -> None:
-                        captures[capture_key] = _as_tensor(output, torch, tuple_index=index)
+                        record(capture_key, output, tuple_index=index)
                     handles.append(module.register_forward_hook(capture_output))
         device = next(model.parameters()).device
         with torch.inference_mode():
@@ -233,10 +282,10 @@ def _capture_canonical(model: Any, input_ids: Any, bindings: tuple[HookBinding, 
                 if value is None:
                     raise _fail("ADAPTER_VERIFY_FAILED", "The model did not return attention patterns.")
                 for layer, pattern in enumerate(value):
-                    captures[f"{binding.name}:{layer}"] = _as_tensor(pattern, torch)
+                    record(f"{binding.name}:{layer}", pattern)
             else:
-                captures[binding.name] = _as_tensor(value, torch)
-        return _as_tensor(output.logits, torch), captures
+                record(binding.name, value)
+        return captures["logits"], captures
     finally:
         for handle in handles:
             handle.remove()
@@ -251,6 +300,12 @@ class TransformersFamilyAdapter:
     hook_bindings: tuple[HookBinding, ...] = GPT2_HOOK_BINDINGS
     accepted_family_ids: tuple[str, ...] = ("gpt2",)
     status: str = "parity-fixture-verified"
+
+    @property
+    def hooks(self) -> dict[str, HookBinding]:
+        """Return the canonical-name-to-family-binding table."""
+
+        return {binding.name: binding for binding in self.hook_bindings}
 
     def detect(self, spec: ModelSpec | dict[str, Any]) -> bool:
         family_id, model_type = _normal_family(spec)
@@ -297,6 +352,11 @@ class TransformersFamilyAdapter:
         except Exception as exc:
             raise _fail("MODEL_INVALID", "Could not load local Safetensors weights with remote code disabled.", familyId=self.family_id, reason=str(exc)) from exc
 
+    def load(self, weights: str | Path, *, device: str = "cpu", max_model_bytes: int = 10 * 1024**3) -> Any:
+        """Load a bounded local Safetensors model without model-supplied code."""
+
+        return self.load_local(weights, device=device, max_model_bytes=max_model_bytes)
+
     def verify_pair(
         self,
         reference: Any,
@@ -308,12 +368,20 @@ class TransformersFamilyAdapter:
     ) -> VerifyResult:
         if type(top_k) is not int or top_k < 1:
             raise _fail("INVALID_REQUEST", "top_k must be a positive integer.")
-        if not isinstance(absolute_tolerance, (int, float)) or absolute_tolerance < 0:
+        if not isinstance(absolute_tolerance, (int, float)) or not math.isfinite(absolute_tolerance) or absolute_tolerance < 0:
             raise _fail("INVALID_REQUEST", "absolute_tolerance must be non-negative.")
         try:
             import torch
         except ImportError as exc:
             raise _fail("BACKEND_UNAVAILABLE", "Family parity checks require PyTorch.") from exc
+        if (
+            not isinstance(input_ids, torch.Tensor)
+            or input_ids.ndim != 2
+            or input_ids.dtype not in {torch.int32, torch.int64}
+            or input_ids.shape[0] < 1
+            or input_ids.shape[1] < 1
+        ):
+            raise _fail("INVALID_REQUEST", "input_ids must be a non-empty two-dimensional integer tensor.")
         ref_logits, ref_hooks = _capture_canonical(reference, input_ids, self.hook_bindings, torch)
         actual_logits, actual_hooks = _capture_canonical(candidate, input_ids, self.hook_bindings, torch)
         if ref_hooks.keys() != actual_hooks.keys():
@@ -341,6 +409,19 @@ class TransformersFamilyAdapter:
             absolute_tolerance=float(absolute_tolerance),
             passed=passed,
         )
+
+    def verify(
+        self,
+        reference: Any,
+        candidate: Any,
+        input_ids: Any,
+        *,
+        top_k: int = 5,
+        absolute_tolerance: float = 1e-6,
+    ) -> VerifyResult:
+        """Compare a local candidate with a fixed Transformers reference."""
+
+        return self.verify_pair(reference, candidate, input_ids, top_k=top_k, absolute_tolerance=absolute_tolerance)
 
 
 GPT2_ADAPTER = TransformersFamilyAdapter()

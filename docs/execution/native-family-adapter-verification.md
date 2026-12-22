@@ -22,8 +22,10 @@ GPT-NeoX/Pythia.
 
 ## CPU fixture parity
 
-Environment: Python 3.12.8, PyTorch 2.16.0, Transformers 4.57.6, Safetensors
-0.8.0. Each row uses a seeded, randomly initialized one-layer Transformers
+Environment: Python 3.12.8 locally and Python 3.12.16 in CI. Native CI
+dependencies are pinned in `packages/engine/requirements-verification.txt` to
+PyTorch 2.16.0, Transformers 4.57.6, Safetensors 0.8.0, and tokenizers 0.22.2.
+Each row uses a seeded, randomly initialized one-layer Transformers
 model saved locally as Safetensors (GPT-2 uses two layers), then compares the
 local adapter against the in-memory Transformers reference on token IDs
 `[1, 2, 3, 4]`. Top-5 token sets must agree at every output position. The
@@ -31,19 +33,37 @@ absolute tolerance is `1e-6` for logits and all captured hooks.
 
 | Family | Safetensors SHA-256 | Hooks captured | Max logit error | Top-5 agreement | Max hook error |
 | --- | --- | ---: | ---: | ---: | ---: |
-| GPT-2 | `6e4b5ac6c6d156c1b20b4df64f28260da3d272b37affb59ab0072689372ffc5d` | 17 | 0.0 | 1.0 | 0.0 |
-| Llama | `1c554e14bc3840200b1a960d13d5ec448f288a7576670a1a710c0972b9e3c58b` | 10 | 0.0 | 1.0 | 0.0 |
-| Mistral | `1c554e14bc3840200b1a960d13d5ec448f288a7576670a1a710c0972b9e3c58b` | 10 | 0.0 | 1.0 | 0.0 |
-| Qwen2 | `50cb85299a73623ba2553519f26efc42d5d5587bf7bc172dfa14600175e14800` | 10 | 0.0 | 1.0 | 0.0 |
+| GPT-2, 2 layers | `6e4b5ac6c6d156c1b20b4df64f28260da3d272b37affb59ab0072689372ffc5d` | 17 | 0.0 | 1.0 | 0.0 |
+| Llama, `attention_bias=false` | `1c554e14bc3840200b1a960d13d5ec448f288a7576670a1a710c0972b9e3c58b` | 10 | 0.0 | 1.0 | 0.0 |
+| Llama, `attention_bias=true` | `8aead792df90aa4a51857dbc77c068c007705e7a4d7e72e844c6cf7b8d461b9b` | 10 | 0.0 | 1.0 | 0.0 |
+| Mistral, bias-free Q/K/V | `1c554e14bc3840200b1a960d13d5ec448f288a7576670a1a710c0972b9e3c58b` | 10 | 0.0 | 1.0 | 0.0 |
+| Qwen2, GQA, `rope_theta=10,000` | `50cb85299a73623ba2553519f26efc42d5d5587bf7bc172dfa14600175e14800` | 10 | 0.0 | 1.0 | 0.0 |
+| Qwen2, GQA, `rope_theta=50,000` | `50cb85299a73623ba2553519f26efc42d5d5587bf7bc172dfa14600175e14800` | 10 | 0.0 | 1.0 | 0.0 |
 | GPT-NeoX (`gpt_neox`) | `3a87165f8ab8ee9348f8f158d87664ec9f630d05b66a97f395ea0190cf23fbf7` | 10 | 0.0 | 1.0 | 0.0 |
 
-All named hook errors are zero in these comparisons. GPT-2 captures the
+The pinned test fixture file is
+`tests/native/fixtures/family-adapter-reference.v1.json`. It stores the
+library versions, config and weight hashes, generated fixture revision hash,
+seeded config, explicit prompt token IDs (no tokenizer is used), final
+position logits, and selected hidden-state values at every canonical hook.
+The expected outputs were generated from the Hugging Face Transformers
+reference in the pinned environment. Tolerance is `1e-6`: these are float32
+CPU comparisons of the same seeded reference model and its Safetensors reload,
+so the test allows small serialization/operation round-off while remaining far
+tighter than fp16 tolerances. All named hook errors are zero in this run.
+GPT-2 captures the
 global hooks and layer-scoped `resid_pre`, `attn_in`, `attn_out`,
-`attn_pattern`, `mlp_in`, `mlp_out`, and `resid_post` for both layers. The
-other four cases capture all ten canonical names on one layer. These hashes
+`attn_pattern`, `mlp_in`, `mlp_out`, and `resid_post` for both layers. Each
+one-layer case captures all ten canonical names. These hashes
 identify only the generated weight files; their configs and model types are
 separate. Llama and Mistral happen to share a deterministic weight-file digest
-for these same-shaped fixtures.
+for these same-shaped bias-free fixtures. Transformers 4.57.6's Qwen2
+implementation creates Q/K/V projections with bias unconditionally; its
+configuration has no bias toggle, so the tests assert those parameters exist
+instead of inventing an unbiased Qwen2 variant. Llama's real
+`attention_bias` setting is tested both ways. Mistral's pinned reference uses
+bias-free Q/K/V projections. Qwen2 uses one KV head for two attention heads in
+both RoPE fixtures.
 
 Command:
 
@@ -51,7 +71,7 @@ Command:
 /tmp/alter-py-env/bin/python -m pytest -q tests/native
 ```
 
-Outcome: **124 passed** on this host. The MPS fixture test is skipped on hosts
+Outcome: **127 passed** on this host. The MPS fixture test is skipped on hosts
 without PyTorch MPS. Ruff passed for the changed native modules and tests;
 `git diff --check` was clean.
 

@@ -10,17 +10,23 @@
 - Added canonical hook bindings and local Safetensors loaders for GPT-2,
   Llama, Mistral, Qwen2, and GPT-NeoX/Pythia. Registry status distinguishes
   fixture parity from pretrained-checkpoint and intervention support.
+- Added stored Transformers reference logits and selected values for every
+  canonical hook, plus exact synthetic config/weight hashes, fixed token IDs,
+  library versions, tolerance, and Qwen2 RoPE/GQA fixtures.
 - Added MPS memory admission using the explicit `maxGpuBytes` budget and
   PyTorch's recommended MPS process memory minus current allocation. MLX
   returns an explicit unsupported-backend error because a separate MLX model
   backend is not present.
+- Pinned the CI native reference stack in
+  `packages/engine/requirements-verification.txt` so adapter comparisons use
+  recorded dependency versions.
 - Kept runtime metadata in the runner protocol envelope. Direct experiment
   artifact results remain unchanged and continue to validate against the
   existing versioned artifact contract.
 
 ## Verification
 
-- `/tmp/alter-py-env/bin/python -m pytest -q tests/native` — **124 passed** on
+- `/tmp/alter-py-env/bin/python -m pytest -q tests/native` — **127 passed** on
   this host (the actual MPS fixture test skips where PyTorch MPS is unavailable).
 - `/tmp/alter-py-env/bin/ruff check packages/engine/src/alter_engine/family_adapters.py packages/engine/src/alter_engine/runner.py packages/engine/src/alter_engine/experiments.py tests/native/test_family_adapters.py tests/native/test_runner.py tests/native/test_device_selection.py` — passed.
 - `git diff --check` — passed.
