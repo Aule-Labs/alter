@@ -9,6 +9,7 @@ Implemented the selection-aware research statistics helpers and reproducible run
 - `feat/research-stats` is pushed with implementation commit `9194131a699abdda182fb8e8cd0a01e39ba45b0e` and follow-up documentation commit `ffbe559`; no PR was opened.
 - `feat/run-receipts` is pushed with implementation commit `766903ab25725e6d5f1b99bfb89be9cb53abad09` and docs/handoff follow-ups; no PR was opened.
 - `feat/tier0-inspect-cli` remains local and unchanged at `origin/main` (`7bb05e3e5152445f950074b69b87f0d65864755e`).
+- The original `/Users/rangan/Desktop/Code/Alter` checkout remains untouched, dirty, and eight commits behind `origin/main`; all new branch work used isolated `/tmp` worktrees.
 - Existing PR #9 remains draft/open at `d1f956d8242f3ffdde8c5c1f43415d2a1da0048d`; its current JS and native checks passed on run `50949885720`. PR #11 remains draft/open at `0ba92557594c5711e56e2e7ef815d8b49576ac51`; its current JS and native checks passed on run `50947898658`.
 - No branches were merged. No CI was triggered for the new statistics/receipt branches. The uncommitted #11 follow-up remains in `/tmp/alter-model-ir` and was not modified in this run.
 
