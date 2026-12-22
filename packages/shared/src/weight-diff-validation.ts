@@ -212,7 +212,7 @@ function validateTensorDiff(value: unknown, path: string, errors: ValidationIssu
   if (value.baseShape !== undefined) shape(value.baseShape, `${path}.baseShape`, errors);
   if (value.targetShape !== undefined) shape(value.targetShape, `${path}.targetShape`, errors);
   for (const field of ["baseDtype", "targetDtype"] as const) if (value[field] !== undefined) string(value[field], `${path}.${field}`, errors, 1, 32);
-  if (value.layerIndex !== undefined) integer(value.layerIndex, `${path}.layerIndex`, errors);
+  if (value.layerIndex !== undefined && value.layerIndex !== null) integer(value.layerIndex, `${path}.layerIndex`, errors);
   if (value.component !== undefined) enumValue(value.component, COMPONENTS, `${path}.component`, errors);
   for (const field of ["addedRowsBase", "addedRowsTarget"] as const) if (value[field] !== undefined) integer(value[field], `${path}.${field}`, errors);
   if (value.metrics !== undefined) validateDiffMetrics(value.metrics, `${path}.metrics`, errors);
@@ -245,7 +245,7 @@ function validateTensorRadar(value: unknown, path: string, errors: ValidationIss
   finite(value.noiseFloorUsed, `${path}.noiseFloorUsed`, errors, 0);
   for (const field of ["baseShape", "modelAShape", "modelBShape"] as const) if (value[field] !== undefined) shape(value[field], `${path}.${field}`, errors);
   for (const field of ["baseDtype", "modelADtype", "modelBDtype"] as const) if (value[field] !== undefined) string(value[field], `${path}.${field}`, errors, 1, 32);
-  if (value.layerIndex !== undefined) integer(value.layerIndex, `${path}.layerIndex`, errors);
+  if (value.layerIndex !== undefined && value.layerIndex !== null) integer(value.layerIndex, `${path}.layerIndex`, errors);
   if (value.component !== undefined) enumValue(value.component, COMPONENTS, `${path}.component`, errors);
   for (const field of ["addedRowsBase", "addedRowsModelA", "addedRowsModelB"] as const) if (value[field] !== undefined) integer(value[field], `${path}.${field}`, errors);
   if (value.metrics !== undefined) validateRadarMetrics(value.metrics, `${path}.metrics`, errors);

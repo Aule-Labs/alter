@@ -125,7 +125,7 @@ export interface WeightDiffTensorReport {
   targetShape?: number[];
   baseDtype?: string;
   targetDtype?: string;
-  layerIndex?: number;
+  layerIndex?: number | null;
   component?: CanonicalWeightComponent;
   noiseFloorUsed: number;
   addedRowsBase?: number;
@@ -143,7 +143,7 @@ export interface ConflictRadarTensorReport {
   baseDtype?: string;
   modelADtype?: string;
   modelBDtype?: string;
-  layerIndex?: number;
+  layerIndex?: number | null;
   component?: CanonicalWeightComponent;
   noiseFloorUsed: number;
   addedRowsBase?: number;

@@ -473,7 +473,10 @@
           "maxLength": 32
         },
         "layerIndex": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0
         },
         "component": {
