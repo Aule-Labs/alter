@@ -69,9 +69,11 @@
   native job passed Ruff and all 161 native tests; the JS job passed lint,
   build, all tests, and package dry-run. GitHub annotated a Node 20 action
   runtime deprecation and an unused `GPUBufferLike` test import; both jobs
-  succeeded before the host-memory fail-closed follow-up. The current local
-  branch passes **164/164** native tests and Ruff; CI for the new memory fix is
-  still required.
+  succeeded before the host-memory fail-closed follow-up. PR #9 commit
+  `0011971` passed CI run `50949550259`: the native job installed CPU-only
+  Torch and pinned psutil 7.2.2, then passed Ruff and all native tests; the JS
+  job passed lint, build, all tests, and package dry-run. The current local
+  branch passes **164/164** native tests and Ruff.
 - The first local `npm test` used the system Python 3.9 and failed the CLI and
   MCP subprocess checks. Re-running with the verified Python 3.12 environment
   first on `PATH` passed all 101 JavaScript/workspace tests.

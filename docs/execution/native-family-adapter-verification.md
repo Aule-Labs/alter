@@ -123,8 +123,9 @@ Outcome after this fix: **164 passed** in
 family-specific suite passed **24/24**; Ruff and `git diff --check` passed.
 The native extra and verification constraint installed psutil 7.2.2, and its
 real `virtual_memory().available` probe returned a valid measurement on this
-macOS host. CI for the host-memory fix is pending. Earlier CI run
-`50947007172` passed before this fail-closed update.
+macOS host. PR #9 commit `0011971` passed both jobs in CI run `50949550259`;
+the native job installed the CPU-only Torch wheel and pinned psutil version,
+then passed Ruff and all native tests.
 
 The same CPU-index install sequence was also run in a fresh local Python 3.12
 environment at `/tmp/alter-cpu-verification`. It installed Torch `2.16.0` with
