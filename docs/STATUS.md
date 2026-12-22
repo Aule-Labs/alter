@@ -1,6 +1,23 @@
 # Alter capability status
 
-This source-oriented snapshot covers the frontend/LLM guide, Tier 0 metadata and native fixture adapters, runtime verdict, selection-aware statistics, and run receipts merged through source PRs #6–#19. The public site is published from the separate TaxCollector23/ranganbalaji repository.
+## Latest integrated release — 2026-12-22
+
+The runtime-aware Workbench source merged through PR #20 at
+`af3e7f322196331e8edec21fdd15c3b5ba1e8c67`; both exact-head CI jobs passed on
+run `51139845215`. The corresponding static-site release merged through
+TaxCollector23/ranganbalaji PR #8 at
+`17780faa38af0c96eebddfe63f174775ed1fbcc5`. Production routes, root crawler
+policy, sitemap, LLM guide, and the Landing/Workbench Playwright/axe matrix
+passed after deployment. Exact details are in
+[`docs/dev/run-report.md`](dev/run-report.md), with the single canonical local
+test-count source in [`docs/dev/test-counts.md`](dev/test-counts.md).
+
+The Vercel preview deployments are protected and returned a Vercel login page
+to direct checks. The exact static bundle passed local route and browser checks;
+production passed equivalent post-deploy checks. No preview response was
+reported as a successful site route.
+
+This source-oriented snapshot covers the frontend/LLM guide, Tier 0 metadata and native fixture adapters, runtime verdict, selection-aware statistics, and run receipts integrated through source PR #20. The public site is published from the separate TaxCollector23/ranganbalaji repository.
 
 | Status | Capabilities |
 | --- | --- |

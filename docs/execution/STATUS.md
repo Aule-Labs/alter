@@ -2,14 +2,15 @@
 
 ## Current integrated snapshot — 2026-12-22
 
-The source integration tree at `81560d8dcf886bbff028585897108009ae912068` passed the full local matrix. The canonical counts, exact commands, test grouping, and headless browser limitations are in [`docs/dev/test-counts.md`](../dev/test-counts.md); the release sequence is in [`docs/dev/run-report.md`](../dev/run-report.md).
+Source PR #20 merged as `af3e7f322196331e8edec21fdd15c3b5ba1e8c67` from exact head `4bfd0c188cb78a7cf8457bc1e74f6e8443c7e826`. Both required jobs passed on GitHub Actions run `51139845215`. Its tree matches the locally tested source tree recorded in [`docs/dev/test-counts.md`](../dev/test-counts.md).
 
-- Five-workspace `npm run build`: passed without TypeScript or Vite warnings.
-- `npm test`: 149/149 (contracts/research 33, CLI 5, WebGPU 89, web guide 3, MCP 19).
-- Native pytest: 218/218; Ruff check and format check passed; `npm run lint` passed; `git diff --check` passed.
-- Playwright/axe: 12 Landing/Workbench route-width cases passed with no WCAG A/AA violations, overflow, clipped controls, runtime errors, or external requests. Headless Chromium had no WebGPU adapter; the fixed matmul/prefill probe was unavailable.
-- PRs #9, #11, #14, #16, #18, and #19 are merged. Source PR #20 is open at `81560d8dcf886bbff028585897108009ae912068`; both required checks passed on exact-head run `51139316949`. The static-site Head 10 correction still needs a Vercel preview and production check.
-- No Render MCP service or npm package deployment is included. Pretrained Llama/Mistral/Qwen2/GPT-NeoX/Pythia inference, CUDA, physical WebGPU execution, MLX, and browser transformer interventions remain unsupported or unverified as specified in the capability matrix.
+Static-site PR #8 merged as `17780faa38af0c96eebddfe63f174775ed1fbcc5`. It deploys the Workbench bundle built from source tree `81560d8dcf886bbff028585897108009ae912068` and the Head 10 qualifier. Production route, crawler, content, and Playwright/axe evidence is in [`docs/dev/run-report.md`](../dev/run-report.md).
+
+- Five-workspace build: passed without TypeScript or Vite warnings.
+- JavaScript tests: 149/149; native pytest: 218/218; lint, Ruff check/format, and whitespace checks passed on the count-source tree.
+- Playwright/axe: 12 Landing/Workbench route-width cases passed locally against the exact static bundle and again against production. Both runs found no WCAG A/AA violations, overflow, clipped controls, page errors, or external requests. Headless Chromium had no WebGPU adapter; the fixed matmul/prefill probe was unavailable.
+- Both Vercel preview checks passed, but preview requests returned the deployment-protection login page, so those responses do not count as preview route verification. The production route and browser checks passed after merge.
+- Render MCP and npm package deployment are separate and were not part of the static website release. Unsupported or unverified execution boundaries remain in the capability matrix.
 
 ## Historical frontend integration snapshot — 2026-12-21
 

@@ -41,3 +41,19 @@ curl -sSL -o /dev/null -w 'llms %{http_code}\n' https://rangan.xyz/alter-ai/llms
 
 These checks establish direct reachability and the published crawl preference;
 they do not establish that a crawler indexed or cached the content.
+
+## Post-release verification — 2026-12-22
+
+Alter site PR #8 merged as
+`17780faa38af0c96eebddfe63f174775ed1fbcc5`. After that production deployment,
+direct requests to `/robots.txt`, `/sitemap.xml`, `/alter-ai/`,
+`/alter-ai/workbench/`, `/alter-ai/llms.txt`, and
+`/alter-ai/dense-safetensors-v1.md` all returned HTTP 200. The robots response
+was HTTP 200 for GPTBot, OAI-SearchBot, ChatGPT-User, and Googlebot; the sitemap
+contains the Alter landing route. The guide states that Head 10 was selected
+from 12 candidate heads.
+
+Vercel preview checks reported success, but both preview URLs displayed the
+Vercel deployment-protection login page to direct requests. Those preview HTTP
+200 responses were not counted as site checks. Local checks against the built
+static root and post-deploy production checks passed instead.
