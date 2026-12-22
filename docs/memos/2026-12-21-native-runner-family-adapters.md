@@ -57,8 +57,12 @@
   `50945839084`, still differed from the seeded local hashes because CPU
   architecture affected RNG initialization. The family fixtures now use the
   integer initializer and `test_family_adapters.py` passes **21/21** in the
-  exact local CPU-only environment. Full-suite and fresh CI confirmation for
-  this last fix are pending.
+  exact local CPU-only environment. The updated full local suite passed
+  **161/161**. PR #9 head `f3ca00f` then passed CI run `50947007172`: the
+  native job passed Ruff and all 161 native tests; the JS job passed lint,
+  build, all tests, and package dry-run. GitHub annotated a Node 20 action
+  runtime deprecation and an unused `GPUBufferLike` test import; both jobs
+  succeeded.
 - The first local `npm test` used the system Python 3.9 and failed the CLI and
   MCP subprocess checks. Re-running with the verified Python 3.12 environment
   first on `PATH` passed all 101 JavaScript/workspace tests.
@@ -81,7 +85,6 @@ account for the shared dependency commits when reviewing the final tree diff.
 
 ## Next action
 
-Run the full native and workspace verification matrix after the fixture
-initializer change, commit and push to PR #9, then wait for both CI jobs.
-Have the coordinator review the combined tree against metadata PR #11 and keep
-PR #9 draft until the branch dependency and final CI result are clear.
+Have the coordinator review the combined tree against metadata PR #11,
+especially their overlapping status, engine architecture, package metadata,
+and Safetensors reader paths. Keep PR #9 draft until that review is complete.

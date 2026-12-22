@@ -112,7 +112,9 @@ hashes and parities passed (`test_family_adapters.py`: **21 passed**) after
 switching from RNG initialization to the deterministic integer formula. CI
 run `50945839084` showed that CPU-only wheel selection by itself did not make
 RNG-based serialized weights portable across CPU architectures. The new
-formula removes that source of variation; Linux CI confirmation is pending.
+formula removes that source of variation. On PR #9 head `f3ca00f`, Linux CI
+run `50947007172` passed the full native suite, including all seven stored
+hashes and reference comparisons.
 
 ## MPS and MLX boundary
 
