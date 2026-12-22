@@ -2,8 +2,9 @@
 
 Date: 2026-12-22 UTC
 Branch: `feat/workbench-deslop`
-Base/current HEAD: `292f6dfd5d5ce72b63804f15c1b20b4c8274d589` (`origin/main`)
-Source state: uncommitted; draft PR not opened; no deployment.
+Base: `292f6dfd5d5ce72b63804f15c1b20b4c8274d589` (`origin/main`)
+Current head: `624d62021101d50b4f9d877bec4778fb37d8e13c`
+Source state: committed and pushed; draft PR [#23](https://github.com/Aule-Labs/alter/pull/23); no deployment.
 
 ## Change and reason
 
@@ -17,9 +18,10 @@ Earlier presentation edits in the same branch also remove the visible native fil
 
 - `npm run build` — passed for shared, SDK, WebGPU, web, and MCP. TypeScript and Vite emitted no warnings.
 - `npm run lint` — passed; no warnings.
-- `env PATH=/tmp/alter-py-env/bin:$PATH ALTER_PYTHON=/tmp/alter-py-env/bin/python npm test` — 149/149 passed: contracts/research 33/33, native CLI 5/5, WebGPU 89/89, web guide 3/3, MCP 19/19.
+- `env PATH=/tmp/alter-py-env/bin:$PATH ALTER_PYTHON=/tmp/alter-py-env/bin/python npm test` — 149/149 passed before the final CSS/copy-only edits: contracts/research 33/33, native CLI 5/5, WebGPU 89/89, web guide 3/3, MCP 19/19.
 - `ALTER_SKIP_RUNTIME_PROBE=1 npm run test:browser -w @alter/web` — 12/12 route/viewport cases passed across Landing and Workbench at 320, 375, 768, 1024, 1280, and 1920 px. WCAG 2.0/2.1 A/AA had zero violations; no horizontal overflow, clipped controls, or page errors. This skips the fixed GPU probe. A separate Playwright assertion checked both hidden Workbench file inputs. DPR 2 selected the desktop/mobile 2× landing image sources.
 - `npm test -w @alter/web` after adding the safe probe skip — 3/3 passed.
+- Exact-head PR CI run `51173153740` — JavaScript/build and native engine jobs both passed.
 - Screenshots: `/Users/rangan/AIOS/alter/screenshots/after/landing-375.png`, `landing-1280.png`, `workbench-375.png`, and `workbench-1280.png`. Desktop and mobile captures were visually inspected.
 - `git diff --check` — passed.
 
@@ -27,4 +29,4 @@ No model, bundled fixture action, or benchmark was run. The browser script now s
 
 ## Limitations and next action
 
-Current verification is local only. The code is not committed, pushed, or deployed, and there is no draft PR. `limitcheck status --json` returned “No input”; no current provider usage value is available, so the user's 50%-remaining stop line cannot be checked. Refresh a trusted provider snapshot before spending more quota or opening the requested draft PR. Keep non-GPT-2 pretrained inference and browser Transformer inference explicitly unsupported.
+The draft PR is not merged or deployed. The last available Limitcheck snapshot was checked at 19:54 UTC and showed 63% remaining in the tightest (weekly) window; it is stale, and a fresh provider snapshot was unavailable. Keep the PR draft-only. Non-GPT-2 pretrained inference and browser Transformer inference remain unsupported.
