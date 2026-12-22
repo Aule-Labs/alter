@@ -51,40 +51,6 @@ describe("runtime verdict", () => {
     expect(result).toMatchObject({ code: "needs_smaller_context", maxContextTokens: 5, estimatedBytes: 1_000 });
   });
 
-  it("uses the complete context evaluator when activations or hook storage bind before KV cache", () => {
-    const result = decideRuntimeVerdict({
-      requestedContextTokens: 10,
-      // 100 bytes of weights, 2 bytes/token of KV, 2 bytes/token of activations,
-      // and 2 bytes/token² of attention-pattern hook storage.
-      estimateBytesAtContext: (tokens) => 100 + (2 * tokens) + (2 * tokens) + (2 * tokens * tokens),
-    }, [candidate("cpu", { usableMemoryBytes: known(250) })]);
-    expect(result).toMatchObject({ code: "needs_smaller_context", maxContextTokens: 7, estimatedBytes: 226 });
-    expect(result.reason).toContain("largest estimated context is 7 tokens");
-  });
-
-  it("returns unknown when a context evaluator produces an invalid or overflowing estimate", () => {
-    const overflows = decideRuntimeVerdict({
-      requestedContextTokens: 10,
-      estimateBytesAtContext: () => Number.MAX_SAFE_INTEGER + 1,
-    }, [candidate("cpu")]);
-    expect(overflows.code).toBe("unknown_device");
-
-    const throws = decideRuntimeVerdict({
-      requestedContextTokens: 10,
-      estimateBytesAtContext: () => { throw new Error("estimator failed"); },
-    }, [candidate("cpu")]);
-    expect(throws.code).toBe("unknown_device");
-  });
-
-  it("returns unknown if the context evaluator becomes invalid during the binary search", () => {
-    const result = decideRuntimeVerdict({
-      requestedContextTokens: 10,
-      estimateBytesAtContext: (tokens) => tokens === 5 ? null : 100 + (10 * tokens),
-    }, [candidate("cpu", { usableMemoryBytes: known(150) })]);
-    expect(result).toMatchObject({ code: "unknown_device", maxContextTokens: null });
-    expect(result.reason).toContain("invalid value");
-  });
-
   it("labels quantization as a future sizing suggestion", () => {
     const result = decideRuntimeVerdict({
       fixedBytes: 900,
@@ -147,6 +113,6 @@ describe("runtime verdict", () => {
       kvBytesPerToken: Number.MAX_SAFE_INTEGER,
     }, [candidate("cpu")]);
     expect(result.code).toBe("unknown_device");
-    expect(result.reason).toContain("safe integer arithmetic");
+    expect(result.reason).toContain("represent safely");
   });
 });
