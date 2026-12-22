@@ -1,6 +1,6 @@
 # Engineering memo — visible memory-estimate assumptions
 
-Added an accessible, collapsed Workbench disclosure that renders the actual overall and per-term `MemoryEstimate.assumptions` strings. The UI states the batch size and context used and says the number is a planning estimate, not measured device capacity or a fit guarantee. Added a browser SSR regression test covering the disclosure, context, top-level assumption, and multiple term assumptions. Updated the Workbench guide.
+Added a visible inline summary with the batch size, context, and overall `MemoryEstimate.assumptions`, followed by an accessible, collapsed Workbench disclosure that renders all overall and per-term assumption strings. The UI says the number is a planning estimate, not measured device capacity or a fit guarantee. Added a browser SSR regression test that checks the inline assumptions appear before the disclosure and that the disclosure includes multiple term assumptions. Updated the Workbench guide.
 
 Verification in `codex/runtime-web-ui`:
 

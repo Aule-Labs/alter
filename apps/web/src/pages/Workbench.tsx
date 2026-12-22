@@ -286,19 +286,26 @@ export function MemoryEstimateAssumptions({ estimate, batchSize, contextLength }
     ["Overhead", estimate.overhead],
   ] as const;
   const hasTermAssumptions = terms.some(([, term]) => term.assumptions.length > 0);
+  const overallAssumptions = estimate.assumptions.length > 0
+    ? estimate.assumptions.join(" ")
+    : "No overall assumptions were reported.";
 
   return (
-    <details className="runtime-limits runtime-estimate-assumptions">
-      <summary>How this estimate is calculated</summary>
-      <p>Batch size {FORMATTER.format(batchSize)}; context {FORMATTER.format(contextLength)} tokens. This is a planning estimate, not measured device capacity or a fit guarantee.</p>
-      <ul aria-label="Memory estimate assumptions">
-        {estimate.assumptions.map((assumption, index) => <li key={`overall-${index}`}><strong>Overall:</strong> {assumption}</li>)}
-        {terms.flatMap(([label, term]) => term.assumptions.map((assumption, index) => (
-          <li key={`${label}-${index}`}><strong>{label}:</strong> {assumption}</li>
-        )))}
-        {estimate.assumptions.length === 0 && !hasTermAssumptions && <li>No additional assumptions were reported.</li>}
-      </ul>
-    </details>
+    <>
+      <p className="runtime-estimate-visible-summary">
+        Planning estimate for batch {FORMATTER.format(batchSize)} and context {FORMATTER.format(contextLength)} tokens; not measured device capacity or a fit guarantee. {overallAssumptions}
+      </p>
+      <details className="runtime-limits runtime-estimate-assumptions">
+        <summary>How this estimate is calculated</summary>
+        <ul aria-label="Memory estimate assumptions">
+          {estimate.assumptions.map((assumption, index) => <li key={`overall-${index}`}><strong>Overall:</strong> {assumption}</li>)}
+          {terms.flatMap(([label, term]) => term.assumptions.map((assumption, index) => (
+            <li key={`${label}-${index}`}><strong>{label}:</strong> {assumption}</li>
+          )))}
+          {estimate.assumptions.length === 0 && !hasTermAssumptions && <li>No additional assumptions were reported.</li>}
+        </ul>
+      </details>
+    </>
   );
 }
 

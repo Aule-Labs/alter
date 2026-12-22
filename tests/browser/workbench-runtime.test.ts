@@ -48,9 +48,15 @@ describe("Workbench runtime report", () => {
       contextLength: 2_048,
     }));
 
+    const visibleSummaryIndex = html.indexOf('class="runtime-estimate-visible-summary"');
+    const disclosureIndex = html.indexOf("<details");
+    expect(visibleSummaryIndex).toBeGreaterThanOrEqual(0);
+    expect(visibleSummaryIndex).toBeLessThan(disclosureIndex);
+    const visibleSummary = html.slice(visibleSummaryIndex, disclosureIndex);
+    expect(visibleSummary).toContain(`batch 1 and context ${context} tokens`);
+    expect(visibleSummary).toContain("Overhead multiplier 1.2 is a heuristic");
     expect(html).toContain("<details");
     expect(html).toContain("How this estimate is calculated");
-    expect(html).toContain(`Batch size 1; context ${context} tokens.`);
     expect(html).toContain("not measured device capacity or a fit guarantee");
     expect(html).toContain("aria-label=\"Memory estimate assumptions\"");
     expect(html).toContain("Overall:");

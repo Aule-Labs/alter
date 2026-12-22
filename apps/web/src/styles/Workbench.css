@@ -155,7 +155,7 @@
 .workbench-shell .runtime-limits { margin-top: 11px; padding: 11px 14px; border: 1px solid var(--wb-soft-line); background: var(--wb-surface); }
 .workbench-shell .runtime-limits summary { color: var(--wb-secondary); font-size: 10px; cursor: pointer; }
 .workbench-shell .runtime-limits dl { display: grid; gap: 0; margin: 11px 0 0; }
-.workbench-shell .runtime-estimate-assumptions > p { margin: 10px 0 0; color: var(--wb-secondary); font-size: 10px; line-height: 1.6; }
+.workbench-shell .runtime-estimate-visible-summary { padding-left: 10px; border-left: 2px solid var(--wb-accent); color: var(--wb-secondary) !important; }
 .workbench-shell .runtime-estimate-assumptions ul { display: grid; gap: 7px; margin: 9px 0 0; padding-left: 18px; color: var(--wb-dim); font-size: 9px; line-height: 1.6; }
 .workbench-shell .runtime-estimate-assumptions li { padding-left: 2px; overflow-wrap: anywhere; }
 .workbench-shell .runtime-estimate-assumptions li strong { color: var(--wb-secondary); font-weight: 600; }
