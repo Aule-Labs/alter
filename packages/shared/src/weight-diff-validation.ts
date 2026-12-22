@@ -3,11 +3,13 @@ import type {
   CanonicalWeightComponent,
   ConflictClassification,
   ConflictRadarMetrics,
+  ConflictRadarComparisonStatus,
   ConflictRadarReport,
   ConflictRadarTensorReport,
+  MissingWeightSource,
   WeightAnalysisSummary,
   WeightAnalysisWarning,
-  WeightComparisonStatus,
+  WeightDiffComparisonStatus,
   WeightDiffMetrics,
   WeightDiffReport,
   WeightDiffTensorReport,
@@ -19,7 +21,9 @@ import type {
 const COMPONENTS: readonly CanonicalWeightComponent[] = [
   "embed", "attn_q", "attn_k", "attn_v", "attn_o", "attn_qkv", "mlp_gate", "mlp_up", "mlp_down", "mlp", "norm", "lm_head", "other",
 ];
-const STATUSES: readonly WeightComparisonStatus[] = ["matched", "vocabResized", "shapeMismatch", "missingInBase", "missingInTarget", "skippedNonFiniteValues", "skippedUnsupportedDtype"];
+const DIFF_STATUSES: readonly WeightDiffComparisonStatus[] = ["matched", "vocabResized", "shapeMismatch", "missingInBase", "missingInTarget", "skippedNonFiniteValues", "skippedUnsupportedDtype"];
+const RADAR_STATUSES: readonly ConflictRadarComparisonStatus[] = ["matched", "vocabResized", "shapeMismatch", "missingInBase", "missingInModelA", "missingInModelB", "missingInBothCandidates", "skippedNonFiniteValues", "skippedUnsupportedDtype"];
+const RADAR_MISSING_SOURCES: readonly Exclude<MissingWeightSource, "target">[] = ["base", "modelA", "modelB"];
 const CLASSIFICATIONS: readonly ConflictClassification[] = ["dormant", "single_sided", "aligned", "orthogonal", "mild_conflict", "high_conflict"];
 const HEX_256 = /^[a-f0-9]{64}$/;
 
@@ -108,9 +112,10 @@ function validateNoise(value: unknown, path: string, errors: ValidationIssue[]):
     add(errors, path, "must be an object");
     return false;
   }
-  keys(value, path, errors, ["tau", "override", "perDtypeDefaults", "description"]);
+  keys(value, path, errors, ["tau", "override", "selectionRule", "perDtypeDefaults", "description"]);
   finite(value.tau, `${path}.tau`, errors, 0);
   if (value.override !== undefined) finite(value.override, `${path}.override`, errors, 0);
+  if (value.selectionRule !== "maxComparedDtypeDefault") add(errors, `${path}.selectionRule`, "must equal maxComparedDtypeDefault");
   if (!record(value.perDtypeDefaults) || Object.keys(value.perDtypeDefaults).length > 32) add(errors, `${path}.perDtypeDefaults`, "must be a record with at most 32 dtype defaults");
   else for (const [dtype, tau] of Object.entries(value.perDtypeDefaults)) {
     string(dtype, `${path}.perDtypeDefaults key`, errors, 1, 32);
@@ -120,6 +125,7 @@ function validateNoise(value: unknown, path: string, errors: ValidationIssue[]):
     for (const [dtype, expected] of [["F32", 1e-6], ["F16", 1e-3], ["BF16", 1e-2]] as const) {
       if (value.perDtypeDefaults[dtype] !== expected) add(errors, `${path}.perDtypeDefaults.${dtype}`, `must equal the documented ${expected} default`);
     }
+    if (value.override === undefined && value.tau !== Math.max(...Object.values(value.perDtypeDefaults).filter((item): item is number => typeof item === "number" && Number.isFinite(item)))) add(errors, `${path}.tau`, "must equal the maximum dtype default when no override is supplied");
   }
   if (value.override !== undefined && typeof value.override === "number" && value.tau !== value.override) add(errors, `${path}.tau`, "must equal the explicit override when one is supplied");
   string(value.description, `${path}.description`, errors, 1, 2000);
@@ -143,7 +149,7 @@ function validateLimits(value: unknown, path: string, errors: ValidationIssue[])
   }
 }
 
-const SUMMARY_FIELDS = ["selectedTensorCount", "matchedTensorCount", "vocabResizedTensorCount", "shapeMismatchTensorCount", "missingInBaseCount", "missingInTargetCount", "skippedNonFiniteValuesCount", "skippedUnsupportedDtypeCount", "matchedElementCount"] as const;
+const SUMMARY_FIELDS = ["selectedTensorCount", "matchedTensorCount", "vocabResizedTensorCount", "shapeMismatchTensorCount", "missingInBaseCount", "missingInTargetCount", "missingInModelACount", "missingInModelBCount", "skippedNonFiniteValuesCount", "skippedUnsupportedDtypeCount", "matchedElementCount"] as const;
 
 function validateSummary(value: unknown, path: string, errors: ValidationIssue[]): value is WeightAnalysisSummary {
   if (!record(value)) {
@@ -201,7 +207,7 @@ function validateTensorDiff(value: unknown, path: string, errors: ValidationIssu
   }
   keys(value, path, errors, ["name", "status", "baseShape", "targetShape", "baseDtype", "targetDtype", "layerIndex", "component", "noiseFloorUsed", "addedRowsBase", "addedRowsTarget", "metrics"]);
   string(value.name, `${path}.name`, errors);
-  const statusOk = enumValue(value.status, STATUSES, `${path}.status`, errors);
+  const statusOk = enumValue(value.status, DIFF_STATUSES, `${path}.status`, errors);
   finite(value.noiseFloorUsed, `${path}.noiseFloorUsed`, errors, 0);
   if (value.baseShape !== undefined) shape(value.baseShape, `${path}.baseShape`, errors);
   if (value.targetShape !== undefined) shape(value.targetShape, `${path}.targetShape`, errors);
@@ -224,9 +230,18 @@ function validateTensorRadar(value: unknown, path: string, errors: ValidationIss
     add(errors, path, "must be an object");
     return false;
   }
-  keys(value, path, errors, ["name", "status", "baseShape", "modelAShape", "modelBShape", "baseDtype", "modelADtype", "modelBDtype", "layerIndex", "component", "noiseFloorUsed", "addedRowsBase", "addedRowsModelA", "addedRowsModelB", "metrics"]);
+  keys(value, path, errors, ["name", "status", "missingSources", "baseShape", "modelAShape", "modelBShape", "baseDtype", "modelADtype", "modelBDtype", "layerIndex", "component", "noiseFloorUsed", "addedRowsBase", "addedRowsModelA", "addedRowsModelB", "metrics"]);
   string(value.name, `${path}.name`, errors);
-  const statusOk = enumValue(value.status, STATUSES, `${path}.status`, errors);
+  const statusOk = enumValue(value.status, RADAR_STATUSES, `${path}.status`, errors);
+  if (!Array.isArray(value.missingSources) || value.missingSources.length > 3) add(errors, `${path}.missingSources`, "must be an array with at most three source names");
+  else {
+    const seen = new Set<string>();
+    value.missingSources.forEach((source, index) => {
+      enumValue(source, RADAR_MISSING_SOURCES, `${path}.missingSources[${index}]`, errors);
+      if (typeof source === "string" && seen.has(source)) add(errors, `${path}.missingSources[${index}]`, "must be unique");
+      if (typeof source === "string") seen.add(source);
+    });
+  }
   finite(value.noiseFloorUsed, `${path}.noiseFloorUsed`, errors, 0);
   for (const field of ["baseShape", "modelAShape", "modelBShape"] as const) if (value[field] !== undefined) shape(value[field], `${path}.${field}`, errors);
   for (const field of ["baseDtype", "modelADtype", "modelBDtype"] as const) if (value[field] !== undefined) string(value[field], `${path}.${field}`, errors, 1, 32);
@@ -237,6 +252,15 @@ function validateTensorRadar(value: unknown, path: string, errors: ValidationIss
   if (statusOk && ["matched", "vocabResized"].includes(String(value.status)) && value.metrics === undefined) add(errors, `${path}.metrics`, "is required for compatible tensors");
   if (statusOk && value.status === "vocabResized" && ["addedRowsBase", "addedRowsModelA", "addedRowsModelB"].some((field) => value[field] === undefined)) add(errors, path, "resized tensors require all three added-row counts");
   if (statusOk && !["matched", "vocabResized"].includes(String(value.status)) && value.metrics !== undefined) add(errors, `${path}.metrics`, "must be omitted when the tensor pair is incompatible or skipped");
+  if (Array.isArray(value.missingSources) && statusOk) {
+    const missing = new Set(value.missingSources.filter((source): source is string => typeof source === "string"));
+    const status = value.status;
+    const expected = missing.has("base") ? "missingInBase" : missing.has("modelA") && missing.has("modelB") ? "missingInBothCandidates" : missing.has("modelA") ? "missingInModelA" : missing.has("modelB") ? "missingInModelB" : undefined;
+    const missingStatus = ["missingInBase", "missingInModelA", "missingInModelB", "missingInBothCandidates"].includes(String(status));
+    if (expected !== undefined && status !== expected) add(errors, `${path}.status`, `must be ${expected} for missingSources`);
+    if (expected === undefined && missingStatus) add(errors, `${path}.missingSources`, "must name at least one missing source for a missing-status tensor");
+    if (expected !== undefined && !missingStatus) add(errors, `${path}.status`, `must use a missing-source status (${expected})`);
+  }
   return true;
 }
 
@@ -352,7 +376,7 @@ function validateHeadSlices(value: unknown, path: string, errors: ValidationIssu
   });
 }
 
-function validateReportSummaryConsistency(summaryValue: unknown, limitsValue: unknown, tensorsValue: unknown, errors: ValidationIssue[]): void {
+function validateReportSummaryConsistency(summaryValue: unknown, limitsValue: unknown, tensorsValue: unknown, errors: ValidationIssue[], kind: "diff" | "radar"): void {
   if (!record(summaryValue) || !record(limitsValue) || !Array.isArray(tensorsValue)) return;
   if (summaryValue.selectedTensorCount !== tensorsValue.length) add(errors, "$.summary.selectedTensorCount", "must equal tensors.length");
   if (limitsValue.selectedTensorCount !== summaryValue.selectedTensorCount) add(errors, "$.limitsApplied.selectedTensorCount", "must equal summary.selectedTensorCount");
@@ -362,13 +386,24 @@ function validateReportSummaryConsistency(summaryValue: unknown, limitsValue: un
     shapeMismatchTensorCount: 0,
     missingInBaseCount: 0,
     missingInTargetCount: 0,
+    missingInModelACount: 0,
+    missingInModelBCount: 0,
     skippedNonFiniteValuesCount: 0,
     skippedUnsupportedDtypeCount: 0,
   };
   for (const item of tensorsValue) {
     if (!record(item)) continue;
-    const key = item.status === "matched" ? "matchedTensorCount" : item.status === "vocabResized" ? "vocabResizedTensorCount" : item.status === "shapeMismatch" ? "shapeMismatchTensorCount" : item.status === "missingInBase" ? "missingInBaseCount" : item.status === "missingInTarget" ? "missingInTargetCount" : item.status === "skippedNonFiniteValues" ? "skippedNonFiniteValuesCount" : item.status === "skippedUnsupportedDtype" ? "skippedUnsupportedDtypeCount" : undefined;
+    const key = item.status === "matched" ? "matchedTensorCount" : item.status === "vocabResized" ? "vocabResizedTensorCount" : item.status === "shapeMismatch" ? "shapeMismatchTensorCount" : item.status === "missingInBase" && kind === "diff" ? "missingInBaseCount" : item.status === "missingInTarget" && kind === "diff" ? "missingInTargetCount" : item.status === "skippedNonFiniteValues" ? "skippedNonFiniteValuesCount" : item.status === "skippedUnsupportedDtype" ? "skippedUnsupportedDtypeCount" : undefined;
     if (key) counted[key] += 1;
+    if (kind === "radar" && Array.isArray(item.missingSources)) {
+      if (item.missingSources.includes("base")) counted.missingInBaseCount += 1;
+      if (item.missingSources.includes("modelA")) counted.missingInModelACount += 1;
+      if (item.missingSources.includes("modelB")) counted.missingInModelBCount += 1;
+    }
+  }
+  if (kind === "diff") {
+    counted.missingInModelACount = 0;
+    counted.missingInModelBCount = 0;
   }
   for (const [key, actual] of Object.entries(counted)) if (summaryValue[key] !== actual) add(errors, `$.summary.${key}`, `must equal tensor status count (${actual})`);
 }
@@ -376,10 +411,21 @@ function validateReportSummaryConsistency(summaryValue: unknown, limitsValue: un
 function validateNoiseFloorConsistency(policyValue: unknown, tensorsValue: unknown, errors: ValidationIssue[]): void {
   if (!record(policyValue) || !Array.isArray(tensorsValue) || typeof policyValue.tau !== "number" || !Number.isFinite(policyValue.tau)) return;
   const override = typeof policyValue.override === "number" ? policyValue.override : undefined;
+  const defaults = record(policyValue.perDtypeDefaults) ? policyValue.perDtypeDefaults : undefined;
   for (const [index, tensor] of tensorsValue.entries()) {
     if (!record(tensor) || typeof tensor.noiseFloorUsed !== "number" || !Number.isFinite(tensor.noiseFloorUsed)) continue;
     if (override !== undefined && tensor.noiseFloorUsed !== override) add(errors, `$.tensors[${index}].noiseFloorUsed`, "must equal noiseFloorPolicy.override when an override is supplied");
     else if (override === undefined && tensor.noiseFloorUsed > policyValue.tau) add(errors, `$.tensors[${index}].noiseFloorUsed`, "must not exceed the report-level maximum tau");
+    if (record(tensor.metrics) && override === undefined && defaults) {
+      const dtypeKeys = ["baseDtype", "targetDtype", "modelADtype", "modelBDtype"];
+      const comparedFloors = dtypeKeys.flatMap((key) => {
+        const dtype = tensor[key];
+        const floor = typeof dtype === "string" ? defaults[dtype] : undefined;
+        return typeof floor === "number" && Number.isFinite(floor) ? [floor] : [];
+      });
+      const expected = comparedFloors.length ? Math.max(...comparedFloors) : policyValue.tau;
+      if (tensor.noiseFloorUsed !== expected) add(errors, `$.tensors[${index}].noiseFloorUsed`, "must equal the maximum default among compared source dtypes");
+    }
   }
 }
 
@@ -392,7 +438,7 @@ export function validateWeightDiffReport(input: unknown): ValidationResult<Weigh
   if (input.headSlices !== undefined) validateHeadSlices(input.headSlices, "$.headSlices", errors, "diff");
   if (!Array.isArray(input.tensors) || input.tensors.length > 100000) add(errors, "$.tensors", "must be an array with at most 100000 entries");
   else input.tensors.forEach((tensor, index) => validateTensorDiff(tensor, `$.tensors[${index}]`, errors));
-  validateReportSummaryConsistency(input.summary, input.limitsApplied, input.tensors, errors);
+  validateReportSummaryConsistency(input.summary, input.limitsApplied, input.tensors, errors, "diff");
   validateNoiseFloorConsistency(input.noiseFloorPolicy, input.tensors, errors);
   return errors.length ? { valid: false, errors } : { valid: true, value: input as unknown as WeightDiffReport, errors };
 }
@@ -406,7 +452,7 @@ export function validateConflictRadarReport(input: unknown): ValidationResult<Co
   if (input.headSlices !== undefined) validateHeadSlices(input.headSlices, "$.headSlices", errors, "radar");
   if (!Array.isArray(input.tensors) || input.tensors.length > 100000) add(errors, "$.tensors", "must be an array with at most 100000 entries");
   else input.tensors.forEach((tensor, index) => validateTensorRadar(tensor, `$.tensors[${index}]`, errors));
-  validateReportSummaryConsistency(input.summary, input.limitsApplied, input.tensors, errors);
+  validateReportSummaryConsistency(input.summary, input.limitsApplied, input.tensors, errors, "radar");
   validateNoiseFloorConsistency(input.noiseFloorPolicy, input.tensors, errors);
   return errors.length ? { valid: false, errors } : { valid: true, value: input as unknown as ConflictRadarReport, errors };
 }

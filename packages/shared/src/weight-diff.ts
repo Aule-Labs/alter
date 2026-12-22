@@ -15,7 +15,7 @@ export type CanonicalWeightComponent =
   | "lm_head"
   | "other";
 
-export type WeightComparisonStatus =
+export type WeightDiffComparisonStatus =
   | "matched"
   | "vocabResized"
   | "shapeMismatch"
@@ -23,6 +23,20 @@ export type WeightComparisonStatus =
   | "missingInTarget"
   | "skippedNonFiniteValues"
   | "skippedUnsupportedDtype";
+
+export type ConflictRadarComparisonStatus =
+  | "matched"
+  | "vocabResized"
+  | "shapeMismatch"
+  | "missingInBase"
+  | "missingInModelA"
+  | "missingInModelB"
+  | "missingInBothCandidates"
+  | "skippedNonFiniteValues"
+  | "skippedUnsupportedDtype";
+
+export type WeightComparisonStatus = WeightDiffComparisonStatus | ConflictRadarComparisonStatus;
+export type MissingWeightSource = "base" | "target" | "modelA" | "modelB";
 
 export interface WeightReportSource {
   kind: "local" | "http";
@@ -38,6 +52,7 @@ export interface WeightNoiseFloorPolicy {
   tau: number;
   /** Explicit caller override, when supplied. */
   override?: number;
+  selectionRule: "maxComparedDtypeDefault";
   perDtypeDefaults: Record<string, number>;
   description: string;
 }
@@ -65,6 +80,8 @@ export interface WeightAnalysisSummary {
   shapeMismatchTensorCount: number;
   missingInBaseCount: number;
   missingInTargetCount: number;
+  missingInModelACount: number;
+  missingInModelBCount: number;
   skippedNonFiniteValuesCount: number;
   skippedUnsupportedDtypeCount: number;
   matchedElementCount: number;
@@ -103,7 +120,7 @@ export interface ConflictRadarMetrics {
 
 export interface WeightDiffTensorReport {
   name: string;
-  status: WeightComparisonStatus;
+  status: WeightDiffComparisonStatus;
   baseShape?: number[];
   targetShape?: number[];
   baseDtype?: string;
@@ -118,7 +135,8 @@ export interface WeightDiffTensorReport {
 
 export interface ConflictRadarTensorReport {
   name: string;
-  status: WeightComparisonStatus;
+  status: ConflictRadarComparisonStatus;
+  missingSources: Array<Exclude<MissingWeightSource, "target">>;
   baseShape?: number[];
   modelAShape?: number[];
   modelBShape?: number[];
