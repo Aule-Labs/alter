@@ -4,7 +4,7 @@
 
 A family adapter maps a local Transformers model implementation onto Alter's versioned, family-neutral `ModelSpec` and canonical hook vocabulary. It separates architecture-specific module paths from the labels used by analysis tools.
 
-The implementation and deterministic fixture suite are currently under review in [Alter PR #9](https://github.com/Aule-Labs/alter/pull/9). Its latest CI failure is being corrected. Treat fixture parity as **pending CI** until the current PR head passes its required native checks. The fixtures are small, synthetic reference models; they are not pretrained checkpoints. This adapter layer does not enable native experiment metrics or interventions for Llama, Mistral, Qwen2, or GPT-NeoX/Pythia.
+The implementation and deterministic fixture suite are under review in [Alter PR #9](https://github.com/Aule-Labs/alter/pull/9), head `f3ca00f`. Its required JavaScript and native CI checks pass; the native suite reports 171 passed and 1 skipped. This evidence covers the deterministic synthetic fixture loader and hook comparisons only. The fixtures are not pretrained checkpoints, and this adapter layer does not enable native experiment metrics or interventions for Llama, Mistral, Qwen2, or GPT-NeoX/Pythia.
 
 ## Contract
 
@@ -21,18 +21,18 @@ The verifier is bounded to batch size 1 and at most 128 input tokens. Hook captu
 
 `packages/shared/src/model-spec.ts` is the shared schema source. The native mirror is `packages/engine/src/alter_engine/model_spec.py`. Schema version `1.0` defines these ten names:
 
-| Hook | Scope and capture point | Shape |
-| --- | --- | --- |
-| `embed` | Model: after token and position embeddings are combined | `[batch, sequence, hidden_size]` |
-| `resid_pre` | Layer: residual stream entering the layer, before attention | `[batch, sequence, hidden_size]` |
-| `attn_in` | Layer: after attention input normalization, before Q/K/V projections | `[batch, sequence, hidden_size]` |
-| `attn_out` | Layer: attention aggregation and output projection, before residual addition | `[batch, sequence, hidden_size]` |
-| `attn_pattern` | Layer: normalized attention probabilities, before value aggregation | `[batch, attention_heads, query_sequence, key_sequence]` |
-| `mlp_in` | Layer: after MLP input normalization, before its input projection | `[batch, sequence, hidden_size]` |
-| `mlp_out` | Layer: MLP output projection, before residual addition | `[batch, sequence, hidden_size]` |
-| `resid_post` | Layer: residual stream after the layer's residual additions | `[batch, sequence, hidden_size]` |
-| `ln_final` | Model: after final normalization, before output projection | `[batch, sequence, hidden_size]` |
-| `logits` | Model: after the output projection | `[batch, sequence, vocab_size]` |
+| Hook | Scope | Stage | Shape | Description |
+| --- | --- | --- | --- | --- |
+| `embed` | Model | at the input to the first transformer layer; positional information may be combined with the token embedding or encoded in attention | `[batch, sequence, hidden_size]` | Embedding stream entering the first transformer layer. |
+| `resid_pre` | Layer | at the start of a transformer layer, before its attention branch | `[batch, sequence, hidden_size]` | Residual stream entering a layer. |
+| `attn_in` | Layer | after the layer's attention input normalization and before Q/K/V projections | `[batch, sequence, hidden_size]` | Normalized input to the attention projections. |
+| `attn_out` | Layer | after attention aggregation and output projection, before residual addition | `[batch, sequence, hidden_size]` | Attention branch output in residual-stream width. |
+| `attn_pattern` | Layer | after attention scores are normalized, before value aggregation | `[batch, attention_heads, query_sequence, key_sequence]` | Per-head attention probabilities. |
+| `mlp_in` | Layer | after the layer's MLP input normalization and before its input projection | `[batch, sequence, hidden_size]` | Normalized input to the MLP branch. |
+| `mlp_out` | Layer | after the MLP output projection, before residual addition | `[batch, sequence, hidden_size]` | MLP branch output in residual-stream width. |
+| `resid_post` | Layer | after all residual additions in a transformer layer | `[batch, sequence, hidden_size]` | Residual stream leaving a layer. |
+| `ln_final` | Model | after the final normalization and before the output projection | `[batch, sequence, hidden_size]` | Final normalized hidden state. |
+| `logits` | Model | after the output projection | `[batch, sequence, vocab_size]` | Unnormalized vocabulary scores. |
 
 Layer captures use keys such as `attn_out:0`; model-level captures use the bare hook name. Each family supplies its own explicit path table. GPT-2 uses `transformer.h.{layer}` and its fused attention module; Llama-style modules use `model.layers.{layer}`; GPT-NeoX uses `gpt_neox.layers.{layer}`. The binding table is not an intervention API.
 
