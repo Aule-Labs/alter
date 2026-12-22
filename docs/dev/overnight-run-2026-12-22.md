@@ -32,7 +32,7 @@ There are no website changes in these branches, so there is no applicable previe
 
 ## 6. Blockers and deferred work
 
-The current mainline runtime-limit contract omits `maxShards` and `maxTensors`. The relevant reader/constants overlap PR #9/#11-owned files, so the CLI branch was left untouched. Do not hard-code substitute limits. Add these caps through the versioned contract after the #11 dependency lands, then implement and test `alter inspect`. Figure provenance remains deferred. Research 001 does not expose prompt-level outcomes, so the new helpers do not manufacture them or claim a corrected Head 10 result. The already deployed Landing and `llms.txt` still need the visible Head 10 “selected from 12 candidates” qualifier; that site copy was outside this no-site-change run.
+The current mainline runtime-limit contract omits `maxShards` and `maxTensors`. The uncommitted PR #11 follow-up is an 18-file local diff in `/tmp/alter-model-ir`; it covers tied-weight aliases, family KV-head defaults, and source-specific caps, but does not add the shared count-cap contract. Current shard/tensor ceilings differ by parser: browser 64/100k and native 128/50k. The Tier 0 CLI must stay blocked until these limits are versioned and reconciled; do not guess values. One estimate-confidence assumption also needs review: returning exact weight confidence after skipping a named tied output is valid only if the eventual loader honors `tie_word_embeddings`. Figure provenance remains deferred. Research 001 does not expose prompt-level outcomes, so the new helpers do not manufacture them or claim a corrected Head 10 result. The already deployed Landing and `llms.txt` still need the visible Head 10 “selected from 12 candidates” qualifier; that site copy was outside this no-site-change run.
 
 No unified test-count file or regenerated Full Summary PDF was produced: the A and C evidence belongs to separate unmerged commits, and no integrated commit exists to support a single consolidated count. Keep the counts above tied to their exact commits; regenerate the shared count file and PDF after integration.
 
@@ -43,7 +43,7 @@ Statistics require caller-supplied independent groups or aligned permutation blo
 ## 8. Morning checklist
 
 1. Refresh `limitcheck` from a live provider payload and honor the tightest window before long work.
-2. Review and preserve the uncommitted PR #11 follow-up in `/tmp/alter-model-ir`; run the complete permitted matrix on its exact head, then push and wait for its full CI before calling it passing.
+2. Review and preserve the uncommitted 18-file PR #11 follow-up in `/tmp/alter-model-ir`; resolve the tied-weight confidence assumption and shared count-cap contract, then run the complete permitted matrix on its exact head, push, and wait for full CI.
 3. After #11 is updated and merged, rebase PR #9 onto that exact head, rerun the required matrix and CI, then merge in dependency order.
 4. Add `maxShards` and `maxTensors` to the versioned contract after #11 lands; only then resume the Tier 0 CLI work.
 5. After the no-inference restriction lifts, rebase these isolated feature branches onto their dependencies, open draft PRs, and wait for exact-head CI before considering merge.
