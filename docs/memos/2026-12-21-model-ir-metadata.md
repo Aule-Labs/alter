@@ -139,8 +139,12 @@ The implementation was rebased on `origin/main` and checked at local commit
   was not part of CI and reported 24 existing Python files would be
   reformatted; two were already formatted. No bulk reformat was applied.
 
-The GitHub CI run for the pushed PR head is pending. This work is not merged
-or deployed. No pretrained Llama, Mistral, Qwen, or Pythia inference is claimed.
+GitHub CI run [51123654718](https://github.com/Aule-Labs/alter/actions/runs/51123654718)
+passed on pushed source head `c66060f75445ebce8c4b032e5fa81eae57bc13ab`:
+the JavaScript job passed lint, build, npm tests, and the CLI package dry-run;
+the native job passed the native dependency install, Ruff check, and pytest.
+This work is not merged or deployed. No pretrained Llama, Mistral, Qwen, or
+Pythia inference is claimed.
 
 ## Canonical embedding boundary correction
 
