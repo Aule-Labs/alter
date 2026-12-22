@@ -127,6 +127,21 @@ def test_writer_hashes_a_results_file_when_selected(tmp_path: Path) -> None:
     )
 
 
+def test_writer_rejects_result_file_outside_receipt_directory(tmp_path: Path) -> None:
+    kwargs = _write_kwargs(tmp_path)
+    kwargs.pop("result_values")
+    result_file = tmp_path / "result.json"
+    result_file.write_text('{"synthetic":true}\n', encoding="utf-8")
+    kwargs["result_file"] = result_file
+    receipt_directory = tmp_path / "receipts"
+    receipt_directory.mkdir()
+    destination = receipt_directory / "receipt.json"
+
+    with pytest.raises(RunReceiptError, match="must be co-located with its receipt"):
+        write_run_receipt(destination, **kwargs)
+    assert not destination.exists()
+
+
 def test_writer_refuses_unavailable_required_hash_without_creating_receipt(
     tmp_path: Path,
 ) -> None:
@@ -183,6 +198,29 @@ def test_validator_rejects_a_prompt_hash_that_does_not_match_its_text(
         validate_run_receipt(receipt)
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        ".",
+        "..",
+        "../private/model",
+        "models/model",
+        r"C:private\model",
+        r"C:\private\model",
+    ],
+)
+def test_validator_rejects_relative_posix_and_windows_model_sources(
+    source: str, tmp_path: Path
+) -> None:
+    destination = tmp_path / "receipt.json"
+    write_run_receipt(destination, **_write_kwargs(tmp_path))
+    receipt = json.loads(destination.read_text(encoding="utf-8"))
+    receipt["model"]["source"] = source
+
+    with pytest.raises(RunReceiptError):
+        validate_run_receipt(receipt)
+
+
 def test_validator_rejects_an_absolute_local_model_source(tmp_path: Path) -> None:
     destination = tmp_path / "receipt.json"
     write_run_receipt(destination, **_write_kwargs(tmp_path))
@@ -192,6 +230,40 @@ def test_validator_rejects_an_absolute_local_model_source(tmp_path: Path) -> Non
     with pytest.raises(
         RunReceiptError, match="must not expose a local filesystem path"
     ):
+        validate_run_receipt(receipt)
+
+
+@pytest.mark.parametrize(
+    "source", ["alter-model-v1", "hf://org/model@revision", "urn:alter:model-id"]
+)
+def test_validator_accepts_opaque_and_uri_model_sources(
+    source: str, tmp_path: Path
+) -> None:
+    destination = tmp_path / "receipt.json"
+    write_run_receipt(destination, **_write_kwargs(tmp_path))
+    receipt = json.loads(destination.read_text(encoding="utf-8"))
+    receipt["model"]["source"] = source
+
+    validate_run_receipt(receipt)
+
+
+def test_validator_requires_utc_timestamp_suffix(tmp_path: Path) -> None:
+    destination = tmp_path / "receipt.json"
+    write_run_receipt(destination, **_write_kwargs(tmp_path))
+    receipt = json.loads(destination.read_text(encoding="utf-8"))
+    receipt["created_utc"] = "2026-12-22T07:00:00+01:00"
+
+    with pytest.raises(RunReceiptError, match=r"must end in Z or \+00:00"):
+        validate_run_receipt(receipt)
+
+
+def test_validator_rejects_token_counts_not_aligned_to_prompts(tmp_path: Path) -> None:
+    destination = tmp_path / "receipt.json"
+    write_run_receipt(destination, **_write_kwargs(tmp_path))
+    receipt = json.loads(destination.read_text(encoding="utf-8"))
+    receipt["tokenizer"]["token_counts_per_prompt"] = []
+
+    with pytest.raises(RunReceiptError, match="one count per prompt"):
         validate_run_receipt(receipt)
 
 

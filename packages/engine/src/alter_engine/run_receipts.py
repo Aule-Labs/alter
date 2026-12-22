@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path, PureWindowsPath
 from typing import Any
+from urllib.parse import urlsplit
 
 SCHEMA_VERSION = "1.0"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -92,12 +93,26 @@ def _safe_file_label(value: Any, path: str) -> str:
 
 def _source_label(value: Any, path: str) -> str:
     source = _string(value, path)
-    if (
-        Path(source).is_absolute()
-        or PureWindowsPath(source).is_absolute()
-        or source.lower().startswith("file:")
-    ):
+    if any(character.isspace() for character in source):
+        _invalid(path, "source labels and URIs must not contain whitespace")
+    if Path(source).is_absolute() or PureWindowsPath(source).is_absolute():
         _invalid(path, "must not expose a local filesystem path")
+    if source.lower().startswith("file:") or re.match(r"^[a-zA-Z]:", source):
+        _invalid(path, "must not expose a local filesystem path")
+    try:
+        parsed = urlsplit(source)
+    except ValueError:
+        _invalid(path, "URI source is malformed")
+    if parsed.scheme:
+        if any(character.isspace() for character in source):
+            _invalid(path, "URI sources must not contain whitespace")
+        if not parsed.path and not parsed.netloc:
+            _invalid(path, "URI source must identify a resource")
+        if source[len(parsed.scheme) + 1 :].startswith("//") and not parsed.netloc:
+            _invalid(path, "URI authority must not be empty")
+        return source
+    if source in {".", ".."} or "/" in source or "\\" in source:
+        _invalid(path, "relative filesystem paths are not valid source labels")
     return source
 
 
@@ -124,6 +139,8 @@ def _json_value(value: Any, path: str) -> None:
 
 def _utc_datetime(value: Any, path: str) -> datetime:
     text = _string(value, path)
+    if not text.endswith(("Z", "+00:00")):
+        _invalid(path, "must end in Z or +00:00")
     try:
         parsed = datetime.fromisoformat(
             text[:-1] + "+00:00" if text.endswith("Z") else text
@@ -481,6 +498,21 @@ def write_run_receipt(
     The function refuses to write when any required source cannot be hashed.
     Existing destination files are never overwritten.
     """
+    if result_file is not None:
+        result_path = Path(result_file)
+        try:
+            destination_parent = Path(path).parent.resolve()
+            result_parent = result_path.parent.resolve()
+            resolved_result = result_path.resolve()
+        except (OSError, RuntimeError) as exc:
+            raise RunReceiptError(
+                "Result file location could not be resolved safely."
+            ) from exc
+        if (
+            result_parent != destination_parent
+            or resolved_result.parent != destination_parent
+        ):
+            raise RunReceiptError("A result file must be co-located with its receipt.")
     receipt = _build_run_receipt(
         alter_commit=alter_commit,
         created_utc=created_utc,

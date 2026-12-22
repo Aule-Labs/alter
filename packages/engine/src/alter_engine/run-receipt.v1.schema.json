@@ -24,13 +24,31 @@
   "properties": {
     "schema_version": { "const": "1.0" },
     "alter_commit": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" },
-    "created_utc": { "type": "string", "format": "date-time" },
+    "created_utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "(?:Z|\\+00:00)$"
+    },
     "model": {
       "type": "object",
       "additionalProperties": false,
       "required": ["source", "file_sha256", "config_sha256", "family_id"],
       "properties": {
-        "source": { "type": "string", "minLength": 1 },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "allOf": [
+            { "not": { "pattern": "^(?:[A-Za-z]:|[fF][iI][lL][eE]:)" } },
+            { "not": { "pattern": "^\\.{1,2}$" } },
+            {
+              "anyOf": [
+                { "pattern": "^[^:/\\\\\\s]+$" },
+                { "pattern": "^[A-Za-z][A-Za-z0-9+.-]*://[^/\\\\\\s][^\\\\\\s]*$" },
+                { "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:(?!//)[^\\\\\\s]+$" }
+              ]
+            }
+          ]
+        },
         "file_sha256": {
           "type": "object",
           "minProperties": 1,
@@ -109,7 +127,12 @@
           "additionalProperties": false,
           "required": ["name", "sha256"],
           "properties": {
-            "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^/\\\\]+$" },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?!\\.{1,2}$)[^/\\\\]+$",
+              "description": "Result file basename, co-located with the receipt."
+            },
             "sha256": { "$ref": "#/$defs/sha256" }
           }
         }

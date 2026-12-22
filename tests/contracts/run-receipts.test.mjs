@@ -33,6 +33,38 @@ test("run receipt schema rejects unknown versions, missing fields, and untagged 
   assert.equal(validate(untaggedDevice), false);
 });
 
+test("run receipt schema rejects path-like model sources and accepts opaque labels and URIs", () => {
+  for (const source of [
+    ".",
+    "..",
+    "../private/model",
+    "models/model",
+    "C:private\\model",
+    "C:\\private\\model",
+    "file:///private/model",
+  ]) {
+    const invalidSource = structuredClone(fixture);
+    invalidSource.model.source = source;
+    assert.equal(validate(invalidSource), false, source);
+  }
+
+  for (const source of ["alter-model-v1", "hf://org/model@revision", "urn:alter:model-id"]) {
+    const validSource = structuredClone(fixture);
+    validSource.model.source = source;
+    assert.equal(validate(validSource), true, JSON.stringify(validate.errors));
+  }
+});
+
+test("run receipt schema requires a UTC timestamp suffix", () => {
+  const nonUtcOffset = structuredClone(fixture);
+  nonUtcOffset.created_utc = "2026-12-22T07:00:00+01:00";
+  assert.equal(validate(nonUtcOffset), false);
+
+  const utcOffset = structuredClone(fixture);
+  utcOffset.created_utc = "2026-12-22T07:00:00+00:00";
+  assert.equal(validate(utcOffset), true, JSON.stringify(validate.errors));
+});
+
 test("run receipt results accept either values or a hashed file, but not both", () => {
   const fileResult = structuredClone(fixture);
   fileResult.results = {
