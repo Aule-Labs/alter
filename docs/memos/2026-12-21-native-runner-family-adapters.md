@@ -33,11 +33,11 @@
 
 - `/tmp/alter-py-env/bin/python -m pytest -q tests/native/test_runner.py tests/native/test_family_adapters.py`
   — **32 passed**.
-- `/tmp/alter-py-env/bin/python -m pytest -q tests/native` — **160 passed**.
+- `/tmp/alter-py-env/bin/python -m pytest -q tests/native` — **161 passed**.
 - `/tmp/alter-py-env/bin/ruff check packages/engine tests/native` — passed.
 - `npm run lint` — passed.
 - `npm run build` — passed; TypeScript and Vite emitted no warnings.
-- `PATH=/tmp/alter-py-env/bin:$PATH npm test` — **101 passed** across shared,
+- `PATH=/tmp/alter-py-env/bin:$PATH npm test` — **102 passed** across shared,
   research, CLI, browser, web guide, and MCP suites.
 - `git diff --check` — passed.
 - Regression coverage includes shared-limit values, runner deadline clamping,
@@ -47,7 +47,9 @@
 - Previous GitHub Actions run `50940357246` ran 119 passed, 1 skipped, and 7
   failed because it compared the full Torch wheel string `2.16.0+cu132` with
   manifest release `2.16.0`. The fixture now records the release-version
-  policy and asserts the normalized value. Updated CI has not yet run.
+  policy and asserts the normalized value. Run `50944324575` was in progress
+  on head `ea1367d` before the final metadata deadline follow-up; pushing the
+  current head will trigger CI for the exact final tree.
 - The first local `npm test` used the system Python 3.9 and failed the CLI and
   MCP subprocess checks. Re-running with the verified Python 3.12 environment
   first on `PATH` passed all 101 JavaScript/workspace tests.
@@ -63,10 +65,10 @@ does not account for every allocator or transient copy; it is a conservative
 pre-allocation gate, not a runtime guarantee.
 
 The branch contains metadata PR #11's contract commit as local cherry-pick
-`9fa29e8` and its reader-limit hardening (`afff48a5` applied as `0796549`). PR
-#9 remains based on `main` so its CI workflow runs. The coordinator should
-merge #11 first or account for the shared dependency commits when reviewing
-the final tree diff.
+`9fa29e8`, reader-limit hardening (`afff48a5` applied as `0796549`), and final
+metadata deadline checks (`bd10bb3` applied as `4ce8c11`). PR #9 remains based
+on `main` so its CI workflow runs. The coordinator should merge #11 first or
+account for the shared dependency commits when reviewing the final tree diff.
 
 ## Next action
 
