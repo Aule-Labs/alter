@@ -605,7 +605,7 @@ function WeightReportResult({ report, filters }: {
       <div className="weight-report-provenance">
         <div><strong>Base</strong><span>{primarySource.location}</span><small>{primarySource.kind} · {primarySource.shardCount} shard{primarySource.shardCount === 1 ? "" : "s"}</small></div>
         {otherSources.map((source, index) => <div key={`${source.location}-${index}`}><strong>{isConflictReport(report) ? `Model ${index === 0 ? "A" : "B"}` : "Target"}</strong><span>{source.location}</span><small>{source.kind} · {source.shardCount} shard{source.shardCount === 1 ? "" : "s"}</small></div>)}
-        <div><strong>Read</strong><span>{formatBytes(report.limitsApplied.bytesRead)} actual bytes</span><small>Peak decoded chunk {formatBytes(report.limitsApplied.peakDecodedBytes)} · cap {formatBytes(report.limitsApplied.maxDecodedBytes)}</small></div>
+        <div><strong>Read</strong><span>{formatBytes(report.limitsApplied.bytesRead)} actual bytes</span><small>Accounted decoded chunk estimate {formatBytes(report.limitsApplied.peakDecodedBytes)} · configured chunk cap {formatBytes(report.limitsApplied.maxDecodedBytes)}. Neither value measures total browser process memory.</small></div>
       </div>
       <div className="weight-report-summary">
         <span>{FORMATTER.format(report.summary.matchedTensorCount)} matched</span>
