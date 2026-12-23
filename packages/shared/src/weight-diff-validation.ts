@@ -132,7 +132,7 @@ function validateNoise(value: unknown, path: string, errors: ValidationIssue[]):
   return true;
 }
 
-const LIMIT_FIELDS = ["bytesRead", "peakDecodedBytes", "selectedTensorCount", "maxHeaderBytes", "maxCombinedHeaderBytes", "maxTensorBytes", "maxRemoteBytes", "maxDecodedBytes", "maxShards", "maxTensors", "maxOperationMs"] as const;
+const LIMIT_FIELDS = ["bytesRead", "peakDecodedBytes", "selectedTensorCount", "maxHeaderBytes", "maxCombinedHeaderBytes", "maxTensorBytes", "maxRemoteBytes", "maxDecodedBytes", "maxShards", "maxTensors", "maxOperationMs", "maxHeadSlices"] as const;
 
 function validateLimits(value: unknown, path: string, errors: ValidationIssue[]): void {
   if (!record(value)) {
@@ -144,6 +144,7 @@ function validateLimits(value: unknown, path: string, errors: ValidationIssue[])
     if (field === "maxShards") integer(value[field], `${path}.${field}`, errors, 1, 128);
     else if (field === "maxTensors") integer(value[field], `${path}.${field}`, errors, 1, 100000);
     else if (field === "maxOperationMs") integer(value[field], `${path}.${field}`, errors, 1);
+    else if (field === "maxHeadSlices") integer(value[field], `${path}.${field}`, errors, 25000, 25000);
     else if (field === "selectedTensorCount") integer(value[field], `${path}.${field}`, errors, 0, 100000);
     else integer(value[field], `${path}.${field}`, errors);
   }
@@ -356,8 +357,8 @@ function validateRollups(value: unknown, path: string, errors: ValidationIssue[]
 }
 
 function validateHeadSlices(value: unknown, path: string, errors: ValidationIssue[], kind: "diff" | "radar"): void {
-  if (!Array.isArray(value) || value.length > 65536) {
-    add(errors, path, "must be an array with at most 65536 entries");
+  if (!Array.isArray(value) || value.length > 25000) {
+    add(errors, path, "must be an array with at most 25000 entries");
     return;
   }
   value.forEach((slice, index) => {

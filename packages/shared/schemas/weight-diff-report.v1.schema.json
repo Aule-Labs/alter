@@ -78,7 +78,7 @@
     },
     "headSlices": {
       "type": "array",
-      "maxItems": 65536,
+      "maxItems": 25000,
       "items": {
         "$ref": "#/$defs/headSlice"
       }
@@ -236,7 +236,8 @@
         "maxDecodedBytes",
         "maxShards",
         "maxTensors",
-        "maxOperationMs"
+        "maxOperationMs",
+        "maxHeadSlices"
       ],
       "properties": {
         "bytesRead": {
@@ -285,6 +286,9 @@
         "maxOperationMs": {
           "type": "integer",
           "minimum": 1
+        },
+        "maxHeadSlices": {
+          "const": 25000
         }
       }
     },

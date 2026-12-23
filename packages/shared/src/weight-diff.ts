@@ -71,6 +71,8 @@ export interface WeightAnalysisLimitsApplied {
   maxShards: number;
   maxTensors: number;
   maxOperationMs: number;
+  /** Fixed upper bound for total head-slice rows in a report. */
+  maxHeadSlices: 25000;
 }
 
 export interface WeightAnalysisSummary {
