@@ -1,9 +1,12 @@
 # Weight Diff and Conflict Radar implementation report
 
-**Snapshot:** 2026-12-23 UTC  
-**Branch:** `feat/weight-diff-radar`  
-**Code/test commit:** `927526ccfcfd65dd5346052605712e6009b516ba`  
-**Release state at local verification:** not yet pushed; no PR, merge, or deployment.
+**Snapshot:** 2026-12-23 UTC
+**Branch:** `feat/weight-diff-radar`
+**Code/test commit:** `927526ccfcfd65dd5346052605712e6009b516ba`
+**Source PR:** [#24](https://github.com/Aule-Labs/alter/pull/24), merged at
+`ed48ea0dff04bb063391a2330c310488a7dd3417`.
+**Site PR:** [#9](https://github.com/TaxCollector23/ranganbalaji/pull/9), merged at
+`9a032b028a0d58c3294c58cc3335447aa0cfb383`.
 
 ## What changed
 
@@ -46,7 +49,11 @@ The single canonical local matrix and exact commands are in
 [`test-counts.md`](test-counts.md). It ran on the same source and test contents
 as code/test SHA `927526c`; the one-line root test registration was present in
 the matrix working tree and committed afterward without additional code or
-test edits. The results are local, not pushed-head CI.
+test edits. The pushed PR head `a55d68e` passed both source CI jobs on GitHub
+Actions run `51463193697`. The first JavaScript run failed because the CI job
+had not installed the native engine's declared `regex` dependency. The PR
+added Python 3.12 setup and an editable install of the engine's core
+dependencies; its corrected exact-head rerun passed.
 
 - JavaScript tests: **167/167 passed** (root contracts/research 43, CLI 5,
   WebGPU 97, web guide 3, MCP 19).
@@ -66,18 +73,26 @@ test edits. The results are local, not pushed-head CI.
 - Four after screenshots were visually reviewed: Landing and Workbench at
   1280 px and 375 px. Files are under
   `/Users/rangan/AIOS/alter/screenshots/weight-diff-after/`.
+- The static-site PR's two Vercel project checks passed. Production returned
+  HTTP 200 for Landing, Workbench, `llms.txt`, `robots.txt`, `sitemap.xml`,
+  and the Dense format guide. GPTBot, OAI-SearchBot, and ChatGPT-User each
+  received HTTP 200 for the Landing and `llms.txt`; the root robots policy
+  explicitly allows those agents and all user agents.
+- Production Playwright/axe passed the same 12 route-width cases. A separate
+  production Workbench smoke confirmed the Diff, Radar, and JSON-report
+  controls, ran the bundled synthetic Radar fixture, and observed two tensor
+  report rows with no page errors.
 
-## Limits and remaining release evidence
+## Limits and release evidence
 
-The browser matrix used `ALTER_SKIP_RUNTIME_PROBE=1`; runtime device probing,
-dark mode, remote-source behavior in a live host, physical GPU parity and
-performance, and model inference were not established. No pretrained model
-was downloaded or run. The bundled comparison fixture is synthetic.
-
-The exact pushed-head GitHub CI result, merge, rebuilt static bundle, site PR,
-production routes, crawler responses, and production Playwright/axe checks
-remain release gates. Do not mark this feature deployed until those checks
-are recorded against their actual commits.
+No model was downloaded or run. The bundled comparison fixture is synthetic.
+The browser matrix used `ALTER_SKIP_RUNTIME_PROBE=1`; device probing, dark
+mode, live remote-source behavior, physical GPU parity/performance, and
+pretrained inference were not established. The full Ruff format tree has
+pre-existing differences documented in `test-counts.md`. Vercel preview access
+was protected and was not counted as route evidence. Exact source and site
+merges, production routes, crawler responses, and production browser evidence
+are recorded above and in [`run-report.md`](run-report.md).
 
 ## Safety decisions
 

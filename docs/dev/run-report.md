@@ -1,6 +1,82 @@
 # Alter integrated release report
 
-Date: 2026-12-22 UTC
+Latest update: 2026-12-23 UTC. The earlier 2026-12-22 release remains below.
+
+## Weight Diff and Conflict Radar release — 2026-12-23
+
+### Source
+
+Alter PR [#24](https://github.com/Aule-Labs/alter/pull/24) merged as
+`ed48ea0dff04bb063391a2330c310488a7dd3417` from exact head
+`a55d68ee51559383230a37d2ceeb3e92be1ccdbe`. GitHub Actions run
+`51463193697` passed **Build and test JavaScript packages** and **Test native
+engine**. Its first JavaScript run failed because the job's system Python
+lacked the required `regex` dependency. The source PR now installs Python
+3.12 and `packages/engine` core dependencies before `npm test`; the corrected
+exact-head run passed.
+
+The final local matrix is in the single canonical source
+[`test-counts.md`](test-counts.md): JavaScript 167/167, native pytest 279/279,
+build/lint/Ruff checks, wheel build, package dry run, local Playwright/axe,
+screenshots, and exact commands. No model was downloaded or run. The native
+256 MiB figure accounts decoded numeric chunks, not total process memory.
+Unverified hardware and inference boundaries remain explicit.
+
+### Static site
+
+TaxCollector23/ranganbalaji PR [#9](https://github.com/TaxCollector23/ranganbalaji/pull/9)
+merged as `9a032b028a0d58c3294c58cc3335447aa0cfb383` from exact head
+`8fa383828fae4653a3fde61fbdcf5ad350c275f6`. Both Vercel project checks
+passed. The release publishes the merged Workbench, generated LLM guide, and
+the Landing's 2× product screenshot assets. Root `robots.txt` and
+`sitemap.xml` were unchanged.
+
+Production HTTP checks returned 200 for `/`, `/robots.txt`, `/sitemap.xml`,
+`/alter-ai/`, `/alter-ai/workbench`, `/alter-ai/llms.txt`, and
+`/alter-ai/dense-safetensors-v1.md`. GPTBot, OAI-SearchBot, and ChatGPT-User
+received 200 for `robots.txt`, the Landing, and `llms.txt`. The robots file
+explicitly allows each named crawler and `*`, with the sitemap URL at
+`https://www.rangan.xyz/sitemap.xml`.
+
+The locally served static copy passed with:
+
+```sh
+env ALTER_SKIP_RUNTIME_PROBE=1 \
+  ALTER_SITE_BASE_URL=http://127.0.0.1:4175/alter-ai \
+  ALTER_WORKBENCH_URL=http://127.0.0.1:4175/alter-ai/workbench \
+  npm run test:browser -w @alter/web
+```
+
+Production passed with:
+
+```sh
+env ALTER_SKIP_RUNTIME_PROBE=1 \
+  ALTER_SITE_BASE_URL=https://www.rangan.xyz/alter-ai \
+  ALTER_WORKBENCH_URL=https://www.rangan.xyz/alter-ai/workbench \
+  npm run test:browser -w @alter/web
+```
+
+The 12 Landing/Workbench viewport cases passed at 320, 375, 768, 1024, 1280,
+and 1920 px with axe WCAG 2.0/2.1 A/AA. The suite also loaded the existing
+synthetic Dense fixture at 375 px and checked its bounded tensor-table scroll.
+An additional production Workbench smoke verified the 2-way Diff, 3-way
+Radar, and JSON-report controls, then ran the bundled synthetic Radar fixture;
+the report rendered two tensor rows with the no-inference boundary visible and
+no page errors. This fixture was synthetic and did not load a pretrained model.
+
+Vercel's preview deployment was protected; preview login pages were not
+counted as route evidence. Root site `CI=1 npm run lint` remains an unconfigured
+deprecated `next lint` command. Landing `oxlint` exits 0 but warns on minified
+checked-in assets. Root `npm ci` reported 16 advisories, including two
+critical; `npm audit --omit=dev` listed 15 in that dependency tree. The
+configured Vercel static pipeline installs only `web/landing`; dependency
+remediation is a separate site maintenance task.
+
+### Delivery boundaries
+
+The static release does not publish npm packages or deploy Render MCP. No
+pretrained non-GPT-2 inference, physical GPU parity/performance, runtime device
+probe, or dark-mode behavior was established.
 
 ## Source release
 

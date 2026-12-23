@@ -1,7 +1,7 @@
 # ADR-0003: Stream weight comparisons as a separate analysis path
 
-- Status: Proposed pending integrated verification
-- Date: 2026-12-22
+- Status: Accepted
+- Date: 2026-12-23
 
 ## Context
 
@@ -60,7 +60,9 @@ report size explicit.
 
 ## Evidence
 
-Implementation and integration evidence will be recorded in
-[`docs/dev/weight-diff-radar-report.md`](../dev/weight-diff-radar-report.md)
-and the canonical test-count source after exact-head verification. Until then,
-the decision remains proposed.
+Implementation, exact-head CI, and production evidence are recorded in
+[`docs/dev/weight-diff-radar-report.md`](../dev/weight-diff-radar-report.md),
+[`docs/dev/test-counts.md`](../dev/test-counts.md), and
+[`docs/dev/run-report.md`](../dev/run-report.md). Source PR #24 passed both
+required jobs before merge. Site PR #9 passed both Vercel project checks, and
+the deployed routes and browser interaction were checked in production.
