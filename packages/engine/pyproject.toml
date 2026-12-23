@@ -19,7 +19,7 @@ native = [
   "safetensors>=0.4",
   "psutil>=5.9.8,<8",
 ]
-test = ["pytest>=8", "ruff>=0.14.7"]
+test = ["pytest>=8", "ruff>=0.14.7", "jsonschema>=4.23,<5"]
 
 [project.scripts]
 alter-engine = "alter_engine.cli:main"
