@@ -14,6 +14,7 @@ import {
 } from "../dense-safetensors.js";
 import { executeInspectedDenseModel } from "./dense-execution.js";
 import { validateBrowserWorkerRequest, type BrowserWorkerRequest, type BrowserWorkerResponse } from "./protocol.js";
+import { runBrowserConflictRadar, runBrowserWeightDiff } from "../weight-diff-browser.js";
 
 function estimateReportMemory(report: ModelReport, tensors: ModelTensorStorage[]): { estimate: MemoryEstimate | null; warning?: string } {
   const contextLength = Math.min(report.spec.maxPositionEmbeddings ?? conservativeBrowserProfile.maxContextTokens, conservativeBrowserProfile.maxContextTokens);
@@ -462,6 +463,24 @@ export function installBrowserAnalysisWorker(
               },
             );
             return { id: request.id, type: "RESULT", ...execution };
+          });
+          return;
+        }
+        case "RUN_WEIGHT_DIFF": {
+          await runExclusive(request.id, async (signal) => {
+            const report = await runBrowserWeightDiff(request.base, request.target, request.options, signal, (progress) => {
+              send({ id: request.id, type: "PROGRESS", phase: progress.phase, completedSteps: progress.completedSteps, totalSteps: progress.totalSteps });
+            });
+            return { id: request.id, type: "WEIGHT_DIFF_REPORT", report };
+          });
+          return;
+        }
+        case "RUN_CONFLICT_RADAR": {
+          await runExclusive(request.id, async (signal) => {
+            const report = await runBrowserConflictRadar(request.base, request.modelA, request.modelB, request.options, signal, (progress) => {
+              send({ id: request.id, type: "PROGRESS", phase: progress.phase, completedSteps: progress.completedSteps, totalSteps: progress.totalSteps });
+            });
+            return { id: request.id, type: "CONFLICT_RADAR_REPORT", report };
           });
           return;
         }

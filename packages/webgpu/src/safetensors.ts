@@ -106,6 +106,7 @@ async function parseSafetensorsHeaderWithSize(
   file: SafetensorsInput,
   headerSize: number,
   tensorLimit = MAX_SAFETENSORS_TENSORS,
+  allowUnsupportedDtypes = false,
 ): Promise<ParsedSafetensorsFile> {
   if (file.size < 8) throw new AlterBrowserError("MODEL_INVALID", `${file.name ?? "File"} is shorter than a Safetensors header.`);
   const headerBuffer = await readRange(file, 8, 8 + headerSize);
@@ -139,19 +140,19 @@ async function parseSafetensorsHeaderWithSize(
       throw new AlterBrowserError("TENSOR_INVALID", `Tensor ${name} has an invalid descriptor.`);
     }
     const item = raw as Partial<HeaderTensor>;
-    if (typeof item.dtype !== "string" || !(item.dtype in DTYPE_BYTES) || !Array.isArray(item.shape) || !Array.isArray(item.data_offsets) || item.data_offsets.length !== 2) {
+    if (typeof item.dtype !== "string" || (!allowUnsupportedDtypes && !(item.dtype in DTYPE_BYTES)) || !Array.isArray(item.shape) || !Array.isArray(item.data_offsets) || item.data_offsets.length !== 2) {
       throw new AlterBrowserError("TENSOR_INVALID", `Tensor ${name} uses an unsupported or malformed descriptor.`);
     }
     const shape = item.shape;
     const dtype = item.dtype as TensorDType;
     const elementCount = checkedProduct(shape, `Tensor ${name}`);
     const dtypeByteLength = DTYPE_BYTES[dtype];
-    if (dtypeByteLength === undefined) {
+    if (dtypeByteLength === undefined && !allowUnsupportedDtypes) {
       throw new AlterBrowserError("TENSOR_INVALID", `Tensor ${name} uses an unsupported dtype.`);
     }
-    const expectedBytes = checkedByteLength(elementCount, dtypeByteLength, `Tensor ${name}`);
     const [start, end] = item.data_offsets as [number, number];
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > file.size - dataStart || end - start !== expectedBytes) {
+    const expectedBytes = dtypeByteLength === undefined ? undefined : checkedByteLength(elementCount, dtypeByteLength, `Tensor ${name}`);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > file.size - dataStart || (expectedBytes !== undefined && end - start !== expectedBytes)) {
       throw new AlterBrowserError("TENSOR_INVALID", `Tensor ${name} has offsets inconsistent with its shape and dtype.`);
     }
     intervals.push([start, end, name]);
@@ -162,7 +163,7 @@ async function parseSafetensorsHeaderWithSize(
       shape: [...shape],
       dtype,
       elementCount,
-      byteLength: expectedBytes,
+      byteLength: expectedBytes ?? end - start,
       ...(layerMatch ? { layer: Number(layerMatch[1]) } : {}),
       ...(component ? { component } : {}),
       fileName: file.name ?? "model.safetensors",
@@ -202,6 +203,8 @@ export interface ParseSafetensorsSourceOptions {
   tensorLimit?: number;
   maxHeaderBytes?: number;
   maxCombinedHeaderBytes?: number;
+  /** Keep unknown storage types as metadata-only descriptors for callers that can skip them safely. */
+  allowUnsupportedDtypes?: boolean;
 }
 
 export async function parseSafetensorsHeaderSource(file: SafetensorsInput, options: ParseSafetensorsSourceOptions = {}): Promise<ParsedSafetensorsFile> {
@@ -215,7 +218,7 @@ export async function parseSafetensorsHeaderSource(file: SafetensorsInput, optio
   if (maxHeaderBytes > RUNTIME_LIMITS_V1.maxHeaderBytes) throw new TypeError(`maxHeaderBytes cannot exceed the shared runtime limit v1 ceiling of ${RUNTIME_LIMITS_V1.maxHeaderBytes}.`);
   if (maxCombinedHeaderBytes > RUNTIME_LIMITS_V1.maxTotalHeaderBytes) throw new TypeError(`maxCombinedHeaderBytes cannot exceed the shared runtime limit v1 ceiling of ${RUNTIME_LIMITS_V1.maxTotalHeaderBytes}.`);
   const [headerSize] = await preflightSafetensorsHeaders([file], maxHeaderBytes, maxCombinedHeaderBytes);
-  return parseSafetensorsHeaderWithSize(file, headerSize!, tensorLimit);
+  return parseSafetensorsHeaderWithSize(file, headerSize!, tensorLimit, options.allowUnsupportedDtypes ?? false);
 }
 
 export interface InspectSafetensorsOptions {
