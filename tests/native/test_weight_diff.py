@@ -329,6 +329,8 @@ def test_known_non_analysis_dtypes_are_skipped_but_unknown_dtypes_reject_the_hea
         ("transformer.layer.0.attn.q_attn.weight", (0, "attn_q")),
         ("transformer.blocks.0.attn.qkv.weight", (0, "attn_qkv")),
         ("transformer.block.0.attn.qkv.weight", (0, "attn_qkv")),
+        ("model.layers.0.q_proj.weight", (0, "other")),
+        ("model.layers.0.qkv_proj.weight", (0, "other")),
         ("model.layers.0.mlp.w1.weight", (0, "mlp")),
         ("model.layers.0.mlp.w2.weight", (0, "mlp")),
         ("lm_head.weight", (None, "lm_head")),
