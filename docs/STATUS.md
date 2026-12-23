@@ -1,6 +1,6 @@
 # Alter capability status
 
-## Active local implementation — Weight Diff and Conflict Radar
+## Latest release — Weight Diff and Conflict Radar — 2026-12-23
 
 The CPU-native CLI and browser Workbench compare selected Safetensors tensor
 ranges with versioned reports. Diff compares a base and target; Radar compares
@@ -9,35 +9,47 @@ limits. Neither runs models or evaluates behavior. Canonical family-name
 mapping categorizes tensors; it does not add inference support. Browser
 comparisons do not emit head slices, though the UI can load a native JSON report.
 
-Local build and tests passed on code/test tree
-`927526ccfcfd65dd5346052605712e6009b516ba`: 167 JavaScript tests and 279 native
-tests. Build, lint, Ruff check, wheel build, package dry-run, 12 Playwright/axe
-route-width cases, and a loaded-fixture 375 px check passed. Exact counts and
-commands are in [`docs/dev/test-counts.md`](dev/test-counts.md). Headless after
-screenshots at 1280 px and 375 px were visually inspected for both routes. The
-Workbench table scrolls within the viewport at 375 px without page overflow.
-Runtime device probes were skipped; there is no physical-GPU or dark-mode claim.
-The implementation report and safety boundaries are in
-[`docs/dev/weight-diff-radar-report.md`](dev/weight-diff-radar-report.md).
+Source PR [#24](https://github.com/Aule-Labs/alter/pull/24) merged as
+`ed48ea0dff04bb063391a2330c310488a7dd3417` from exact head
+`a55d68ee51559383230a37d2ceeb3e92be1ccdbe`. Both exact-head jobs passed on
+GitHub Actions run `51463193697`. The JavaScript job initially failed because
+its Python environment lacked the engine's declared `regex` dependency. The
+workflow now installs Python 3.12 and the engine core dependencies; a local run
+with that minimal dependency set passed 167/167 JavaScript tests.
 
-The full Ruff format check reports 28 files that would be reformatted and 14
-already formatted. The seven touched Python engine/test files pass the scoped
-format check. `packages/engine/src/alter_engine/cli.py` and
-`docs/tools/generate_full_summary_pdf.py` remain in their pre-existing
-unformatted style from `origin/main`; they were not reformatted to avoid
-unrelated churn. Cross-engine canonical-name mapping has regression coverage
-for the tested aliases. Native `--heads` emits slices only when every compared
-source has the same complete query-head, KV-head, and head-dimension tuple;
-otherwise it omits slices with a structured warning and retains ordinary
-metrics.
+Static-site PR [#9](https://github.com/TaxCollector23/ranganbalaji/pull/9)
+merged as `9a032b028a0d58c3294c58cc3335447aa0cfb383` from exact head
+`8fa383828fae4653a3fde61fbdcf5ad350c275f6`. Both Vercel project checks passed.
+Production returned HTTP 200 for `/`, `/robots.txt`, `/sitemap.xml`,
+`/alter-ai/`, `/alter-ai/workbench`, `/alter-ai/llms.txt`, and
+`/alter-ai/dense-safetensors-v1.md`. Direct requests from GPTBot,
+OAI-SearchBot, and ChatGPT-User returned HTTP 200 for Landing and `llms.txt`;
+the root crawler file explicitly allows those agents and `*`.
 
-At this snapshot, source PR, exact pushed-head CI, merge, static-site copy, and
-deployment remain pending. The code/test SHA above was locally verified; the
-current closeout documentation and LLM guide edits are uncommitted and need to
-be included in the source PR. After merge, build the bundle from source `main`,
-prepare the separate static-site PR, and run local plus production route and
-accessibility checks. ADR-0003 remains proposed until those release steps are
-complete.
+The full local matrix passed 167/167 JavaScript tests and 279/279 native tests.
+Build, lint, Ruff check, scoped Ruff format, wheel build, npm package dry-run,
+and `git diff --check` passed. The browser suite passed 12/12 Landing/Workbench
+route-width cases at 320, 375, 768, 1024, 1280, and 1920 px against both the
+local static copy and production. A production Playwright smoke also confirmed
+the 2-way, 3-way, and JSON-report controls, then ran the bundled synthetic Radar
+fixture and rendered two tensor rows without page errors. The loaded mobile
+Workbench table scrolls within a 375 px viewport.
+
+The full-tree Ruff format check still reports 28 files that would be
+reformatted and 14 already formatted. Seven changed engine/test files pass the
+scoped format check. Runtime device probing, dark mode, physical-GPU
+parity/performance, and pretrained model inference were not established. No
+model was downloaded or run. Exact counts, commands, and release evidence are
+in [`docs/dev/test-counts.md`](dev/test-counts.md), the
+[`implementation report`](dev/weight-diff-radar-report.md), and the
+[`integrated release report`](dev/run-report.md). ADR-0003 is accepted.
+
+Separate site maintenance notes: root `CI=1 npm run lint` still exits 1 because
+the existing `next lint` script prompts for a missing root ESLint config;
+`web/landing` oxlint exits 0 while warning on minified assets under `public/`.
+Root `npm ci` reported 16 dependency advisories, including two critical, but
+the Vercel static build installs and runs only `web/landing`. No unrelated
+dependency or lint configuration change was included in the static bundle PR.
 
 ## Latest integrated release — 2026-12-22
 

@@ -1,16 +1,39 @@
 # Alter execution status
 
-## Current integrated snapshot — 2026-12-22
+## Current integrated snapshot — 2026-12-23
 
-Source PR #20 merged as `af3e7f322196331e8edec21fdd15c3b5ba1e8c67` from exact head `4bfd0c188cb78a7cf8457bc1e74f6e8443c7e826`. Both required jobs passed on GitHub Actions run `51139845215`. Its tree matches the locally tested source tree recorded in [`docs/dev/test-counts.md`](../dev/test-counts.md).
+Source PR [#24](https://github.com/Aule-Labs/alter/pull/24) merged at
+`ed48ea0dff04bb063391a2330c310488a7dd3417` from exact head
+`a55d68ee51559383230a37d2ceeb3e92be1ccdbe`. GitHub Actions run `51463193697`
+passed both JavaScript/build and native engine jobs. The test-count record has
+the local counts and commands: 167/167 JavaScript and 279/279 native tests.
 
-Static-site PR #8 merged as `17780faa38af0c96eebddfe63f174775ed1fbcc5`. It deploys the Workbench bundle built from source tree `81560d8dcf886bbff028585897108009ae912068` and the Head 10 qualifier. Production route, crawler, content, and Playwright/axe evidence is in [`docs/dev/run-report.md`](../dev/run-report.md).
+Static-site PR
+[#9](https://github.com/TaxCollector23/ranganbalaji/pull/9) merged at
+`9a032b028a0d58c3294c58cc3335447aa0cfb383` from exact head
+`8fa383828fae4653a3fde61fbdcf5ad350c275f6`. Both Vercel project checks passed.
+The production routes, crawler responses, and browser evidence are in
+[`docs/dev/run-report.md`](../dev/run-report.md).
 
-- Five-workspace build: passed without TypeScript or Vite warnings.
-- JavaScript tests: 149/149; native pytest: 218/218; lint, Ruff check/format, and whitespace checks passed on the count-source tree.
-- Playwright/axe: 12 Landing/Workbench route-width cases passed locally against the exact static bundle and again against production. Both runs found no WCAG A/AA violations, overflow, clipped controls, page errors, or external requests. Headless Chromium had no WebGPU adapter; the fixed matmul/prefill probe was unavailable.
-- Both Vercel preview checks passed, but preview requests returned the deployment-protection login page, so those responses do not count as preview route verification. The production route and browser checks passed after merge.
-- Render MCP and npm package deployment are separate and were not part of the static website release. Unsupported or unverified execution boundaries remain in the capability matrix.
+- Five-workspace build and lint passed without TypeScript/Vite warnings; Ruff
+  check and changed-file format check passed. The full-tree format check has
+  28 files to reformat and 14 already formatted.
+- The 12-case Playwright/axe matrix passed against local static output and
+  production. It checked Landing and Workbench at six widths and axe WCAG
+  2.0/2.1 A/AA. The synthetic fixture mobile table remained within the 375 px
+  viewport.
+- Production returned 200 for Landing, Workbench, `llms.txt`, `robots.txt`,
+  `sitemap.xml`, and the Dense format guide. GPTBot, OAI-SearchBot, and
+  ChatGPT-User received 200 for robots, Landing, and `llms.txt`.
+- A separate production Workbench smoke confirmed Diff/Radar/report-loading
+  controls and rendered the bundled synthetic Radar report with two tensor
+  rows and no page errors. No pretrained model was loaded or run.
+- Vercel preview access was protected; its login page was not counted as route
+  evidence. Root-site lint and dependency-audit findings are described in the
+  release report and do not belong to the configured static Vercel dependency
+  path.
+- Render MCP and npm package deployment are separate release tracks and were
+  not part of this static website release.
 
 ## Historical frontend integration snapshot — 2026-12-21
 
