@@ -486,11 +486,14 @@ function canonicalize(name: string): { layerIndex?: number; component: Canonical
   const lower = name.toLowerCase();
   if (/(?:^|\.)(?:embed_tokens|wte|wpe|word_embeddings)(?:\.|$)/.test(lower)) return { component: "embed" };
   if (/(?:^|\.)(?:lm_head|output_projection|embed_out)(?:\.|$)/.test(lower)) return { component: "lm_head" };
-  if (/(?:c_attn|query_key_value|qkv_proj|in_proj(?:_weight)?|qkv\.(?:weight|bias))(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_qkv" };
-  if (/(?:q_proj|query\.(?:weight|bias)|\.q\.(?:weight|bias)|q_attn)(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_q" };
-  if (/(?:k_proj|key|\.k\.(?:weight|bias))(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_k" };
-  if (/(?:v_proj|value|\.v\.(?:weight|bias))(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_v" };
-  if (/(?:o_proj|c_proj|out_proj|dense)(?:\.|$)/.test(lower) && /(?:attn|attention)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_o" };
+  if (/(?:self_attn|attention|\.attn\.)/.test(lower)) {
+    if (/(?:c_attn|query_key_value|qkv_proj|in_proj(?:_weight)?|qkv\.(?:weight|bias))(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_qkv" };
+    if (/(?:q_proj|query\.(?:weight|bias)|\.q\.(?:weight|bias)|q_attn)(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_q" };
+    if (/(?:k_proj|key|\.k\.(?:weight|bias))(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_k" };
+    if (/(?:v_proj|value|\.v\.(?:weight|bias))(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_v" };
+    if (/(?:o_proj|c_proj|out_proj|dense)(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_o" };
+    if (lower.includes("qkv")) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_qkv" };
+  }
   if (/(?:gate_proj|w_gate)(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "mlp_gate" };
   if (/(?:up_proj|c_fc|fc_in|dense_h_to_4h|wi_0|wi_1)(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "mlp_up" };
   if (/(?:down_proj|fc_out|dense_4h_to_h|wo)(?:\.|$)/.test(lower) || (/c_proj\./.test(lower) && /(?:mlp|feed_forward)/.test(lower))) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "mlp_down" };
