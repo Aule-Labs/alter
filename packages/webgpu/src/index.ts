@@ -8,4 +8,5 @@ export * from "./fixtures.js";
 export * from "./dense-safetensors.js";
 export * from "./device-probe.js";
 export * from "./device-benchmark.js";
+export * from "./weight-diff-browser.js";
 export * from "./worker/protocol.js";

@@ -18,6 +18,8 @@ import {
   modelSpecFromConfig,
   serializeCanonicalHookManifest,
   serializeModelSpec,
+  validateConflictRadarReport,
+  validateWeightDiffReport,
 } from "../../packages/shared/dist/index.js";
 import { ArtifactValidationError, parseExperimentArtifact, validateExperimentArtifact as sdkValidate } from "../../packages/sdk/dist/index.js";
 
@@ -224,6 +226,97 @@ test("memory estimate grows with context and dtype width and includes requested 
   assert.ok(long.totalBytes > short.totalBytes);
   assert.ok(wide.hooks.bytes > short.hooks.bytes);
   assert.equal(short.hooks.bytes, 4 * 16 * 16 * 2);
+});
+
+test("weight report schemas and validators enforce the fixed head-slice cap", async () => {
+  const source = {
+    kind: "local",
+    location: "/models/checkpoint",
+    headerSha256: ["a".repeat(64)],
+    shardCount: 1,
+  };
+  const base = {
+    schemaVersion: "1.0",
+    createdUtc: "2026-12-23T00:00:00.000Z",
+    alterCommit: "test",
+    noiseFloorPolicy: {
+      tau: 0.01,
+      selectionRule: "maxComparedDtypeDefault",
+      perDtypeDefaults: { F32: 1e-6, F16: 1e-3, BF16: 1e-2 },
+      description: "Fixed test policy.",
+    },
+    limitsApplied: {
+      bytesRead: 0,
+      peakDecodedBytes: 0,
+      selectedTensorCount: 0,
+      maxHeaderBytes: 1,
+      maxCombinedHeaderBytes: 1,
+      maxTensorBytes: 1,
+      maxRemoteBytes: 1,
+      maxDecodedBytes: 128,
+      maxShards: 1,
+      maxTensors: 1,
+      maxOperationMs: 1,
+      maxHeadSlices: 25000,
+    },
+    summary: {
+      selectedTensorCount: 0,
+      matchedTensorCount: 0,
+      vocabResizedTensorCount: 0,
+      shapeMismatchTensorCount: 0,
+      missingInBaseCount: 0,
+      missingInTargetCount: 0,
+      missingInModelACount: 0,
+      missingInModelBCount: 0,
+      skippedNonFiniteValuesCount: 0,
+      skippedUnsupportedDtypeCount: 0,
+      matchedElementCount: 0,
+    },
+    layerRollups: [],
+    componentRollups: [],
+    tensors: [],
+    warnings: [],
+    mergeAdvisory: { basis: "weight-geometry-heuristic", summary: "Test only.", recommendations: [] },
+  };
+  const reports = [
+    {
+      report: { ...base, operation: "weight-diff", sources: { base: source, target: source } },
+      schemaPath: "../../packages/shared/schemas/weight-diff-report.v1.schema.json",
+      validate: validateWeightDiffReport,
+    },
+    {
+      report: { ...base, operation: "conflict-radar", sources: { base: source, modelA: source, modelB: source } },
+      schemaPath: "../../packages/shared/schemas/conflict-radar-report.v1.schema.json",
+      validate: validateConflictRadarReport,
+    },
+  ];
+
+  for (const { report, schemaPath, validate } of reports) {
+    const schema = JSON.parse(await readFile(new URL(schemaPath, import.meta.url), "utf8"));
+    const validateSchema = new Ajv2020({ strict: false }).compile(schema);
+    assert.equal(schema.properties.headSlices.maxItems, 25000);
+    assert.equal(report.limitsApplied.maxHeadSlices, 25000);
+    assert.equal(validateSchema(report), true);
+    assert.equal(validate(report).valid, true);
+
+    const incorrectCap = structuredClone(report);
+    incorrectCap.limitsApplied.maxHeadSlices = 24999;
+    assert.equal(validateSchema(incorrectCap), false);
+    assert.equal(validate(incorrectCap).valid, false);
+
+    const missingCap = structuredClone(report);
+    delete missingCap.limitsApplied.maxHeadSlices;
+    assert.equal(validateSchema(missingCap), false);
+    assert.equal(validate(missingCap).valid, false);
+
+    const metrics = report.operation === "weight-diff"
+      ? { baseL2: 0, targetL2: 0, deltaL2: 0, relativeL2Delta: 0, cosineSimilarity: null, maxAbsDelta: 0, meanAbsDelta: 0, changedFraction: 0 }
+      : { deltaAL2: 0, deltaBL2: 0, relativeDeltaA: 0, relativeDeltaB: 0, deltaCosineSimilarity: null, signConflictRate: null, activeOverlapFraction: 0, magnitudeRatio: 0, classification: "dormant" };
+    const headSlice = { layerIndex: 0, component: "attn_q", headIndex: 0, tensorName: "model.layers.0.self_attn.q_proj.weight", metrics };
+    const overCap = { ...report, headSlices: Array.from({ length: 25001 }, () => headSlice) };
+    assert.equal(validateSchema(overCap), false);
+    assert.equal(validate(overCap).valid, false);
+  }
 });
 
 function syncResultMetricAggregates(artifact) {

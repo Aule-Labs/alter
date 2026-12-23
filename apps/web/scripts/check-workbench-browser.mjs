@@ -132,6 +132,61 @@ try {
     throw new Error("The bundled fixture action is not visible in the empty Workbench.");
   }
 
+  await page.setViewportSize({ width: 375, height: 900 });
+  const syntheticFixtureButton = page.getByRole("button", { name: "Try bundled synthetic fixture", exact: true });
+  await syntheticFixtureButton.click();
+  await page.locator(".weight-report .weight-table-scroll").waitFor({ state: "visible", timeout: 10_000 });
+  const fixtureLayout = await page.evaluate(() => {
+    const viewportWidth = document.documentElement.clientWidth;
+    const tableScroll = document.querySelector(".weight-report .weight-table-scroll");
+    const table = tableScroll?.querySelector(".weight-table");
+    if (!tableScroll || !table) return { error: "Synthetic fixture did not render its tensor table." };
+    const scrollRect = tableScroll.getBoundingClientRect();
+    const sortButtons = [...table.querySelectorAll("thead button")];
+    const sortButtonsReachable = sortButtons.length > 0 && sortButtons.every((button) => {
+      const bounds = button.getBoundingClientRect();
+      return bounds.left >= scrollRect.left - 1 && bounds.right <= scrollRect.right + 1;
+    });
+    tableScroll.scrollLeft = tableScroll.scrollWidth;
+    const lastHeader = table.querySelector("thead th:last-child");
+    const lastHeaderRect = lastHeader?.getBoundingClientRect();
+    const clipped = [...document.querySelectorAll(".workbench-shell button, .workbench-shell summary, .workbench-shell a, .workbench-shell input, .workbench-shell select, .workbench-shell textarea, .workbench-shell [role=button]")]
+      .filter((control) => !control.closest(".weight-table-scroll"))
+      .filter((control) => {
+        const style = getComputedStyle(control);
+        const bounds = control.getBoundingClientRect();
+        return style.display !== "none" && style.visibility !== "hidden"
+          && bounds.width > 0 && (bounds.left < 0 || bounds.right > viewportWidth + 1);
+      })
+      .map((control) => control.textContent?.trim() || control.getAttribute("aria-label") || control.tagName);
+    return {
+      scrollWidth: document.documentElement.scrollWidth,
+      viewportWidth,
+      clipped,
+      tableScrollLeft: tableScroll.scrollLeft,
+      tableScrollWidth: tableScroll.scrollWidth,
+      tableClientWidth: tableScroll.clientWidth,
+      tableOverflowX: getComputedStyle(tableScroll).overflowX,
+      tableWithinViewport: scrollRect.left >= -1 && scrollRect.right <= viewportWidth + 1,
+      sortButtonsReachable,
+      lastColumnReachable: Boolean(lastHeaderRect && lastHeaderRect.right <= scrollRect.right + 1 && lastHeaderRect.left >= scrollRect.left - 1),
+    };
+  });
+  if (fixtureLayout.error) throw new Error(fixtureLayout.error);
+  if (fixtureLayout.scrollWidth > fixtureLayout.viewportWidth + 1) {
+    throw new Error(`375px Workbench with synthetic fixture scrolls horizontally (${fixtureLayout.scrollWidth}px).`);
+  }
+  if (fixtureLayout.clipped.length > 0) throw new Error(`375px Workbench with synthetic fixture has clipped controls: ${fixtureLayout.clipped.join(", ")}.`);
+  if (!fixtureLayout.tableWithinViewport || fixtureLayout.tableOverflowX !== "auto" || fixtureLayout.tableScrollWidth <= fixtureLayout.tableClientWidth || !fixtureLayout.sortButtonsReachable || !fixtureLayout.lastColumnReachable) {
+    throw new Error("375px Workbench tensor table is not bounded by a usable horizontal scroll region.");
+  }
+  const fixtureAxe = await new AxeBuilder({ page }).include(".weight-report .weight-table-scroll").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  if (fixtureAxe.violations.length > 0) {
+    const summary = fixtureAxe.violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`).join("; ");
+    throw new Error(`375px Workbench tensor table has axe violations: ${summary}.`);
+  }
+  console.log(`PASS: loaded synthetic fixture at ${fixtureLayout.viewportWidth}px; document width ${fixtureLayout.scrollWidth}px; tensor table scrolls inside the viewport and exposes its sort controls and final column.`);
+
   let benchmarkStatus = "skipped";
   let availability = "not probed";
   if (process.env.ALTER_SKIP_RUNTIME_PROBE !== "1") {

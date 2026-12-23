@@ -9,8 +9,9 @@ import { LatestRequestGuard } from "../lib/latest-request.js";
 import { runFixtureIfAvailable } from "../lib/fixture-action.js";
 import { BrandMark } from "../components/BrandMark.js";
 import type { BrowserWorkerResponse, DenseExecutionInfo, DenseExperimentResult, ExperimentModelReference, ProbeValue } from "@alter/webgpu";
-import { CONSERVATIVE_GPU_BUDGET_BYTES, conservativeBrowserProfile, DENSE_SAFETENSORS_MODEL_TYPE, DETERMINISTIC_DENSE_FIXTURE, DETERMINISTIC_DENSE_INPUT, MAX_COMBINED_SAFETENSORS_HEADER_BYTES, MAX_CONFIG_JSON_BYTES, MAX_DENSE_SAFETENSORS_DIMENSION, MAX_DENSE_SAFETENSORS_LAYERS, MAX_DENSE_SAFETENSORS_WEIGHT_BYTES, MAX_MODEL_BYTES, MAX_SAFETENSORS_HEADER_BYTES, MAX_SAFETENSORS_SHARDS, MAX_SAFETENSORS_TENSORS, MAX_TENSOR_DIMENSION } from "@alter/webgpu";
-import type { MemoryEstimate, ModelManifest, ModelReport, TensorDescriptor } from "@alter/shared";
+import { CONSERVATIVE_GPU_BUDGET_BYTES, conservativeBrowserProfile, DENSE_SAFETENSORS_MODEL_TYPE, DETERMINISTIC_DENSE_FIXTURE, DETERMINISTIC_DENSE_INPUT, MAX_COMBINED_SAFETENSORS_HEADER_BYTES, MAX_CONFIG_JSON_BYTES, MAX_DENSE_SAFETENSORS_DIMENSION, MAX_DENSE_SAFETENSORS_LAYERS, MAX_DENSE_SAFETENSORS_WEIGHT_BYTES, MAX_MODEL_BYTES, MAX_SAFETENSORS_HEADER_BYTES, MAX_SAFETENSORS_SHARDS, MAX_SAFETENSORS_TENSORS, MAX_TENSOR_DIMENSION, parseJsonRejectingDuplicateKeys } from "@alter/webgpu";
+import { validateConflictRadarReport, validateWeightDiffReport, type CanonicalWeightComponent, type ConflictRadarMetrics, type ConflictRadarReport, type MemoryEstimate, type ModelManifest, type ModelReport, type TensorDescriptor, type WeightDiffMetrics, type WeightDiffReport } from "@alter/shared";
+import type { BrowserCheckpointSelection, BrowserWeightAnalysisOptions } from "@alter/webgpu";
 import { assessBrowserModel } from "../lib/browser-runtime-assessment.js";
 import "../styles/Workbench.css";
 
@@ -397,6 +398,544 @@ function RuntimePanel({ profile, manifest, modelReport, memoryEstimate, metadata
       ) : (
         <p className="runtime-caveat">No device probe has run. Select “Enable browser testing” below to inspect WebGPU and run the fixed matmul probe. No model file is uploaded. WebGPU does not reveal total free GPU memory.</p>
       )}
+    </section>
+  );
+}
+
+type WeightReport = WeightDiffReport | ConflictRadarReport;
+type WeightReportRow = WeightDiffReport["tensors"][number] | ConflictRadarReport["tensors"][number];
+const WEIGHT_COMPONENTS: CanonicalWeightComponent[] = ["embed", "attn_q", "attn_k", "attn_v", "attn_o", "attn_qkv", "mlp_gate", "mlp_up", "mlp_down", "mlp", "norm", "lm_head", "other"];
+const MAX_WEIGHT_REPORT_IMPORT_BYTES = 32 * 1024 * 1024;
+const MAX_RENDERED_REPORT_ROWS = 200;
+
+function isConflictReport(report: WeightReport): report is ConflictRadarReport {
+  return report.operation === "conflict-radar";
+}
+
+function reportMetrics(row: WeightReportRow): Record<string, number | string | null> | null {
+  if (!row.metrics) return null;
+  return row.metrics as unknown as Record<string, number | string | null>;
+}
+
+function metricValue(row: WeightReportRow, field: string): number | null {
+  const metrics = reportMetrics(row);
+  const value = metrics?.[field];
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function formatMetric(value: number | null, digits = 4): string {
+  return value === null ? "Undefined" : value.toPrecision(digits);
+}
+
+function formatOptionalMetric(value: number | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ? value.toPrecision(4) : "Undefined";
+}
+
+function reportNoiseFloor(row: WeightReportRow): number | null {
+  const value = row.noiseFloorUsed;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function heatCellValue(report: WeightReport, row: WeightReport["componentRollups"][number]): number | null {
+  if (!row.metrics) return null;
+  if (isConflictReport(report)) {
+    const metrics = row.metrics as ConflictRadarReport["componentRollups"][number]["metrics"];
+    return metrics?.signConflictRate ?? null;
+  }
+  const metrics = row.metrics as WeightDiffReport["componentRollups"][number]["metrics"];
+  return metrics?.relativeL2Delta ?? null;
+}
+
+function heatCellColor(report: WeightReport, value: number | null): string {
+  if (value === null) return "var(--chart-missing)";
+  if (isConflictReport(report)) {
+    const alpha = Math.min(0.82, 0.2 + Math.max(0, value) * 0.62);
+    return `color-mix(in srgb, var(--chart-negative) ${Math.round(alpha * 100)}%, var(--surface-muted))`;
+  }
+  const alpha = Math.min(0.82, 0.2 + (value / (1 + value)) * 0.62);
+  return `color-mix(in srgb, var(--chart-intervention) ${Math.round(alpha * 100)}%, var(--surface-muted))`;
+}
+
+function heatCellDescription(report: WeightReport, row: WeightReport["componentRollups"][number]): string {
+  const layer = row.layerIndex === null ? "Global" : `Layer ${row.layerIndex}`;
+  const values: string[] = [];
+  if (isConflictReport(report)) {
+    const metrics = row.metrics as ConflictRadarMetrics | undefined;
+    if (!metrics) return `${layer}, ${row.component}: metrics unavailable`;
+    values.push(
+      `signConflictRate ${formatOptionalMetric(metrics.signConflictRate ?? undefined)}`,
+      `activeOverlapFraction ${metrics.activeOverlapFraction.toPrecision(4)}`,
+      `deltaCosineSimilarity ${formatOptionalMetric(metrics.deltaCosineSimilarity ?? undefined)}`,
+      `relativeDeltaA ${metrics.relativeDeltaA.toPrecision(4)}`,
+      `relativeDeltaB ${metrics.relativeDeltaB.toPrecision(4)}`,
+      `magnitudeRatio ${metrics.magnitudeRatio.toPrecision(4)}`,
+      `classification ${metrics.classification}`,
+    );
+  } else {
+    const metrics = row.metrics as WeightDiffMetrics | undefined;
+    if (!metrics) return `${layer}, ${row.component}: metrics unavailable`;
+    values.push(
+      `relativeL2Delta ${metrics.relativeL2Delta.toPrecision(4)}`,
+      `cosineSimilarity ${formatOptionalMetric(metrics.cosineSimilarity ?? undefined)}`,
+      `deltaL2 ${metrics.deltaL2.toPrecision(4)}`,
+      `changedFraction ${metrics.changedFraction.toPrecision(4)}`,
+    );
+  }
+  const headDetails = (report.headSlices ?? [])
+    .filter((head) => head.layerIndex === row.layerIndex && head.component === row.component)
+    .slice(0, 12)
+    .map((head) => {
+      if (isConflictReport(report)) {
+        const metrics = head.metrics as ConflictRadarMetrics;
+        return `head ${head.headIndex} signConflictRate ${formatOptionalMetric(metrics.signConflictRate ?? undefined)}, overlap ${metrics.activeOverlapFraction.toPrecision(4)}`;
+      }
+      const metrics = head.metrics as WeightDiffMetrics;
+      return `head ${head.headIndex} relativeL2Delta ${metrics.relativeL2Delta.toPrecision(4)}, cosine ${formatOptionalMetric(metrics.cosineSimilarity ?? undefined)}`;
+    });
+  return `${layer}, ${row.component}: ${values.join("; ")}; ${row.matchedElementCount} compared elements; ${row.tensorCount} tensors${headDetails.length ? `; head slices: ${headDetails.join("; ")}` : ""}`;
+}
+
+function escapeXml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+}
+
+function heatmapSvg(report: WeightReport): string {
+  const rollups = report.componentRollups.slice().sort((a, b) => (a.layerIndex ?? -1) - (b.layerIndex ?? -1) || a.component.localeCompare(b.component));
+  const numericLayers = [...new Set(rollups.map((item) => item.layerIndex).filter((layer): layer is number => layer !== null))].slice(0, 64);
+  const layers: Array<number | null> = [...(rollups.some((item) => item.layerIndex === null) ? [null] : []), ...numericLayers];
+  const components = [...new Set(rollups.map((item) => item.component))].sort();
+  const cellWidth = 82;
+  const cellHeight = 22;
+  const marginLeft = 120;
+  const marginTop = 44;
+  const width = marginLeft + components.length * cellWidth + 16;
+  const height = marginTop + layers.length * cellHeight + 38;
+  const cells = layers.flatMap((layer, rowIndex) => components.map((component, columnIndex) => {
+    const rollup = rollups.find((item) => item.layerIndex === layer && item.component === component);
+    if (!rollup) return "";
+    const value = heatCellValue(report, rollup);
+    return `<g><rect x="${marginLeft + columnIndex * cellWidth}" y="${marginTop + rowIndex * cellHeight}" width="${cellWidth - 2}" height="${cellHeight - 2}" rx="2" fill="${value === null ? "#d2d0c8" : isConflictReport(report) ? "#bb5034" : "#c24729"}" fill-opacity="${value === null ? "0.22" : Math.min(0.9, 0.18 + (isConflictReport(report) ? value : value / (1 + value)) * 0.72).toFixed(3)}"><title>${escapeXml(heatCellDescription(report, rollup))}</title></rect></g>`;
+  })).join("");
+  const headers = components.map((component, index) => `<text x="${marginLeft + index * cellWidth + 3}" y="32" font-family="monospace" font-size="9" fill="#51554f">${escapeXml(component)}</text>`).join("");
+  const rowLabels = layers.map((layer, index) => `<text x="12" y="${marginTop + index * cellHeight + 14}" font-family="monospace" font-size="10" fill="#51554f">${escapeXml(layer === null ? "Global" : `Layer ${layer}`)}</text>`).join("");
+  const title = isConflictReport(report) ? "Conflict radar · sign conflict rate" : "Weight diff · relative L2 delta";
+  const sourceCaption = [report.sources.base.location, ...(isConflictReport(report) ? [report.sources.modelA.location, report.sources.modelB.location] : [report.sources.target.location])].join(" · ");
+  const provenance = `Alter ${report.alterCommit} · report τ ${report.noiseFloorPolicy.tau.toExponential(2)} · ${sourceCaption}`.slice(0, 240);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#fffefa"/><text x="12" y="18" font-family="sans-serif" font-size="11" font-weight="600" fill="#20221f">${title}</text>${headers}${rowLabels}${cells}<text x="12" y="${height - 8}" font-family="monospace" font-size="8" fill="#51554f">${escapeXml(provenance)}</text></svg>`;
+}
+
+function WeightReportResult({ report, filters }: {
+  report: WeightReport;
+  filters: string;
+}) {
+  const [query, setQuery] = useState("");
+  const [sortKey, setSortKey] = useState<"name" | "layer" | "change">("change");
+  const [descending, setDescending] = useState(true);
+  const [selectedLayer, setSelectedLayer] = useState<number | "global" | null>(null);
+  const [selectedComponent, setSelectedComponent] = useState<CanonicalWeightComponent | null>(null);
+  const rows = useMemo(() => {
+    const normalized = query.trim().toLowerCase();
+    const visible = report.tensors.filter((row) => (!normalized || row.name.toLowerCase().includes(normalized))
+      && (selectedLayer === null || (selectedLayer === "global" ? row.layerIndex === undefined || row.layerIndex === null : row.layerIndex === selectedLayer))
+      && (selectedComponent === null || row.component === selectedComponent));
+    return visible.sort((a, b) => {
+      let delta = 0;
+      if (sortKey === "name") delta = a.name.localeCompare(b.name);
+      else if (sortKey === "layer") delta = (a.layerIndex ?? -1) - (b.layerIndex ?? -1);
+      else delta = (metricValue(a, isConflictReport(report) ? "signConflictRate" : "relativeL2Delta") ?? -1)
+        - (metricValue(b, isConflictReport(report) ? "signConflictRate" : "relativeL2Delta") ?? -1);
+      return descending ? -delta : delta;
+    });
+  }, [report, query, selectedLayer, selectedComponent, sortKey, descending]);
+
+  const downloadJson = () => downloadBlob(new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }), `alter-${report.operation}-report.json`);
+  const downloadSvg = () => downloadBlob(new Blob([heatmapSvg(report)], { type: "image/svg+xml;charset=utf-8" }), `alter-${report.operation}-heatmap.svg`);
+  const toggleSort = (key: "name" | "layer" | "change") => {
+    if (key === sortKey) setDescending((current) => !current);
+    else { setSortKey(key); setDescending(key !== "name"); }
+  };
+  const visibleRows = rows.slice(0, MAX_RENDERED_REPORT_ROWS);
+  const sortedHeatmapRollups = report.componentRollups.slice().sort((a, b) => (a.layerIndex ?? -1) - (b.layerIndex ?? -1) || a.component.localeCompare(b.component));
+  const shownHeatmapLayers = [...new Set(sortedHeatmapRollups.map((item) => item.layerIndex).filter((layer): layer is number => layer !== null))].slice(0, 64);
+  const visibleHeatmapRollups = sortedHeatmapRollups.filter((item) => item.layerIndex === null || shownHeatmapLayers.includes(item.layerIndex));
+  const heatComponents = [...new Set(visibleHeatmapRollups.map((item) => item.component))].sort();
+  const heatLayers: Array<number | null> = [
+    ...(visibleHeatmapRollups.some((item) => item.layerIndex === null) ? [null] : []),
+    ...shownHeatmapLayers,
+  ];
+  const heatCellWidth = 112;
+  const heatCellHeight = 37;
+  const heatLeft = 126;
+  const heatTop = 38;
+  const heatWidth = heatLeft + heatComponents.length * heatCellWidth + 8;
+  const heatHeight = heatTop + heatLayers.length * heatCellHeight + 8;
+  const toggleHeatmapCell = (item: WeightReport["componentRollups"][number]) => {
+    const layerKey = item.layerIndex === null ? "global" : item.layerIndex;
+    const nextLayer = selectedLayer === layerKey ? null : layerKey;
+    const nextComponent = selectedComponent === item.component ? null : item.component;
+    setSelectedLayer(nextLayer);
+    setSelectedComponent(nextComponent);
+  };
+  const primarySource = report.sources.base;
+  const otherSources = isConflictReport(report) ? [report.sources.modelA, report.sources.modelB] : [report.sources.target];
+  const renderedHeadSlices = (report.headSlices ?? []).slice(0, MAX_RENDERED_REPORT_ROWS).map((head, index) => {
+    const leading = <><td>{head.layerIndex}</td><td>{head.component}</td><td>{head.headIndex}</td><td title={head.tensorName}>{head.tensorName}</td></>;
+    return isConflictReport(report)
+      ? <tr key={`${head.tensorName}-${head.headIndex}-${index}`}>{leading}{(() => {
+        const metrics = head.metrics as ConflictRadarMetrics;
+        return <><td>{formatOptionalMetric(metrics.signConflictRate ?? undefined)}</td><td>{metrics.activeOverlapFraction.toPrecision(4)}</td><td>{formatOptionalMetric(metrics.deltaCosineSimilarity ?? undefined)}</td></>;
+      })()}</tr>
+      : <tr key={`${head.tensorName}-${head.headIndex}-${index}`}>{leading}{(() => {
+        const metrics = head.metrics as WeightDiffMetrics;
+        return <><td>{metrics.relativeL2Delta.toPrecision(4)}</td><td>{formatOptionalMetric(metrics.cosineSimilarity ?? undefined)}</td><td>{metrics.changedFraction.toPrecision(4)}</td></>;
+      })()}</tr>;
+  });
+
+  return (
+    <section className="weight-report" aria-label="Weight analysis report">
+      <div className="section-title-row">
+        <div><h3>{isConflictReport(report) ? "Conflict radar report" : "Weight diff report"}</h3><p className="weight-report-meta">Schema {report.schemaVersion} · Alter commit <code>{report.alterCommit}</code> · {new Date(report.createdUtc).toLocaleString()}</p></div>
+        <div className="weight-report-actions"><button className="text-button" type="button" onClick={downloadJson}>Download JSON</button><button className="text-button" type="button" onClick={downloadSvg}>Download heatmap SVG</button></div>
+      </div>
+      <p className="weight-report-assumptions">
+        {isConflictReport(report) ? "Conflict labels are weight-geometry heuristics; they do not estimate merge quality." : "Weight differences describe stored parameters and do not establish behavioral change."}
+        {" "}Noise floor policy: {report.noiseFloorPolicy.description} Report τ = <code>{report.noiseFloorPolicy.tau.toExponential(2)}</code>.
+        {report.noiseFloorPolicy.override !== undefined ? ` Explicit override ${report.noiseFloorPolicy.override.toExponential(2)}.` : " Per-tensor values use the largest dtype default for each comparison."}
+      </p>
+      <div className="weight-report-provenance">
+        <div><strong>Base</strong><span>{primarySource.location}</span><small>{primarySource.kind} · {primarySource.shardCount} shard{primarySource.shardCount === 1 ? "" : "s"}</small></div>
+        {otherSources.map((source, index) => <div key={`${source.location}-${index}`}><strong>{isConflictReport(report) ? `Model ${index === 0 ? "A" : "B"}` : "Target"}</strong><span>{source.location}</span><small>{source.kind} · {source.shardCount} shard{source.shardCount === 1 ? "" : "s"}</small></div>)}
+        <div><strong>Read</strong><span>{formatBytes(report.limitsApplied.bytesRead)} actual bytes</span><small>Accounted decoded chunk estimate {formatBytes(report.limitsApplied.peakDecodedBytes)} · configured chunk cap {formatBytes(report.limitsApplied.maxDecodedBytes)}. Neither value measures total browser process memory.</small></div>
+      </div>
+      <div className="weight-report-summary">
+        <span>{FORMATTER.format(report.summary.matchedTensorCount)} matched</span>
+        <span>{FORMATTER.format(report.summary.vocabResizedTensorCount)} vocabulary resized</span>
+        <span>{FORMATTER.format(report.summary.shapeMismatchTensorCount)} shape mismatch</span>
+        <span>{FORMATTER.format(report.summary.skippedUnsupportedDtypeCount)} dtype skipped</span>
+        <span>{FORMATTER.format(report.summary.skippedNonFiniteValuesCount)} non-finite skipped</span>
+        {isConflictReport(report) && <>
+          <span>{FORMATTER.format(report.summary.missingInModelACount)} missing in Model A</span>
+          <span>{FORMATTER.format(report.summary.missingInModelBCount)} missing in Model B</span>
+        </>}
+      </div>
+      {report.warnings.map((warning, index) => <p className="weight-report-warning" key={`${warning.code}-${warning.tensorName ?? index}`}>{warning.code}: {warning.message}</p>)}
+      <h4>Layer by component</h4>
+      {report.componentRollups.length > 0 ? (
+        <div className="weight-heatmap-scroll" role="group" aria-label={isConflictReport(report) ? "Interactive layer by component sign-conflict heatmap" : "Interactive layer by component relative L2 heatmap"}>
+          <svg className="weight-heatmap-svg" width={heatWidth} height={heatHeight} viewBox={`0 0 ${heatWidth} ${heatHeight}`} role="group" aria-label={isConflictReport(report) ? "Layer by component sign conflict rate. Focus a cell for exact conflict, overlap, cosine, magnitude ratio, and head slice metrics." : "Layer by component relative L2 delta. Focus a cell for exact delta, cosine, changed fraction, and head slice metrics."}>
+            <text x="8" y="18" className="heatmap-title">{isConflictReport(report) ? "Sign conflict rate" : "Relative L2 delta"}</text>
+            {heatComponents.map((component, column) => <text key={component} x={heatLeft + column * heatCellWidth + 5} y="29" className="heatmap-axis-label">{component}</text>)}
+            {heatLayers.map((layer, rowIndex) => {
+              const layerRollups = visibleHeatmapRollups.filter((item) => item.layerIndex === layer);
+              return <g key={layer === null ? "global" : `layer-${layer}`}>
+                <text x="8" y={heatTop + rowIndex * heatCellHeight + 21} className="heatmap-axis-label">{layer === null ? "Global" : `Layer ${layer}`}</text>
+                {heatComponents.map((component, columnIndex) => {
+                  const item = layerRollups.find((rollup) => rollup.component === component);
+                  const value = item ? heatCellValue(report, item) : null;
+                  const description = item ? heatCellDescription(report, item) : `${layer === null ? "Global" : `Layer ${layer}`}, ${component}: no component rollup`;
+                  const x = heatLeft + columnIndex * heatCellWidth;
+                  const y = heatTop + rowIndex * heatCellHeight;
+                  const selected = !!item && (selectedLayer === (layer === null ? "global" : layer) || selectedComponent === component);
+                  const fill = heatCellColor(report, value);
+                  const opacity = value === null ? 0.24 : isConflictReport(report) ? Math.min(0.9, 0.2 + value * 0.62) : Math.min(0.9, 0.2 + (value / (1 + value)) * 0.62);
+                  return <g key={`${layer}-${component}`}>
+                    <rect x={x} y={y} width={heatCellWidth - 4} height={heatCellHeight - 4} rx="2" fill={fill} fillOpacity={opacity} stroke={selected ? "var(--wb-ink)" : "var(--wb-line)"} strokeWidth={selected ? 2 : 1} />
+                    {item ? <rect x={x} y={y} width={heatCellWidth - 4} height={heatCellHeight - 4} rx="2" fill="transparent" stroke="transparent" role="button" tabIndex={0} aria-label={`${description}; ${item.tensorCount} tensors`} aria-pressed={selected} onClick={() => toggleHeatmapCell(item)} onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleHeatmapCell(item); }
+                    }}><title>{description}</title></rect> : null}
+                    <text x={x + (heatCellWidth - 4) / 2} y={y + 22} textAnchor="middle" className="heatmap-cell-value" aria-hidden="true">{value === null ? "—" : value.toPrecision(3)}</text>
+                  </g>;
+                })}
+              </g>;
+            })}
+          </svg>
+          {sortedHeatmapRollups.length > visibleHeatmapRollups.length && <p>Heatmap shows the first 64 layers plus global components. The tensor table retains the full report.</p>}
+        </div>
+      ) : <p className="muted-copy">No component rollups were found in the selected report.</p>}
+      <div className="section-title-row weight-table-heading"><div><h4>Tensor measurements</h4></div><button type="button" className="text-button" onClick={() => { setSelectedLayer(null); setSelectedComponent(null); }}>Clear heatmap filter</button></div>
+      <div className="weight-table-controls">
+        <label htmlFor="weight-report-search">Filter tensor names</label>
+        <input id="weight-report-search" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search tensor name" />
+        <span>{selectedLayer === null ? "All layers" : selectedLayer === "global" ? "Global tensors" : `Layer ${selectedLayer}`}{selectedComponent ? ` · ${selectedComponent}` : ""}</span>
+      </div>
+      <div className="weight-table-scroll">
+        <table className="weight-table">
+          <thead><tr>
+            <th><button type="button" onClick={() => toggleSort("name")}>Tensor name</button></th>
+            <th><button type="button" onClick={() => toggleSort("layer")}>Layer</button></th>
+            <th>Status</th><th>Missing sources</th><th>Shape</th><th>Added vocabulary rows</th><th>Dtype</th>
+            {isConflictReport(report) ? <><th>Sign conflicts</th><th>Delta cosine</th><th>A/B ratio</th><th>Geometry label</th></> : <><th>Relative L2</th><th>Cosine</th><th>Changed fraction</th></>}<th>τ used</th>
+          </tr></thead>
+          <tbody>{visibleRows.map((row) => {
+            const shape = isConflictReport(report)
+              ? (() => { const item = row as ConflictRadarReport["tensors"][number]; return `${item.baseShape?.join("×") ?? "—"} / ${item.modelAShape?.join("×") ?? "—"} / ${item.modelBShape?.join("×") ?? "—"}`; })()
+              : (() => { const item = row as WeightDiffReport["tensors"][number]; return `${item.baseShape?.join("×") ?? "—"} / ${item.targetShape?.join("×") ?? "—"}`; })();
+            const dtypes = isConflictReport(report)
+              ? (() => { const item = row as ConflictRadarReport["tensors"][number]; return [item.baseDtype, item.modelADtype, item.modelBDtype].filter(Boolean).join(" / "); })()
+              : (() => { const item = row as WeightDiffReport["tensors"][number]; return [item.baseDtype, item.targetDtype].filter(Boolean).join(" / "); })();
+            const noise = reportNoiseFloor(row);
+            const missingSources = "missingSources" in row ? row.missingSources ?? [] : [];
+            const missingLabel = isConflictReport(report)
+              ? missingSources.map((source) => source === "modelA" ? "Model A" : source === "modelB" ? "Model B" : "Base").join(", ")
+              : row.status === "missingInBase" ? "Base" : row.status === "missingInTarget" ? "Target" : "";
+            const addedRows = row.status !== "vocabResized" ? "—" : isConflictReport(report)
+              ? (() => { const item = row as ConflictRadarReport["tensors"][number]; return `Base ${item.addedRowsBase ?? 0} · A ${item.addedRowsModelA ?? 0} · B ${item.addedRowsModelB ?? 0}`; })()
+              : (() => { const item = row as WeightDiffReport["tensors"][number]; return `Base ${item.addedRowsBase ?? 0} · Target ${item.addedRowsTarget ?? 0}`; })();
+            return <tr key={row.name}>
+              <th scope="row" title={row.name}>{row.name}</th><td>{row.layerIndex ?? "Global"}</td><td>{row.status}</td><td>{missingLabel || "—"}</td><td>{shape}</td><td>{addedRows}</td><td>{dtypes || "—"}</td>
+              {isConflictReport(report) ? <><td>{formatMetric(metricValue(row, "signConflictRate"))}</td><td>{formatMetric(metricValue(row, "deltaCosineSimilarity"))}</td><td>{formatMetric(metricValue(row, "magnitudeRatio"))}</td><td>{String(reportMetrics(row)?.classification ?? "—")}</td></> : <><td>{formatMetric(metricValue(row, "relativeL2Delta"))}</td><td>{formatMetric(metricValue(row, "cosineSimilarity"))}</td><td>{formatMetric(metricValue(row, "changedFraction"))}</td></>}
+              <td className="weight-noise-floor">{noise === null ? "—" : noise.toExponential(1)}</td>
+            </tr>;
+          })}</tbody>
+        </table>
+      </div>
+      <p className="weight-table-note">Showing {Math.min(visibleRows.length, MAX_RENDERED_REPORT_ROWS)} of {FORMATTER.format(rows.length)} filtered tensors. The table is bounded to {MAX_RENDERED_REPORT_ROWS} rendered rows. {filters || "No input filters recorded in this report."}</p>
+      {!!report.headSlices?.length && <details className="weight-advisory weight-head-slices">
+        <summary>Attention head slices ({report.headSlices.length})</summary>
+        <p>Head-level rows are present in this report. Metrics describe the selected tensor slices and use the report’s stated noise floor.</p>
+        <div className="weight-table-scroll">
+          <table className="weight-table">
+            <thead><tr><th>Layer</th><th>Component</th><th>Head</th><th>Tensor</th>{isConflictReport(report) ? <><th>Sign conflict</th><th>Active overlap</th><th>Delta cosine</th></> : <><th>Relative L2</th><th>Cosine</th><th>Changed fraction</th></>}</tr></thead>
+            <tbody>{renderedHeadSlices}</tbody>
+          </table>
+        </div>
+        {report.headSlices.length > MAX_RENDERED_REPORT_ROWS && <p>Showing {MAX_RENDERED_REPORT_ROWS} of {report.headSlices.length} head slices in the browser. The JSON download retains all {report.headSlices.length} slices.</p>}
+      </details>}
+      {report.mergeAdvisory.recommendations.length > 0 && <details className="weight-advisory"><summary>Diagnostic weight-geometry notes ({report.mergeAdvisory.recommendations.length})</summary><p>{report.mergeAdvisory.summary}</p><ul>{report.mergeAdvisory.recommendations.slice(0, 20).map((recommendation, index) => <li key={`${recommendation.kind}-${recommendation.tensorName ?? index}`}>{recommendation.explanation}</li>)}</ul></details>}
+    </section>
+  );
+}
+
+function parseWeightFileSet(files: File[], label: string): BrowserCheckpointSelection {
+  const configurations = files.filter((file) => file.name.toLowerCase() === "config.json");
+  const indexes = files.filter((file) => file.name.toLowerCase() === "model.safetensors.index.json");
+  const weights = files.filter((file) => file.name.toLowerCase().endsWith(".safetensors"));
+  if (configurations.length > 1 || indexes.length > 1) throw new Error(`${label}: select at most one config.json and one Safetensors index.`);
+  if (!weights.length) throw new Error(`${label}: select at least one .safetensors file, or enter a remote URL.`);
+  if (weights.length > 64) throw new Error(`${label}: browser analysis accepts at most 64 Safetensors shards per checkpoint.`);
+  return { files: weights, ...(configurations[0] ? { configurationFile: configurations[0] } : {}), ...(indexes[0] ? { indexFile: indexes[0] } : {}), label };
+}
+
+function makeSyntheticSafetensors(label: string, tensors: Array<{ name: string; values: number[] }>): BrowserCheckpointSelection {
+  let offset = 0;
+  const payload = new Uint8Array(tensors.reduce((total, tensor) => total + tensor.values.length * 4, 0));
+  const payloadView = new DataView(payload.buffer);
+  const header: Record<string, { dtype: "F32"; shape: [2, 2]; data_offsets: [number, number] }> = {};
+  for (const tensor of tensors) {
+    if (tensor.values.length !== 4 || tensor.values.some((value) => !Number.isFinite(value))) throw new Error("The bundled synthetic fixture is invalid.");
+    const start = offset;
+    for (const value of tensor.values) {
+      payloadView.setFloat32(offset, value, true);
+      offset += 4;
+    }
+    header[tensor.name] = { dtype: "F32", shape: [2, 2], data_offsets: [start, offset] };
+  }
+  const serialized = new TextEncoder().encode(JSON.stringify(header));
+  const paddedLength = Math.ceil(serialized.byteLength / 8) * 8;
+  const headerBytes = new Uint8Array(paddedLength);
+  headerBytes.fill(0x20);
+  headerBytes.set(serialized);
+  const prefix = new Uint8Array(8);
+  new DataView(prefix.buffer).setBigUint64(0, BigInt(headerBytes.byteLength), true);
+  const file = new File([prefix, headerBytes, payload], `${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.safetensors`, { type: "application/octet-stream" });
+  return { files: [file], label: `${label} · bundled synthetic fixture` };
+}
+
+function bundledSyntheticRadarSelections(): [BrowserCheckpointSelection, BrowserCheckpointSelection, BrowserCheckpointSelection] {
+  const projection = "model.layers.0.self_attn.q_proj.weight";
+  const embedding = "model.embed_tokens.weight";
+  return [
+    makeSyntheticSafetensors("base", [{ name: projection, values: [0.2, -0.1, 0.4, 0.3] }, { name: embedding, values: [0.1, 0.2, -0.2, 0.3] }]),
+    makeSyntheticSafetensors("model-a", [{ name: projection, values: [0.5, -0.1, 0.2, 0.3] }, { name: embedding, values: [0.1, 0.25, -0.2, 0.3] }]),
+    makeSyntheticSafetensors("model-b", [{ name: projection, values: [-0.1, 0.1, 0.4, 0.0] }, { name: embedding, values: [0.1, 0.2, -0.2, 0.35] }]),
+  ];
+}
+
+function WeightAnalysisPanel({ client, workerReady, busy, setBusy }: {
+  client: BrowserWorkerClient | null;
+  workerReady: boolean;
+  busy: string | null;
+  setBusy: (value: string | null) => void;
+}) {
+  const [mode, setMode] = useState<"diff" | "radar" | "load">("diff");
+  const [baseFiles, setBaseFiles] = useState<File[]>([]);
+  const [targetFiles, setTargetFiles] = useState<File[]>([]);
+  const [modelAFiles, setModelAFiles] = useState<File[]>([]);
+  const [modelBFiles, setModelBFiles] = useState<File[]>([]);
+  const [urls, setUrls] = useState({ base: "", target: "", modelA: "", modelB: "" });
+  const [configUrls, setConfigUrls] = useState({ base: "", target: "", modelA: "", modelB: "" });
+  const [layerFilter, setLayerFilter] = useState("");
+  const [componentFilter, setComponentFilter] = useState<CanonicalWeightComponent[]>([]);
+  const [nameFilter, setNameFilter] = useState("");
+  const [noiseFloor, setNoiseFloor] = useState("");
+  const [remoteLimitMiB, setRemoteLimitMiB] = useState("256");
+  const [report, setReport] = useState<WeightReport | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [progress, setProgress] = useState<string | null>(null);
+  const basePicker = useRef<HTMLInputElement>(null);
+  const targetPicker = useRef<HTMLInputElement>(null);
+  const modelAPicker = useRef<HTMLInputElement>(null);
+  const modelBPicker = useRef<HTMLInputElement>(null);
+  const reportPicker = useRef<HTMLInputElement>(null);
+  const activeRequest = useRef<string | null>(null);
+
+  const pickFiles = (setter: (files: File[]) => void) => (event: React.ChangeEvent<HTMLInputElement>) => {
+    setter(Array.from(event.target.files ?? []));
+    event.target.value = "";
+    setMessage(null);
+  };
+
+  const makeSelection = (key: keyof typeof urls, files: File[], label: string): BrowserCheckpointSelection => {
+    const url = urls[key].trim();
+    if (url) {
+      if (files.length) throw new Error(`${label}: clear the selected local files or empty the URL before starting.`);
+      const indexUrl = /(?:^|\/)model\.safetensors\.index\.json(?:[?#].*)?$/i.test(url) ? url : undefined;
+      return { url, ...(indexUrl ? { indexUrl } : {}), ...(configUrls[key].trim() ? { configurationUrl: configUrls[key].trim() } : {}), label };
+    }
+    return parseWeightFileSet(files, label);
+  };
+
+  const readReport = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > MAX_WEIGHT_REPORT_IMPORT_BYTES) { setMessage(`JSON reports above ${formatBytes(MAX_WEIGHT_REPORT_IMPORT_BYTES)} are rejected before reading.`); return; }
+    try {
+      const input: unknown = parseJsonRejectingDuplicateKeys(await file.text());
+      if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Choose a versioned Alter Weight Diff or Conflict Radar JSON report.");
+      const operation = (input as { operation?: unknown }).operation;
+      const validation = operation === "weight-diff" ? validateWeightDiffReport(input)
+        : operation === "conflict-radar" ? validateConflictRadarReport(input)
+          : null;
+      if (!validation) throw new Error("Choose a versioned Alter Weight Diff or Conflict Radar JSON report.");
+      if (!validation.valid || !validation.value) throw new Error(`Report validation failed: ${validation.errors.slice(0, 4).map((item) => `${item.path} ${item.message}`).join("; ")}`);
+      setReport(validation.value);
+      setMode("load");
+      setMessage("Validated report loaded in this browser. Report loading does not read model weights or contact a source URL.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Report could not be loaded.");
+    }
+  };
+
+  const runAnalysis = async (preset?: { mode: "diff" | "radar"; selections: BrowserCheckpointSelection[] }) => {
+    if (!client || !workerReady || busy) return;
+    const analysisMode = preset?.mode ?? (mode === "radar" ? "radar" : "diff");
+    let options: BrowserWeightAnalysisOptions;
+    try {
+      let selections = preset?.selections;
+      if (preset) {
+        options = {};
+      } else {
+        const layers = layerFilter.trim()
+          ? layerFilter.split(",").map((value) => Number(value.trim()))
+          : undefined;
+        if (layers?.some((layer) => !Number.isSafeInteger(layer) || layer < 0)) throw new Error("Layer filter must be comma-separated non-negative integers.");
+        const parsedNoise = noiseFloor.trim() ? Number(noiseFloor) : undefined;
+        if (parsedNoise !== undefined && (!Number.isFinite(parsedNoise) || parsedNoise <= 0 || parsedNoise > 1)) throw new Error("Noise floor must be greater than zero and at most one.");
+        const remoteBytes = Number(remoteLimitMiB) * 1024 * 1024;
+        if (!Number.isSafeInteger(remoteBytes) || remoteBytes < 1024 * 1024 || remoteBytes > 3_000_000_000) throw new Error("Remote byte cap must be between 1 MiB and 3,000,000,000 bytes.");
+        options = {
+          ...(layers?.length ? { layers } : {}),
+          ...(componentFilter.length ? { components: componentFilter } : {}),
+          ...(nameFilter.trim() ? { tensorPatterns: [nameFilter.trim()] } : {}),
+          ...(parsedNoise === undefined ? {} : { noiseFloor: parsedNoise }),
+          maxRemoteBytes: remoteBytes,
+        };
+        selections = analysisMode === "diff"
+          ? [makeSelection("base", baseFiles, "Base"), makeSelection("target", targetFiles, "Target")]
+          : [makeSelection("base", baseFiles, "Base"), makeSelection("modelA", modelAFiles, "Model A"), makeSelection("modelB", modelBFiles, "Model B")];
+      }
+      if (!selections) throw new Error("Checkpoint selection is incomplete.");
+      const id = requestId();
+      activeRequest.current = id;
+      setReport(null);
+      setMessage(null);
+      setProgress("Preparing bounded tensor reads");
+      setBusy(analysisMode === "diff" ? "Comparing checkpoint weights" : "Comparing three checkpoints");
+      const response = analysisMode === "diff"
+        ? await client.request({ id, type: "RUN_WEIGHT_DIFF", base: selections[0]!, target: selections[1]!, options }, (item) => setProgress(`${item.phase} · ${item.completedSteps ?? 0} of ${item.totalSteps ?? 0}`))
+        : await client.request({ id, type: "RUN_CONFLICT_RADAR", base: selections[0]!, modelA: selections[1]!, modelB: selections[2]!, options }, (item) => setProgress(`${item.phase} · ${item.completedSteps ?? 0} of ${item.totalSteps ?? 0}`));
+      if (response.type === "CANCELLED") { setProgress("Weight analysis cancelled"); return; }
+      const raw = response.type === "WEIGHT_DIFF_REPORT" || response.type === "CONFLICT_RADAR_REPORT" ? response.report : null;
+      if (!raw) throw new Error("The worker returned an unexpected weight analysis response.");
+      const validation = raw.operation === "weight-diff" ? validateWeightDiffReport(raw)
+        : raw.operation === "conflict-radar" ? validateConflictRadarReport(raw) : null;
+      if (!validation?.valid || !validation.value) throw new Error("The browser produced a report that failed its shared schema validation.");
+      setReport(validation.value);
+      setMode(validation.value.operation === "weight-diff" ? "diff" : "radar");
+      setMessage(null);
+      setProgress(null);
+    } catch (error) {
+      setMessage(error instanceof BrowserWorkerError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : "Weight analysis failed.");
+      setProgress(null);
+    } finally {
+      activeRequest.current = null;
+      setBusy(null);
+    }
+  };
+
+  const runBundledSyntheticFixture = () => {
+    const selections = bundledSyntheticRadarSelections();
+    setMode("radar");
+    setBaseFiles(selections[0].files as File[]);
+    setModelAFiles(selections[1].files as File[]);
+    setModelBFiles(selections[2].files as File[]);
+    setTargetFiles([]);
+    setUrls({ base: "", target: "", modelA: "", modelB: "" });
+    setConfigUrls({ base: "", target: "", modelA: "", modelB: "" });
+    void runAnalysis({ mode: "radar", selections });
+  };
+
+  const cancelAnalysis = async () => {
+    if (!client || !activeRequest.current) return;
+    const targetRequestId = activeRequest.current;
+    try { await client.request({ id: requestId(), type: "CANCEL_EXPERIMENT", targetRequestId }); }
+    catch (error) { setMessage(error instanceof Error ? error.message : "Could not cancel the analysis."); }
+  };
+
+  const selectedFilesBySource = { base: baseFiles, target: targetFiles, modelA: modelAFiles, modelB: modelBFiles };
+  const clearFilesBySource = { base: () => setBaseFiles([]), target: () => setTargetFiles([]), modelA: () => setModelAFiles([]), modelB: () => setModelBFiles([]) };
+  const remoteFields = (key: keyof typeof urls, label: string) => <div className="weight-source-fields">
+    <label htmlFor={`weight-source-${key}`}>{label} Safetensors file or index URL</label>
+    <input id={`weight-source-${key}`} type="url" value={urls[key]} onChange={(event) => setUrls((current) => ({ ...current, [key]: event.target.value }))} placeholder="https://host/path/model.safetensors" />
+    {selectedFilesBySource[key].length > 0 && <button className="text-button" type="button" onClick={clearFilesBySource[key]}>Clear {selectedFilesBySource[key].length} selected local file{selectedFilesBySource[key].length === 1 ? "" : "s"}</button>}
+    <label htmlFor={`weight-config-${key}`}>{label} config.json URL (optional fingerprint)</label>
+    <input id={`weight-config-${key}`} type="url" value={configUrls[key]} onChange={(event) => setConfigUrls((current) => ({ ...current, [key]: event.target.value }))} placeholder="https://host/path/config.json" />
+  </div>;
+
+  return (
+    <section className="weight-analysis-section" aria-labelledby="weight-analysis-title">
+      <div className="section-title-row"><div><h3 id="weight-analysis-title">Weight Diff &amp; Conflict Radar</h3><p className="muted-copy">Compare selected tensors in bounded chunks. Analysis reads weights locally or from explicit HTTP Range URLs; it does not run a model.</p></div></div>
+      <div className="weight-mode-tabs" role="group" aria-label="Weight analysis mode">
+        <button type="button" aria-pressed={mode === "diff"} className={mode === "diff" ? "is-active" : ""} onClick={() => setMode("diff")}>2-way diff</button>
+        <button type="button" aria-pressed={mode === "radar"} className={mode === "radar" ? "is-active" : ""} onClick={() => setMode("radar")}>3-way conflict radar</button>
+        <button type="button" aria-pressed={mode === "load"} className={mode === "load" ? "is-active" : ""} onClick={() => { setMode("load"); reportPicker.current?.click(); }}>Load JSON report</button>
+      </div>
+      <input ref={basePicker} type="file" multiple accept=".safetensors,.json" className="visually-hidden" tabIndex={-1} aria-label="Choose local base Safetensors shards, optional config.json and index" onChange={pickFiles(setBaseFiles)} />
+      <input ref={targetPicker} type="file" multiple accept=".safetensors,.json" className="visually-hidden" tabIndex={-1} aria-label="Choose local target Safetensors shards, optional config.json and index" onChange={pickFiles(setTargetFiles)} />
+      <input ref={modelAPicker} type="file" multiple accept=".safetensors,.json" className="visually-hidden" tabIndex={-1} aria-label="Choose local Model A Safetensors shards, optional config.json and index" onChange={pickFiles(setModelAFiles)} />
+      <input ref={modelBPicker} type="file" multiple accept=".safetensors,.json" className="visually-hidden" tabIndex={-1} aria-label="Choose local Model B Safetensors shards, optional config.json and index" onChange={pickFiles(setModelBFiles)} />
+      <input ref={reportPicker} type="file" accept="application/json,.json" className="visually-hidden" tabIndex={-1} aria-label="Load a versioned Weight Diff or Conflict Radar JSON report" onChange={readReport} />
+      {mode !== "load" ? <>
+        <div className="weight-source-grid">
+          <div className="weight-source-block"><h4>Base checkpoint</h4><button className="button button-secondary" type="button" disabled={busy !== null} onClick={() => basePicker.current?.click()}>{baseFiles.length ? `${baseFiles.length} local files selected` : "Choose local base files"}</button>{remoteFields("base", "Base")}</div>
+          {mode === "diff" ? <div className="weight-source-block"><h4>Target checkpoint</h4><button className="button button-secondary" type="button" disabled={busy !== null} onClick={() => targetPicker.current?.click()}>{targetFiles.length ? `${targetFiles.length} local files selected` : "Choose local target files"}</button>{remoteFields("target", "Target")}</div>
+            : <><div className="weight-source-block"><h4>Model A</h4><button className="button button-secondary" type="button" disabled={busy !== null} onClick={() => modelAPicker.current?.click()}>{modelAFiles.length ? `${modelAFiles.length} local files selected` : "Choose Model A files"}</button>{remoteFields("modelA", "Model A")}</div><div className="weight-source-block"><h4>Model B</h4><button className="button button-secondary" type="button" disabled={busy !== null} onClick={() => modelBPicker.current?.click()}>{modelBFiles.length ? `${modelBFiles.length} local files selected` : "Choose Model B files"}</button>{remoteFields("modelB", "Model B")}</div></>}
+        </div>
+        <div className="weight-filter-grid">
+          <label>Layer filter<input type="text" value={layerFilter} onChange={(event) => setLayerFilter(event.target.value)} placeholder="0, 14, 31" aria-label="Filter by layer indices" /></label>
+          <label>Tensor name glob<input type="text" value={nameFilter} onChange={(event) => setNameFilter(event.target.value)} placeholder="*attn*.weight" aria-label="Filter by tensor name glob" /></label>
+          <label>Noise floor τ<input type="number" min="0.000000001" max="1" step="any" value={noiseFloor} onChange={(event) => setNoiseFloor(event.target.value)} placeholder="dtype default" aria-label="Noise floor in absolute weight difference units" /></label>
+          <label>Remote byte cap (MiB)<input type="number" min="1" max="2861" step="1" value={remoteLimitMiB} onChange={(event) => setRemoteLimitMiB(event.target.value)} aria-label="Maximum remote bytes to read in MiB" /></label>
+          <label className="weight-component-filter">Components<select multiple size={4} value={componentFilter} onChange={(event) => setComponentFilter(Array.from(event.target.selectedOptions, (option) => option.value as CanonicalWeightComponent))} aria-label="Filter by canonical tensor components">{WEIGHT_COMPONENTS.map((component) => <option key={component} value={component}>{component}</option>)}</select></label>
+        </div>
+        <p className="weight-limit-note">Default dtype noise floors: F32 1e-6, F16 1e-3, BF16 1e-2. Browser analysis is capped at 3,000,000,000 combined source bytes, 64 shards per checkpoint, 100,000 tensors, and bounded 4 MiB source chunks. Browser comparisons do not compute attention head slices; load a native CLI JSON report created with <code>alter diff --heads</code> or <code>alter radar --heads</code> to inspect those rows. Remote URLs require CORS and exact HTTP Range responses.</p>
+        <div className="weight-run-actions"><button className="button button-primary" type="button" disabled={!workerReady || busy !== null} onClick={() => void runAnalysis()}>{busy ? "Analysis running…" : mode === "diff" ? "Run 2-way diff" : "Run 3-way radar"}</button><button className="button button-secondary" type="button" disabled={!workerReady || busy !== null} onClick={runBundledSyntheticFixture}>Try bundled synthetic fixture</button>{busy && <button className="text-button" type="button" onClick={() => void cancelAnalysis()}>Cancel</button>}</div>
+        <p className="weight-limit-note">The bundled fixture uses tiny synthetic tensors generated in this browser. It is not a pretrained checkpoint and does not execute a model.</p>
+      </> : <div className="weight-load-note"><p>Load a validated Weight Diff or Conflict Radar JSON report. The report is capped at {formatBytes(MAX_WEIGHT_REPORT_IMPORT_BYTES)} and does not load model weights.</p><button className="button button-secondary" type="button" onClick={() => reportPicker.current?.click()}>Choose JSON report</button></div>}
+      {progress && <p className="operation-status" role="status">{progress}</p>}
+      {message && <p className="weight-analysis-message" role="alert">{message}</p>}
+      {report && <WeightReportResult report={report} filters={mode === "load" ? "Imported report; original input filters are not available unless recorded by the report." : [layerFilter, nameFilter, componentFilter.join(", ")].filter(Boolean).join(" · ")} />}
     </section>
   );
 }
@@ -823,6 +1362,8 @@ export function Workbench() {
           )}
 
           <RuntimePanel profile={runtimeProfile} manifest={manifest} modelReport={modelReport} memoryEstimate={memoryEstimate} metadataWarning={metadataWarning} metadataOnlyReason={metadataOnlyReason} denseExecution={denseExecution} denseExecutionReason={denseExecutionReason} />
+
+          <WeightAnalysisPanel client={clientRef.current} workerReady={workerReady} busy={busy} setBusy={setBusy} />
 
           <section className="tensor-section" aria-label="Selected tensor details">
             <div className="section-title-row"><div><p className="field-label">Tensor details</p><h3>{selectedTensor?.name ?? "Choose a part"}</h3></div>
