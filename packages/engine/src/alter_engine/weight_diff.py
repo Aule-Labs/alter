@@ -141,7 +141,16 @@ def infer_canonical_component(name: str) -> tuple[int | None, str]:
         ):
             return layer, "attn_qkv"
         if any(
-            token in lower for token in ("q_proj", "query.weight", "query.bias", ".q.")
+            token in lower
+            for token in (
+                "q_proj",
+                "query.weight",
+                "query.bias",
+                "q_attn.weight",
+                "q_attn.bias",
+                ".q_attn.",
+                ".q.",
+            )
         ):
             return layer, "attn_q"
         if any(token in lower for token in ("k_proj", "key.weight", "key.bias", ".k.")):
