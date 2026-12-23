@@ -91,7 +91,7 @@
 .workbench-shell .rail-resource dd { color: var(--wb-secondary); font-family: var(--font-mono, ui-monospace, monospace); font-size: 9px; }
 .workbench-shell .rail-resource code { overflow-wrap: anywhere; color: var(--wb-secondary); font-size: 8px; }
 
-.workbench-shell .workbench-content { width: min(100%, 1260px); margin: 0 auto; padding: 36px clamp(24px, 4vw, 58px) 68px; }
+.workbench-shell .workbench-content { min-width: 0; width: min(100%, 1260px); margin: 0 auto; padding: 36px clamp(24px, 4vw, 58px) 68px; }
 .workbench-shell .workbench-content-head { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding-bottom: 23px; border-bottom: 1px solid var(--wb-line); }
 .workbench-shell .workbench-content-head .field-label { margin: 0; color: var(--wb-dim); font-size: 9px; letter-spacing: .13em; }
 .workbench-shell .workbench-content-head h2 { margin-top: 8px; color: var(--wb-ink); font-family: var(--font-display, Georgia, serif); font-size: clamp(25px, 2.3vw, 32px); font-weight: 520; letter-spacing: -.04em; }
@@ -225,7 +225,7 @@
   .workbench-shell .workbench-header h1 { font-size: 12px; }
   .workbench-shell .workbench-header-actions { margin-left: auto; }
   .workbench-shell .workbench-docs { font-size: 10px; }
-  .workbench-shell .workbench-main { min-height: calc(100vh - 60px); grid-template-columns: 1fr; }
+  .workbench-shell .workbench-main { min-height: calc(100vh - 60px); grid-template-columns: minmax(0, 1fr); }
   .workbench-shell .model-rail { display: block; padding: 15px 16px 12px; border-right: 0; border-bottom: 1px solid var(--wb-line); }
   .workbench-shell .rail-select { width: 100%; margin-top: 12px; }
   .workbench-shell .model-tree-wrap { margin-top: 14px; padding-top: 12px; }

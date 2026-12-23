@@ -83,6 +83,24 @@ describe("browser Weight Diff and Conflict Radar", () => {
     expect(report.summary.missingInModelBCount).toBe(0);
   });
 
+  it("uses the native canonical attention names and layer prefixes", async () => {
+    const cases = [
+      { name: "transformer.h.0.attn.q_attn.weight", component: "attn_q", layerIndex: 0 },
+      { name: "transformer.h.0.attn.qkv.weight", component: "attn_qkv", layerIndex: 0 },
+      { name: "transformer.layer.0.attn.q_attn.weight", component: "attn_q", layerIndex: 0 },
+      { name: "transformer.blocks.0.attn.qkv.weight", component: "attn_qkv", layerIndex: 0 },
+      { name: "transformer.block.0.attn.qkv.weight", component: "attn_qkv", layerIndex: 0 },
+    ] as const;
+    for (const item of cases) {
+      const report = await runBrowserWeightDiff(select(item.name, [0]), select(item.name, [1]), {
+        layers: [item.layerIndex],
+        components: [item.component],
+      });
+      expect(report.tensors).toHaveLength(1);
+      expect(report.tensors[0]).toMatchObject({ name: item.name, component: item.component, layerIndex: item.layerIndex });
+    }
+  });
+
   it("enforces file and byte caps before payload reads", async () => {
     const validSelection = select("weight", [1]);
     const oversizedFiles = Array.from({ length: 65 }, () => makeSafetensors("weight", [1]));

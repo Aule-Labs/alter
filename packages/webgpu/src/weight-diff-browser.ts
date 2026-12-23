@@ -481,16 +481,16 @@ async function loadCheckpoint(selection: BrowserCheckpointSelection, accounting:
 }
 
 function canonicalize(name: string): { layerIndex?: number; component: CanonicalWeightComponent } {
-  const layerMatch = /(?:^|\.)(?:h|layers|blocks)\.(\d+)(?:\.|$)/.exec(name);
+  const layerMatch = /(?:^|\.)(?:h|layers|layer|blocks|block)\.(\d+)(?:\.|$)/.exec(name);
   const layerIndex = layerMatch ? Number(layerMatch[1]) : undefined;
   const lower = name.toLowerCase();
   if (/(?:^|\.)(?:embed_tokens|wte|wpe|word_embeddings)(?:\.|$)/.test(lower)) return { component: "embed" };
   if (/(?:^|\.)(?:lm_head|embed_out)(?:\.|$)/.test(lower)) return { component: "lm_head" };
-  if (/(?:q_proj|query|\.q\.(?:weight|bias)|q_attn)(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_q" };
+  if (/(?:c_attn|query_key_value|qkv_proj|in_proj(?:_weight)?|qkv\.(?:weight|bias))(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_qkv" };
+  if (/(?:q_proj|query\.(?:weight|bias)|\.q\.(?:weight|bias)|q_attn)(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_q" };
   if (/(?:k_proj|key|\.k\.(?:weight|bias))(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_k" };
   if (/(?:v_proj|value|\.v\.(?:weight|bias))(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_v" };
   if (/(?:o_proj|c_proj|out_proj|dense)(?:\.|$)/.test(lower) && /(?:attn|attention)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_o" };
-  if (/(?:c_attn|query_key_value|qkv_proj|in_proj)(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "attn_qkv" };
   if (/(?:gate_proj|w_gate)(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "mlp_gate" };
   if (/(?:up_proj|c_fc|fc_in|dense_h_to_4h|wi_0|wi_1|w1)(?:\.|$)/.test(lower)) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "mlp_up" };
   if (/(?:down_proj|fc_out|dense_4h_to_h|wo|w2)(?:\.|$)/.test(lower) || (/c_proj\./.test(lower) && /(?:mlp|feed_forward)/.test(lower))) return { ...(layerIndex === undefined ? {} : { layerIndex }), component: "mlp_down" };
