@@ -177,19 +177,32 @@ class HttpRangeSource implements ByteSource {
     if (start === 0 && end <= this.initialPrefix.byteLength) {
       return this.initialPrefix.slice(start, end).buffer;
     }
+    const byteLength = end - start;
     const remaining = this.maxRemoteBytes - this.accounting.remoteBytesRead;
-    if (end - start > remaining) throw new AlterBrowserError("MODEL_TOO_LARGE", "Remote tensor ranges exceed the configured network-read cap.");
-    const response = await fetchRange(this.url, start, end, this.etag, this.signal);
-    const range = parseContentRange(response.headers.get("content-range"));
-    if (response.status !== 206 || !range || range.start !== start || range.end !== end - 1 || range.total !== this.size) {
-      throw new AlterBrowserError("MODEL_FORMAT_UNSUPPORTED", "The remote server did not return the requested exact byte range.");
+    if (byteLength > remaining) throw new AlterBrowserError("MODEL_TOO_LARGE", "Remote tensor ranges exceed the configured network-read cap.");
+
+    // Header JSON may be larger than one bounded network read. Assemble it from
+    // exact <=4 MiB ranges so the parser can honor the shared 16 MiB header cap
+    // without ever asking fetchRange to retain an oversized response body.
+    const assembled = new Uint8Array(byteLength);
+    let cursor = start;
+    while (cursor < end) {
+      if (this.signal.aborted) throw this.signal.reason ?? CANCELLED();
+      const chunkEnd = Math.min(end, cursor + MAX_CHUNK_SOURCE_BYTES);
+      const response = await fetchRange(this.url, cursor, chunkEnd, this.etag, this.signal);
+      const range = parseContentRange(response.headers.get("content-range"));
+      if (response.status !== 206 || !range || range.start !== cursor || range.end !== chunkEnd - 1 || range.total !== this.size) {
+        throw new AlterBrowserError("MODEL_FORMAT_UNSUPPORTED", "The remote server did not return the requested exact byte range.");
+      }
+      const bytes = new Uint8Array(response.bytes);
+      if (bytes.byteLength !== chunkEnd - cursor) throw new AlterBrowserError("MODEL_INVALID", "The remote server returned a truncated tensor byte range.");
+      assembled.set(bytes, cursor - start);
+      this.accounting.bytesRead += bytes.byteLength;
+      this.accounting.remoteBytesRead += bytes.byteLength;
+      if (this.accounting.remoteBytesRead > this.maxRemoteBytes) throw new AlterBrowserError("MODEL_TOO_LARGE", "Remote tensor ranges exceeded the configured network-read cap.");
+      cursor = chunkEnd;
     }
-    const bytes = response.bytes;
-    if (bytes.byteLength !== end - start) throw new AlterBrowserError("MODEL_INVALID", "The remote server returned a truncated tensor byte range.");
-    this.accounting.bytesRead += bytes.byteLength;
-    this.accounting.remoteBytesRead += bytes.byteLength;
-    if (this.accounting.remoteBytesRead > this.maxRemoteBytes) throw new AlterBrowserError("MODEL_TOO_LARGE", "Remote tensor ranges exceeded the configured network-read cap.");
-    return bytes;
+    return assembled.buffer;
   }
 }
 
@@ -303,7 +316,8 @@ function readIndex(value: unknown): { weightMap: Record<string, string>; shards:
   const shards = new Set<string>();
   for (const [tensorName, shard] of entries) {
     if (!tensorName || typeof shard !== "string" || shard.length === 0 || shard.startsWith("/") || /^[a-z]+:/i.test(shard)
-      || shard.split(/[\\/]/).some((part) => part === ".." || part === "." || part.length === 0)) {
+      || shard.includes("\\") || shard.includes("%")
+      || shard.split("/").some((part) => part === ".." || part === "." || part.length === 0)) {
       throw new AlterBrowserError("MODEL_INVALID", "The Safetensors index contains an unsafe shard path.");
     }
     shards.add(shard);
@@ -365,7 +379,7 @@ async function loadCheckpoint(selection: BrowserCheckpointSelection, accounting:
       const index = readIndex(indexValue)!;
       const shardBase = directoryUrl(indexUrl);
       for (const shardName of index.shards) {
-        const shardUrl = new URL(shardName, shardBase);
+        const shardUrl = new URL(shardName.split("/").map(encodeURIComponent).join("/"), shardBase);
         if (shardUrl.origin !== url.origin) throw new AlterBrowserError("MODEL_INVALID", "Remote index shards must stay on the index origin.");
         const source = await HttpRangeSource.open(shardUrl.href, accounting, maxRemoteBytes, signal, shardName);
         if (totalSize > MAX_MODEL_BYTES - source.size) throw new AlterBrowserError("MODEL_TOO_LARGE", "Combined selected checkpoint files exceed the 3,000,000,000-byte browser limit.");
@@ -529,12 +543,14 @@ function shapeComparison3(
     return { status, count: 0, missingSources };
   }
   if (!base || !modelA || !modelB) return { status: "shapeMismatch", count: 0 };
+  const allSame = base.shape.length === modelA.shape.length
+    && base.shape.length === modelB.shape.length
+    && base.shape.every((value, i) => value === modelA.shape[i] && value === modelB.shape[i]);
+  if (allSame) return { status: "matched", count: base.elementCount };
   const sameTail = base.shape.length >= 2
     && base.shape.length === modelA.shape.length
     && base.shape.length === modelB.shape.length
     && base.shape.slice(1).every((value, i) => value === modelA.shape[i + 1] && value === modelB.shape[i + 1]);
-  const allSame = sameTail && base.shape[0] === modelA.shape[0] && base.shape[0] === modelB.shape[0];
-  if (allSame) return { status: "matched", count: base.elementCount };
   if ((component === "embed" || component === "lm_head") && sameTail) {
     const rows = Math.min(base.shape[0]!, modelA.shape[0]!, modelB.shape[0]!);
     const rowElements = base.shape.slice(1).reduce((total, value) => total * value, 1);
