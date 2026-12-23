@@ -1,5 +1,44 @@
 # Alter capability status
 
+## Active local implementation — Weight Diff and Conflict Radar
+
+The CPU-native CLI and browser Workbench compare selected Safetensors tensor
+ranges with versioned reports. Diff compares a base and target; Radar compares
+two candidate deltas against one base. Both report weight geometry and explicit
+limits. Neither runs models or evaluates behavior. Canonical family-name
+mapping categorizes tensors; it does not add inference support. Browser
+comparisons do not emit head slices, though the UI can load a native JSON report.
+
+Local build and tests passed on code/test tree
+`927526ccfcfd65dd5346052605712e6009b516ba`: 167 JavaScript tests and 279 native
+tests. Build, lint, Ruff check, wheel build, package dry-run, 12 Playwright/axe
+route-width cases, and a loaded-fixture 375 px check passed. Exact counts and
+commands are in [`docs/dev/test-counts.md`](dev/test-counts.md). Headless after
+screenshots at 1280 px and 375 px were visually inspected for both routes. The
+Workbench table scrolls within the viewport at 375 px without page overflow.
+Runtime device probes were skipped; there is no physical-GPU or dark-mode claim.
+The implementation report and safety boundaries are in
+[`docs/dev/weight-diff-radar-report.md`](dev/weight-diff-radar-report.md).
+
+The full Ruff format check reports 28 files that would be reformatted and 14
+already formatted. The seven touched Python engine/test files pass the scoped
+format check. `packages/engine/src/alter_engine/cli.py` and
+`docs/tools/generate_full_summary_pdf.py` remain in their pre-existing
+unformatted style from `origin/main`; they were not reformatted to avoid
+unrelated churn. Cross-engine canonical-name mapping has regression coverage
+for the tested aliases. Native `--heads` emits slices only when every compared
+source has the same complete query-head, KV-head, and head-dimension tuple;
+otherwise it omits slices with a structured warning and retains ordinary
+metrics.
+
+At this snapshot, source PR, exact pushed-head CI, merge, static-site copy, and
+deployment remain pending. The code/test SHA above was locally verified; the
+current closeout documentation and LLM guide edits are uncommitted and need to
+be included in the source PR. After merge, build the bundle from source `main`,
+prepare the separate static-site PR, and run local plus production route and
+accessibility checks. ADR-0003 remains proposed until those release steps are
+complete.
+
 ## Latest integrated release — 2026-12-22
 
 The runtime-aware Workbench source merged through PR #20 at

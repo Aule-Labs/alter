@@ -31,6 +31,7 @@ DEFAULT_OUT = ROOT / 'output' / 'pdf' / 'Alter-Full-Summary.pdf'
 RESULTS_PATH = ROOT / 'research' / '001-name-prediction' / 'results' / 'name-preference-gpt2-layer0.json'
 parser = argparse.ArgumentParser(description='Generate Alter’s full product summary from repository evidence.')
 parser.add_argument('--output', type=Path, default=DEFAULT_OUT, help='PDF output path (default: output/pdf/Alter-Full-Summary.pdf)')
+parser.add_argument('--source-commit', help='Exact source commit to print in the PDF footer (default: current checkout HEAD)')
 args = parser.parse_args()
 OUT = args.output.resolve()
 OUT.parent.mkdir(parents=True, exist_ok=True)
@@ -140,7 +141,7 @@ def page_chrome(canvas, doc):
     canvas.restoreState()
 
 
-SOURCE_COMMIT = source_commit()
+SOURCE_COMMIT = args.source_commit or source_commit()
 SNAPSHOT_DATE = datetime.now(UTC).date().isoformat()
 TASK_EFFECTS, CONTROL_EFFECTS, PROMPT_COUNTS, GROUP_COUNTS, TOTAL_CELLS = pooled_research_effects()
 doc = SimpleDocTemplate(str(OUT), pagesize=letter, rightMargin=0.68*inch, leftMargin=0.68*inch, topMargin=0.72*inch, bottomMargin=0.68*inch, title='Alter - Full Product Summary', author='Alter engineering', subject='Product, architecture, supported behavior, evidence, and limitations')
@@ -200,7 +201,32 @@ t=Table(arch_rows,colWidths=[1.35*inch,2.15*inch,3.4*inch],repeatRows=1)
 t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),ACCENT),('BACKGROUND',(0,1),(-1,-1),colors.HexColor('#FAF8F2')),('GRID',(0,0),(-1,-1),0.35,LINE),('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),7),('RIGHTPADDING',(0,0),(-1,-1),7),('TOPPADDING',(0,0),(-1,-1),6),('BOTTOMPADDING',(0,0),(-1,-1),6)]))
 story += [t, P('Privacy and operations', 'H2Alter'), B('The landing host serves static web assets. It does not receive local model weights for browser inspection and does not perform inference.'), B('The native engine and CLI read local files on the machine that runs them. Artifacts do not include model weights or local paths by default.'), B('Optional MCP use sends bounded requests and results to the configured service. The local bridge accesses model files. Keep API keys outside source control; MCP sessions and jobs are in memory.'), P('Delivery state', 'H2Alter'), P('Source, static-site, and native/MCP delivery are separate. The dated route and service state is recorded in docs/execution/STATUS.md; this summary avoids duplicating deployment results that can change independently.', 'BodyAlter'), P('Repository terms', 'H2Alter'), P('The repository root LICENSE is the authority for this checkout’s terms. Read it directly before redistributing Alter.', 'BodyAlter'), PageBreak()]
 
-# Page 6: measured result and its selection context
+# Page 6: weight geometry diagnostics and bounded readers
+story += [
+    P('Weight Diff and Conflict Radar', 'H1Alter'),
+    P('Weight Diff compares a base checkpoint with a target. Conflict Radar compares two candidate changes against one common base. Both describe tensor-value geometry; they do not run the checkpoints, measure behavior, or score merge quality.', 'CalloutAlter'),
+    P('What a report measures', 'H2Alter'),
+    B('Match tensors by exact name across shard layouts. For compatible F32, F16, and BF16 tensors, report norms and relative changes, cosine similarity, maximum and mean absolute delta, and the share above the declared noise floor.'),
+    B('Radar compares candidate deltas with cosine similarity, sign-conflict rate, active overlap, and magnitude ratio. Labels such as aligned and high_conflict are weight-geometry heuristics, not merge advice.'),
+    B('Report missing tensors, incompatible shapes, unsupported dtypes, and non-finite values explicitly. Only recognized vocabulary embedding/output-head changes with a first-axis size difference compare their common row prefix.'),
+    P('Native CLI and browser paths', 'H2Alter'),
+    P('The native commands are <font name="Courier">alter diff &lt;base&gt; &lt;target&gt;</font> and <font name="Courier">alter radar &lt;base&gt; &lt;model-a&gt; &lt;model-b&gt;</font>. They run on CPU and stream selected Safetensors byte ranges from explicitly supplied local files or HTTP/HTTPS sources. Remote reads use exact HTTP Range requests; the CLI never fetches a complete remote checkpoint automatically.', 'BodyAlter'),
+    P('The Workbench comparison runs in a Web Worker. It reads file slices from user-selected local files or ranges from a user-entered HTTP source. Remote browser sources must allow CORS and honor Range requests. The Workbench downloads versioned JSON reports and SVG visualizations; the native CLI generates the self-contained HTML report. Browser comparison does not execute a Transformer or produce attention-head slices; a versioned native JSON report can be loaded for those slices. Family-name mappings categorize tensors but do not enable inference.', 'BodyAlter'),
+    P('Native head slices are included only when every compared source has a complete and identical query-head, KV-head, and head-dimension tuple. Missing or differing layouts produce a structured warning and no slices; ordinary tensor metrics remain available.', 'BodyAlter'),
+    P('Important resource limits', 'H2Alter'),
+]
+radar_rows = [
+    [P('Limit','TableHeadAlter'), P('What it bounds','TableHeadAlter')],
+    [P('Native numeric working set','TableCellAlter'), P('Default 256 MiB accounting ceiling for decoded numeric chunks; callers can lower it. This is not a total process-memory or RSS cap. Headers, report rows, rollups, and selectors use additional memory.','TableCellAlter')],
+    [P('Native head slices','TableCellAlter'), P('At most 4,096 slices per tensor and 25,000 per run; query/KV head counts and head dimension each cap at 4,096.','TableCellAlter')],
+    [P('Regex filters','TableCellAlter'), P('At most 256 patterns, each no longer than 4,096 characters, with a 10 ms per-name search timeout and an operation deadline.','TableCellAlter')],
+    [P('Source validation','TableCellAlter'), P('Bounded headers, indexes, tensor counts, shards, selected source bytes, operation time, and browser chunks. The CLI and browser use separate source limits.','TableCellAlter')],
+]
+radar_table = Table(radar_rows, colWidths=[1.55*inch, 5.05*inch], repeatRows=1)
+radar_table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),ACCENT),('BACKGROUND',(0,1),(-1,-1),colors.HexColor('#FAF8F2')),('GRID',(0,0),(-1,-1),0.35,LINE),('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),7),('RIGHTPADDING',(0,0),(-1,-1),7),('TOPPADDING',(0,0),(-1,-1),6),('BOTTOMPADDING',(0,0),(-1,-1),6)]))
+story += [radar_table, P('A small tensor delta does not establish similar outputs; a large or conflicting delta does not establish different task behavior. Use an explicitly supported execution path and defined evaluation when asking a behavioral question.', 'BodyAlter'), PageBreak()]
+
+# Page 7: measured result and its selection context
 story += [
     P('Name-preference attention-head ablation', 'H1Alter'),
     P('Research 001 measures paired changes to target-minus-alternative logits after zeroing one GPT-2 layer-zero attention head. The signed effect is modified value minus baseline; positive values raise the target’s relative logit.', 'BodyAlter'),
@@ -230,7 +256,7 @@ research_table.setStyle(TableStyle([
     ('LEFTPADDING',(0,0),(-1,-1),7),('RIGHTPADDING',(0,0),(-1,-1),7),
     ('TOPPADDING',(0,0),(-1,-1),4),('BOTTOMPADDING',(0,0),(-1,-1),4),
 ]))
-story += [research_table,
+story += [research_table, Spacer(1, 5),
     P(f"The landing page spotlights Head 10 because its {TASK_EFFECTS[10]:+.3f}-logit task mean is the most negative of these {len(TASK_EFFECTS)} scanned heads. That selection and value come from the same data; there is no multiple-comparison correction or held-out prompt set.", 'BodyAlter'),
     P("The explicit-name condition is a positive control, not a matched neutral-context control. Group means are descriptive; the raw scan does not provide individual-prompt deltas or within-group confidence intervals. See research/001-name-prediction/methodology.md for construction and interpretation.", 'SmallAlter'),
     PageBreak()]

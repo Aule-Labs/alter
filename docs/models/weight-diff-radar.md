@@ -46,10 +46,22 @@ MLP projections, norms, output heads, and an `other` fallback. GPT-2,
 Llama/Mistral/Qwen2, and GPT-NeoX/Pythia tensor naming may map to these labels;
 this mapping is for weight comparison only. It does not enable inference or
 interventions for any additional family.
+Regex filtering accepts at most 256 expressions, each no longer than 4,096
+characters. Each tensor-name search has a 10 ms timeout and also observes the
+operation deadline; overlong patterns are rejected before compilation.
 
-When `--heads` is requested, head slices are emitted only when the supplied
-config provides a valid query-head count, KV-head count, and head dimension.
-Unknown or ambiguous matrix layouts remain unsliced with a warning.
+When `--heads` is requested, every compared source must provide a complete,
+valid `(query_heads, kv_heads, head_dim)` tuple and all tuples must agree.
+If any layout is incomplete or unavailable, slices are omitted with the
+`head_layout_unavailable` warning. If complete layouts differ, slices are
+omitted with `head_layout_mismatch`. Ordinary tensor metrics remain available
+in both cases. Unknown or ambiguous tensor matrix layouts also remain unsliced
+with a warning.
+To bound selector and report memory, query-head and KV-head counts and
+`head_dim` each cap at 4,096, one tensor can emit at most 4,096 head slices,
+and a run can emit at most 25,000. The effective run cap appears in
+`limitsApplied.maxHeadSlices`; an exceeded cap aborts with the resource-limit
+exit code before large selector lists are retained.
 
 ## Streaming and resource bounds
 
@@ -64,10 +76,13 @@ returning a report.
 The implementation reuses the native metadata parser's ceilings: 16 MiB per
 header, 32 MiB combined headers, 1 MiB config/index JSON, 128 shards, 50,000
 tensors, and a 120 second operation limit. Source bytes are capped by the
-existing 10 GiB native model-file limit. The decoded working set defaults to
-256 MiB and may be lowered. `--max-remote-bytes` lowers the operation's total
+existing 10 GiB native model-file limit. The accounted decoded numeric working
+set defaults to 256 MiB and may be lowered. This is not a total process-memory
+cap: parsed headers, descriptors, rollups, report rows, and retained head slices
+use additional memory. `--max-remote-bytes` lowers the operation's total
 remote-read allowance. Actual bytes read and peak decoded memory accounting
-appear in each report.
+appear in each report. `peakDecodedBytes` estimates live numeric chunk arrays;
+it is not a measured process RSS value.
 
 ## Interpretation limits
 

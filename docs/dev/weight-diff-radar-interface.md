@@ -19,7 +19,7 @@ uses `conflict-radar-report.v1`. Both reports contain:
   Without an override, report-level `tau` is the maximum listed default, while
   each tensor records the actual dtype-based `noiseFloorUsed`.
 - `limitsApplied` with actual bytes read, peak decoded bytes, selected tensor
-  count, and the active byte/tensor/header caps.
+  count, the active byte/tensor/header caps, and `maxHeadSlices: 25000`.
 - `summary`, `layerRollups`, `componentRollups`, optional `headSlices`,
   per-tensor `tensors`, and structured `warnings`.
   Summary reports missing counts separately for base, target, modelA, and
@@ -92,8 +92,21 @@ The Node CLI exposes `alter diff` and `alter radar`, with plain-text and JSON
 output, `--out`, self-contained `--html`, `--layers`, `--component`, repeated
 `--tensor-pattern` glob or `--tensor-regex` filters, optional `--heads`,
 `--noise-floor`, `--max-working-memory-bytes`, and `--max-remote-bytes`. Exit
-codes are 0 success, 2 invalid input/shape mismatch request, 3 resource limit,
-and 4 network/fetch failure. It never downloads a complete remote checkpoint.
+codes are 0 report created, 2 invalid input or request-level format/mismatch
+error, 3 resource/time limit, and 4 remote network/fetch failure. Per-tensor shape
+mismatches are represented as `shapeMismatch` rows in an otherwise successful
+report and do not change the exit code. It never downloads a complete remote
+checkpoint.
+
+Native `--heads` output requires every compared source to have a complete,
+valid `(query_heads, kv_heads, head_dim)` tuple and all tuples to match. An
+unavailable layout omits slices with `head_layout_unavailable`; differing
+layouts omit slices with `head_layout_mismatch`. Ordinary tensor metrics remain
+available.
+
+The Workbench downloads versioned JSON reports and SVG visualizations. The
+`--html` self-contained report is a native CLI output; it is not a Workbench
+download action.
 
 ## Browser and Workbench contract
 
@@ -111,9 +124,20 @@ copy, styles, and tests are out of scope.
 - CPU-only NumPy decoding. F32/F16/BF16 decode to F32; BF16 uses explicit
   little-endian bit-shift decoding and rejects unsupported host endianness.
 - I8/U8/unknown dtypes are skipped with structured warnings.
+- Head metadata is bounded before selector allocation: query/KV head counts
+  and head dimension each cap at 4,096; a tensor may emit at most 4,096 slices
+  and a run at most 25,000. Exceeding a head resource cap fails with the
+  structured resource-limit exit code.
+- Emit native head slices only when every compared source has the same complete
+  query-head, KV-head, and head-dimension tuple. Omit them with a structured
+  `head_layout_unavailable` or `head_layout_mismatch` warning otherwise; keep
+  ordinary tensor metrics.
 - Validate file sizes, header lengths, offsets, non-overlap, shard count,
   tensor count, per-tensor size, network bytes, timeout, and cancellation
   before/while reading. Reject unsafe shard paths.
+- Regex filters use a timeout-capable engine with a per-search deadline and
+  the operation deadline; a pathological expression fails as a timed-out
+  operation instead of blocking header filtering.
 - Report actual read/decode accounting; never infer it from tensor count.
 - No weight files are committed. Tests use generated temporary synthetic
   Safetensors only.
