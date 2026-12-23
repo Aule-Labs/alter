@@ -12,12 +12,16 @@ import math
 import os
 import re
 import sys
+import time
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
+import regex as timeout_regex
+
 from ._weight_sources import (
+    MAX_HEAD_SLICES,
     AnalysisLimits,
     TensorCheckpoint,
     TensorDescriptor,
@@ -53,6 +57,12 @@ COMPONENT_GROUPS = {
 }
 _EPSILON = 1e-12
 _CHUNK_ACCOUNTING_BYTES_PER_ELEMENT = 128
+MAX_HEADS_PER_CONFIG = 4096
+MAX_HEAD_DIM = 4096
+MAX_HEAD_SLICES_PER_TENSOR = 4096
+REGEX_SEARCH_TIMEOUT_SECONDS = 0.01
+MAX_TENSOR_PATTERNS = 256
+MAX_TENSOR_PATTERN_LENGTH = 4096
 
 
 def decode_tensor_chunk(raw: bytes, dtype: str):
@@ -215,18 +225,33 @@ def _compile_patterns(
     if isinstance(patterns, str):
         values = (patterns,)
     else:
-        values = tuple(patterns)
+        collected: list[str] = []
+        for item in patterns:
+            if len(collected) >= MAX_TENSOR_PATTERNS:
+                raise EngineError(
+                    "INVALID_REQUEST",
+                    "tensor_patterns cannot contain more than 256 entries.",
+                    {"maxTensorPatterns": MAX_TENSOR_PATTERNS},
+                )
+            collected.append(item)
+        values = tuple(collected)
     if not values or any(not isinstance(item, str) or not item for item in values):
         raise EngineError(
             "INVALID_REQUEST",
             "tensor_patterns must contain non-empty glob or regex patterns.",
         )
+    if any(len(item) > MAX_TENSOR_PATTERN_LENGTH for item in values):
+        raise EngineError(
+            "INVALID_REQUEST",
+            "Tensor-name patterns cannot exceed 4096 characters.",
+            {"maxPatternLength": MAX_TENSOR_PATTERN_LENGTH},
+        )
     compiled: list[tuple[str, Any]] = []
     for pattern in values:
         if pattern.startswith("regex:"):
             try:
-                compiled.append(("regex", re.compile(pattern[6:])))
-            except re.error as exc:
+                compiled.append(("regex", timeout_regex.compile(pattern[6:])))
+            except timeout_regex.error as exc:
                 raise EngineError(
                     "INVALID_REQUEST",
                     "tensor_patterns contains an invalid regular expression.",
@@ -237,15 +262,36 @@ def _compile_patterns(
     return tuple(compiled)
 
 
-def _name_matches(name: str, patterns: tuple[tuple[str, Any], ...] | None) -> bool:
+def _name_matches(
+    name: str,
+    patterns: tuple[tuple[str, Any], ...] | None,
+    *,
+    deadline: float | None,
+) -> bool:
     if patterns is None:
         return True
-    return any(
-        pattern.search(name) is not None
-        if kind == "regex"
-        else fnmatch.fnmatchcase(name, pattern)
-        for kind, pattern in patterns
-    )
+    for kind, pattern in patterns:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise EngineError(
+                "OPERATION_TIMEOUT",
+                "Tensor-name filtering exceeded the operation deadline.",
+            )
+        if kind == "regex":
+            timeout = REGEX_SEARCH_TIMEOUT_SECONDS
+            if deadline is not None:
+                timeout = min(timeout, max(0.0, deadline - time.monotonic()))
+            try:
+                if pattern.search(name, timeout=timeout) is not None:
+                    return True
+            except TimeoutError as exc:
+                raise EngineError(
+                    "OPERATION_TIMEOUT",
+                    "A tensor-name regular expression exceeded its time limit.",
+                    {"regexSearchTimeoutMs": int(REGEX_SEARCH_TIMEOUT_SECONDS * 1000)},
+                ) from exc
+        elif fnmatch.fnmatchcase(name, pattern):
+            return True
+    return False
 
 
 def _component_selected(component: str, selected: frozenset[str] | None) -> bool:
@@ -263,8 +309,15 @@ def _selected_name(
     layers: frozenset[int] | None,
     components: frozenset[str] | None,
     patterns: tuple[tuple[str, Any], ...] | None,
+    *,
+    deadline: float | None,
 ) -> bool:
-    if not _name_matches(name, patterns):
+    if deadline is not None and time.monotonic() >= deadline:
+        raise EngineError(
+            "OPERATION_TIMEOUT",
+            "Tensor-name filtering exceeded the operation deadline.",
+        )
+    if not _name_matches(name, patterns, deadline=deadline):
         return False
     layer, component = infer_canonical_component(name)
     if layers is not None and layer not in layers:
@@ -646,7 +699,12 @@ def compare_checkpoints(
         name
         for name in base_source.tensors.keys() | target_source.tensors.keys()
         if _selected_name(
-            name, checkpoints, checked_layers, checked_components, patterns
+            name,
+            checkpoints,
+            checked_layers,
+            checked_components,
+            patterns,
+            deadline=base_source.deadline,
         )
     )
     taus = _effective_taus(
@@ -661,6 +719,7 @@ def compare_checkpoints(
     warnings: list[dict[str, str]] = []
     accumulators: dict[str, _DiffAccumulator] = {}
     selectors_by_name: dict[str, list[_HeadSelector]] = {}
+    head_slice_count = 0
     peak_decoded = 0
     matched_elements = 0
     statuses: list[str] = []
@@ -717,11 +776,17 @@ def compare_checkpoints(
                     )
                 else:
                     selectors = (
-                        _build_head_selectors(name, common_shape, base_source.config)
+                        _build_head_selectors(
+                            name,
+                            common_shape,
+                            base_source.config,
+                            remaining_slices=MAX_HEAD_SLICES - head_slice_count,
+                        )
                         if include_heads
                         else []
                     )
                     if selectors:
+                        head_slice_count += len(selectors)
                         selectors_by_name[name] = selectors
                     accumulator, nonfinite, peak = _metric_stream_diff(
                         base_source,
@@ -735,6 +800,7 @@ def compare_checkpoints(
                     peak_decoded = max(peak_decoded, peak)
                     if nonfinite:
                         row["status"] = "skippedNonFiniteValues"
+                        head_slice_count -= len(selectors)
                         selectors_by_name.pop(name, None)
                         warnings.append(
                             _new_warning(
@@ -852,6 +918,22 @@ def _config_heads(config: dict[str, Any]) -> tuple[int, int, int] | None:
     ):
         head_dim = hidden_size // query_heads
     if (
+        (query_heads is not None and query_heads > MAX_HEADS_PER_CONFIG)
+        or (kv_heads is not None and kv_heads > MAX_HEADS_PER_CONFIG)
+        or (head_dim is not None and head_dim > MAX_HEAD_DIM)
+    ):
+        raise EngineError(
+            "MODEL_TOO_LARGE",
+            "Model attention metadata exceeds the bounded head-slice limits.",
+            {
+                "maxConfigHeads": MAX_HEADS_PER_CONFIG,
+                "maxHeadDim": MAX_HEAD_DIM,
+                "queryHeads": query_heads,
+                "keyValueHeads": kv_heads,
+                "headDim": head_dim,
+            },
+        )
+    if (
         query_heads is None
         or kv_heads is None
         or head_dim is None
@@ -862,7 +944,11 @@ def _config_heads(config: dict[str, Any]) -> tuple[int, int, int] | None:
 
 
 def _build_head_selectors(
-    name: str, shape: tuple[int, ...], config: dict[str, Any]
+    name: str,
+    shape: tuple[int, ...],
+    config: dict[str, Any],
+    *,
+    remaining_slices: int = MAX_HEAD_SLICES,
 ) -> list[_HeadSelector]:
     layer, canonical = infer_canonical_component(name)
     dimensions = _config_heads(config)
@@ -871,6 +957,29 @@ def _build_head_selectors(
     query_heads, kv_heads, head_dim = dimensions
     lower = name.lower()
     selectors: list[_HeadSelector] = []
+
+    def ensure_slice_budget(count: int) -> None:
+        if count > MAX_HEAD_SLICES_PER_TENSOR:
+            raise EngineError(
+                "MODEL_TOO_LARGE",
+                "A selected tensor exceeds the per-tensor head-slice limit.",
+                {
+                    "tensor": name,
+                    "requestedHeadSlices": count,
+                    "maxHeadSlicesPerTensor": MAX_HEAD_SLICES_PER_TENSOR,
+                },
+            )
+        if count > remaining_slices:
+            raise EngineError(
+                "MODEL_TOO_LARGE",
+                "Selected tensors exceed the total head-slice limit.",
+                {
+                    "tensor": name,
+                    "requestedHeadSlices": count,
+                    "maxHeadSlices": MAX_HEAD_SLICES,
+                },
+            )
+
     if canonical == "attn_qkv":
         interleaved_neox = (
             "query_key_value" in lower or "gpt_neox" in lower or "gptneox" in lower
@@ -878,6 +987,7 @@ def _build_head_selectors(
         parts = (("attn_q", query_heads), ("attn_k", kv_heads), ("attn_v", kv_heads))
         total_heads = query_heads + 2 * kv_heads
         if interleaved_neox and shape[0] == total_heads * head_dim:
+            ensure_slice_budget(total_heads)
             for head in range(query_heads):
                 selectors.append(
                     _HeadSelector(
@@ -917,6 +1027,7 @@ def _build_head_selectors(
             axis = 1
         else:
             return []
+        ensure_slice_budget(total_heads)
         offset = 0
         for component, count in parts:
             for head in range(count):
@@ -932,6 +1043,7 @@ def _build_head_selectors(
         axis = 0 if shape[0] == expected else 1 if shape[1] == expected else None
         if axis is None:
             return []
+        ensure_slice_budget(head_count)
         # Hugging Face query/key/value projection weights are [out, in], so
         # their head blocks occupy the first axis even for square matrices.
         if any(
@@ -946,6 +1058,7 @@ def _build_head_selectors(
             for head in range(head_count)
         ]
     if canonical == "attn_o" and shape[1] == query_heads * head_dim:
+        ensure_slice_budget(query_heads)
         return [
             _HeadSelector(
                 layer, "attn_o", head, 1, head * head_dim, (head + 1) * head_dim

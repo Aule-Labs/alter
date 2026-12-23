@@ -1380,6 +1380,15 @@ def _parser() -> argparse.ArgumentParser:
     diff = commands.add_parser(
         "diff",
         help="Compare selected checkpoint tensor weights with bounded CPU memory.",
+        description=(
+            "Compare selected checkpoint tensor weights with bounded CPU memory. "
+            "Per-tensor shapeMismatch rows are reported and do not force a failing exit code."
+        ),
+        epilog=(
+            "Exit codes: 0 analysis completed (including per-tensor shapeMismatch rows); "
+            "2 invalid input or request-level data; 3 configured size, memory, or time limit exceeded; "
+            "4 remote fetch or range failure."
+        ),
     )
     diff.add_argument(
         "base",
@@ -1421,7 +1430,7 @@ def _parser() -> argparse.ArgumentParser:
     diff.add_argument(
         "--tensor-regex",
         action="append",
-        help="Tensor-name regular expression; repeat to select multiple patterns.",
+        help="Tensor-name regular expression; repeat to select multiple patterns (10 ms per-name search timeout).",
     )
     diff.add_argument(
         "--heads",
@@ -1449,6 +1458,15 @@ def _parser() -> argparse.ArgumentParser:
     radar = commands.add_parser(
         "radar",
         help="Compare two checkpoint deltas against a base using CPU-only weight geometry.",
+        description=(
+            "Compare two checkpoint deltas against a base using CPU-only weight geometry. "
+            "Per-tensor shapeMismatch rows are reported and do not force a failing exit code."
+        ),
+        epilog=(
+            "Exit codes: 0 analysis completed (including per-tensor shapeMismatch rows); "
+            "2 invalid input or request-level data; 3 configured size, memory, or time limit exceeded; "
+            "4 remote fetch or range failure."
+        ),
     )
     radar.add_argument(
         "base",
@@ -1494,7 +1512,7 @@ def _parser() -> argparse.ArgumentParser:
     radar.add_argument(
         "--tensor-regex",
         action="append",
-        help="Tensor-name regular expression; repeat to select multiple patterns.",
+        help="Tensor-name regular expression; repeat to select multiple patterns (10 ms per-name search timeout).",
     )
     radar.add_argument(
         "--heads",
@@ -1756,9 +1774,9 @@ def main(argv: list[str] | None = None) -> int:
         if is_weight_report:
             if exc.code in {"INVALID_REQUEST", "MODEL_INVALID", "TENSOR_INVALID"}:
                 return 2
-            if exc.code == "MODEL_TOO_LARGE":
+            if exc.code in {"MODEL_TOO_LARGE", "OPERATION_TIMEOUT"}:
                 return 3
-            if exc.code in {"REMOTE_FETCH_FAILED", "OPERATION_TIMEOUT"}:
+            if exc.code == "REMOTE_FETCH_FAILED":
                 return 4
         return 2 if exc.code == "INVALID_REQUEST" else 1
     except KeyboardInterrupt:

@@ -16,6 +16,7 @@ from .errors import EngineError
 from .weight_diff import (
     _CHUNK_ACCOUNTING_BYTES_PER_ELEMENT,
     DEFAULT_NOISE_FLOORS,
+    MAX_HEAD_SLICES,
     SCHEMA_VERSION,
     _build_head_selectors,
     _commit_id,
@@ -248,7 +249,12 @@ def radar_checkpoints(
         | model_a_source.tensors.keys()
         | model_b_source.tensors.keys()
         if _selected_name(
-            name, checkpoints, checked_layers, checked_components, patterns
+            name,
+            checkpoints,
+            checked_layers,
+            checked_components,
+            patterns,
+            deadline=base_source.deadline,
         )
     )
     taus = {
@@ -266,6 +272,7 @@ def radar_checkpoints(
     warnings: list[dict[str, str]] = []
     accumulators: dict[str, _RadarAccumulator] = {}
     selectors_by_name: dict[str, list[Any]] = {}
+    head_slice_count = 0
     peak_decoded = 0
     matched_elements = 0
     statuses: list[str] = []
@@ -339,13 +346,19 @@ def radar_checkpoints(
                     )
                 else:
                     selectors = (
-                        _build_head_selectors(name, common_shape, base_source.config)
+                        _build_head_selectors(
+                            name,
+                            common_shape,
+                            base_source.config,
+                            remaining_slices=MAX_HEAD_SLICES - head_slice_count,
+                        )
                         if include_heads
                         else []
                     )
                     for selector in selectors:
                         selector.accumulator = _RadarAccumulator()
                     if selectors:
+                        head_slice_count += len(selectors)
                         selectors_by_name[name] = selectors
                     accumulator, nonfinite, peak = _metric_stream_radar(
                         base_source,
@@ -360,6 +373,7 @@ def radar_checkpoints(
                     peak_decoded = max(peak_decoded, peak)
                     if nonfinite:
                         row["status"] = "skippedNonFiniteValues"
+                        head_slice_count -= len(selectors)
                         selectors_by_name.pop(name, None)
                         warnings.append(
                             _new_warning(

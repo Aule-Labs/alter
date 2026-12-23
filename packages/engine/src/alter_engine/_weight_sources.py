@@ -48,6 +48,7 @@ MAX_TENSOR_BYTES_CEILING = 10 * 1024**3
 DEFAULT_MAX_REMOTE_BYTES = 1024**3
 MAX_REMOTE_BYTES_CEILING = 10 * 1024**3
 MAX_LOCAL_MODEL_BYTES = 10 * 1024**3
+MAX_HEAD_SLICES = 25_000
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,7 @@ class AnalysisLimits:
             "maxShards": self.max_shards,
             "maxTensors": self.max_tensors,
             "maxOperationMs": self.max_operation_ms,
+            "maxHeadSlices": MAX_HEAD_SLICES,
         }
 
 
