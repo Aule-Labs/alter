@@ -714,6 +714,80 @@ def test_diff_head_slices_use_checked_config_dimensions(tmp_path: Path) -> None:
     )
 
 
+def test_head_slices_are_skipped_when_config_layouts_differ_but_metrics_remain(
+    tmp_path: Path,
+) -> None:
+    name = "model.layers.0.self_attn.q_proj.weight"
+    base_configuration = {
+        "model_type": "llama",
+        "num_attention_heads": 2,
+        "num_key_value_heads": 1,
+        "head_dim": 2,
+    }
+    target_configuration = {
+        "model_type": "llama",
+        "num_attention_heads": 4,
+        "num_key_value_heads": 1,
+        "head_dim": 1,
+    }
+    base = _write_sharded_model(
+        tmp_path / "base",
+        {"model.safetensors": [(name, "F32", [4, 4], _encode("F32", [0] * 16))]},
+    )
+    target = _write_sharded_model(
+        tmp_path / "target",
+        {"model.safetensors": [(name, "F32", [4, 4], _encode("F32", [1] * 16))]},
+    )
+    (base / "config.json").write_text(json.dumps(base_configuration), encoding="utf-8")
+    (target / "config.json").write_text(
+        json.dumps(target_configuration), encoding="utf-8"
+    )
+
+    report = compare_checkpoints(base, target, include_heads=True)
+
+    _assert_report_matches_shared_schema(report, "weight-diff-report.v1.schema.json")
+    assert report["headSlices"] == []
+    row = report["tensors"][0]
+    assert row["status"] == "matched"
+    assert row["metrics"]["deltaL2"] == pytest.approx(4)
+    warning = next(
+        item for item in report["warnings"] if item["code"] == "head_layout_mismatch"
+    )
+    assert "(query_heads, key_value_heads, head_dim)" in warning["message"]
+
+
+def test_head_slices_are_skipped_when_a_config_layout_is_incomplete(
+    tmp_path: Path,
+) -> None:
+    name = "model.layers.0.self_attn.q_proj.weight"
+    base_configuration = {
+        "model_type": "llama",
+        "num_attention_heads": 2,
+        "num_key_value_heads": 1,
+        "head_dim": 2,
+    }
+    base = _write_sharded_model(
+        tmp_path / "base",
+        {"model.safetensors": [(name, "F32", [4, 4], _encode("F32", [0] * 16))]},
+    )
+    target = _write_sharded_model(
+        tmp_path / "target",
+        {"model.safetensors": [(name, "F32", [4, 4], _encode("F32", [1] * 16))]},
+    )
+    (base / "config.json").write_text(json.dumps(base_configuration), encoding="utf-8")
+    (target / "config.json").write_text(
+        json.dumps({"model_type": "llama"}), encoding="utf-8"
+    )
+
+    report = compare_checkpoints(base, target, include_heads=True)
+
+    _assert_report_matches_shared_schema(report, "weight-diff-report.v1.schema.json")
+    assert report["headSlices"] == []
+    assert report["tensors"][0]["status"] == "matched"
+    assert "metrics" in report["tensors"][0]
+    assert any(item["code"] == "head_layout_unavailable" for item in report["warnings"])
+
+
 def test_huge_config_head_count_on_small_tensor_is_rejected(tmp_path: Path) -> None:
     name = "model.layers.0.self_attn.q_proj.weight"
     heads = 4097

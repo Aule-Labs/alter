@@ -248,3 +248,84 @@ def test_head_slices_use_explicit_config_dimensions_and_are_reported(
     assert all(item["component"] == "attn_q" for item in q_slices)
     assert all(item["metrics"]["classification"] == "aligned" for item in q_slices)
     assert report["limitsApplied"]["maxHeadSlices"] == 25_000
+
+
+def test_radar_head_slices_are_skipped_for_different_layouts_but_metrics_remain(
+    tmp_path: Path,
+) -> None:
+    name = "model.layers.0.self_attn.q_proj.weight"
+    base_configuration = {
+        "model_type": "llama",
+        "num_attention_heads": 2,
+        "num_key_value_heads": 1,
+        "head_dim": 2,
+    }
+    alternative_configuration = {
+        "model_type": "llama",
+        "num_attention_heads": 4,
+        "num_key_value_heads": 1,
+        "head_dim": 1,
+    }
+    base = _write_model(
+        tmp_path / "base",
+        [(name, [4, 4], _f32(*([0] * 16)))],
+        config=base_configuration,
+    )
+    model_a = _write_model(
+        tmp_path / "a",
+        [(name, [4, 4], _f32(*([1] * 16)))],
+        config=alternative_configuration,
+    )
+    model_b = _write_model(
+        tmp_path / "b",
+        [(name, [4, 4], _f32(*([2] * 16)))],
+        config=base_configuration,
+    )
+
+    report = radar_checkpoints(base, model_a, model_b, include_heads=True)
+
+    _assert_report_matches_shared_schema(report, "conflict-radar-report.v1.schema.json")
+    assert report["headSlices"] == []
+    row = report["tensors"][0]
+    assert row["status"] == "matched"
+    assert row["metrics"]["deltaAL2"] == pytest.approx(4)
+    warning = next(
+        item for item in report["warnings"] if item["code"] == "head_layout_mismatch"
+    )
+    assert "(query_heads, key_value_heads, head_dim)" in warning["message"]
+
+
+def test_radar_head_slices_are_skipped_when_a_source_layout_is_incomplete(
+    tmp_path: Path,
+) -> None:
+    name = "model.layers.0.self_attn.q_proj.weight"
+    configuration = {
+        "model_type": "llama",
+        "num_attention_heads": 2,
+        "num_key_value_heads": 1,
+        "head_dim": 2,
+    }
+    incomplete_configuration = {"model_type": "llama"}
+    base = _write_model(
+        tmp_path / "base",
+        [(name, [4, 4], _f32(*([0] * 16)))],
+        config=configuration,
+    )
+    model_a = _write_model(
+        tmp_path / "a",
+        [(name, [4, 4], _f32(*([1] * 16)))],
+        config=configuration,
+    )
+    model_b = _write_model(
+        tmp_path / "b",
+        [(name, [4, 4], _f32(*([2] * 16)))],
+        config=incomplete_configuration,
+    )
+
+    report = radar_checkpoints(base, model_a, model_b, include_heads=True)
+
+    _assert_report_matches_shared_schema(report, "conflict-radar-report.v1.schema.json")
+    assert report["headSlices"] == []
+    assert report["tensors"][0]["status"] == "matched"
+    assert "metrics" in report["tensors"][0]
+    assert any(item["code"] == "head_layout_unavailable" for item in report["warnings"])

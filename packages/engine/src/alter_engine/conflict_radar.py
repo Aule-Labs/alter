@@ -23,6 +23,7 @@ from .weight_diff import (
     _created_utc,
     _decode,
     _dtype_tau,
+    _equivalent_head_dimensions,
     _new_warning,
     _selected_name,
     _status_for_shapes,
@@ -243,6 +244,9 @@ def radar_checkpoints(
         (base, model_a, model_b), checked_limits, need_config=include_heads
     )
     base_source, model_a_source, model_b_source = checkpoints
+    head_dimensions, head_layout_warning = (
+        _equivalent_head_dimensions(checkpoints) if include_heads else (None, None)
+    )
     names = sorted(
         name
         for name in base_source.tensors.keys()
@@ -349,10 +353,10 @@ def radar_checkpoints(
                         _build_head_selectors(
                             name,
                             common_shape,
-                            base_source.config,
+                            head_dimensions,
                             remaining_slices=MAX_HEAD_SLICES - head_slice_count,
                         )
-                        if include_heads
+                        if head_dimensions is not None
                         else []
                     )
                     for selector in selectors:
@@ -495,7 +499,10 @@ def radar_checkpoints(
         },
     }
     if include_heads:
-        head_slices, head_warnings = _collect_radar_head_slices(selectors_by_name)
+        if head_layout_warning is not None:
+            head_slices, head_warnings = [], [head_layout_warning]
+        else:
+            head_slices, head_warnings = _collect_radar_head_slices(selectors_by_name)
         report["headSlices"] = head_slices
         report["warnings"].extend(head_warnings)
         report["limitsApplied"]["bytesRead"] = sum(

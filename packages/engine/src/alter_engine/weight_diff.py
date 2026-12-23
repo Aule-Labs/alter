@@ -704,6 +704,9 @@ def compare_checkpoints(
         (base, target), checked_limits, need_config=include_heads
     )
     base_source, target_source = checkpoints
+    head_dimensions, head_layout_warning = (
+        _equivalent_head_dimensions(checkpoints) if include_heads else (None, None)
+    )
     names = sorted(
         name
         for name in base_source.tensors.keys() | target_source.tensors.keys()
@@ -788,10 +791,10 @@ def compare_checkpoints(
                         _build_head_selectors(
                             name,
                             common_shape,
-                            base_source.config,
+                            head_dimensions,
                             remaining_slices=MAX_HEAD_SLICES - head_slice_count,
                         )
-                        if include_heads
+                        if head_dimensions is not None
                         else []
                     )
                     if selectors:
@@ -896,7 +899,10 @@ def compare_checkpoints(
         },
     }
     if include_heads:
-        head_slices, head_warnings = _collect_diff_head_slices(selectors_by_name)
+        if head_layout_warning is not None:
+            head_slices, head_warnings = [], [head_layout_warning]
+        else:
+            head_slices, head_warnings = _collect_diff_head_slices(selectors_by_name)
         report["headSlices"] = head_slices
         report["warnings"].extend(head_warnings)
         report["limitsApplied"]["bytesRead"] = sum(
@@ -952,15 +958,37 @@ def _config_heads(config: dict[str, Any]) -> tuple[int, int, int] | None:
     return query_heads, kv_heads, head_dim
 
 
+def _equivalent_head_dimensions(
+    checkpoints: tuple[TensorCheckpoint, ...],
+) -> tuple[tuple[int, int, int] | None, dict[str, str] | None]:
+    """Require every compared source to describe the same head layout."""
+    layouts = tuple(_config_heads(source.config) for source in checkpoints)
+    if any(layout is None for layout in layouts):
+        return None, _new_warning(
+            "head_layout_unavailable",
+            "Head slices were skipped because every compared source must provide valid query-head, key/value-head, and head-dimension values in config.json.",
+        )
+    first = layouts[0]
+    if any(layout != first for layout in layouts[1:]):
+        displayed = ", ".join(
+            f"source {index}: {layout}" for index, layout in enumerate(layouts, start=1)
+        )
+        return None, _new_warning(
+            "head_layout_mismatch",
+            "Head slices were skipped because compared source attention layouts differ; expected equivalent (query_heads, key_value_heads, head_dim) tuples. "
+            + displayed,
+        )
+    return first, None
+
+
 def _build_head_selectors(
     name: str,
     shape: tuple[int, ...],
-    config: dict[str, Any],
+    dimensions: tuple[int, int, int] | None,
     *,
     remaining_slices: int = MAX_HEAD_SLICES,
 ) -> list[_HeadSelector]:
     layer, canonical = infer_canonical_component(name)
-    dimensions = _config_heads(config)
     if layer is None or dimensions is None or len(shape) != 2:
         return []
     query_heads, kv_heads, head_dim = dimensions
