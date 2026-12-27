@@ -66,6 +66,15 @@ protocol locked before any pilot would give stronger independent confirmation.
 
 ## Reproduce
 
+The tested source is the public branch
+[`codex/full-product-2026-12-26`](https://github.com/Aule-Labs/alter/tree/codex/full-product-2026-12-26).
+Clone that branch before running the command below:
+
+```sh
+git clone --branch codex/full-product-2026-12-26 https://github.com/Aule-Labs/alter.git
+cd alter
+```
+
 The repository does not contain model weights, dataset rows, or generated
 request prompts. Obtain the public inputs to a temporary directory. The runner
 does not download them. It verifies the model and dataset pins before
@@ -99,15 +108,18 @@ the generated public dataset prompts and should stay out of source control. The
 committed protocol, result, export, and behavioral-check files contain the
 selected public row IDs and aggregate evidence, not prompt text or raw rows.
 
-The command above was replayed from a separate clean local clone at commit
-`c8d8d13`. The regenerated request SHA-256 was
+The command above was replayed from a separate clean clone of the public branch
+at commit `ac5b78b`. The regenerated request SHA-256 was
 `c2b35dd258dcdf532d765596d1a17e680057be965426c6d48fbc74b416434d78`; the
-result SHA-256 was
+committed result SHA-256 is
 `71f505c15685a6ee0692e63414020e3da142b26d1e6e1a770c8029d51c74c343`. The
-export history binds to both hashes, and the exported checkpoint fingerprint
-matched `b6772ebd92ad4d1e3a4aaf211f93900614613791fab6043d8c9e1a92c4426951`.
-Runtime duration and generated export/history IDs vary by run; the selected
-interventions, evaluation results, and checkpoint fingerprint matched.
+export history binds to both committed hashes. A second clean clone replay
+returned the same held-out lift (`+0.0087080865`), statistical result
+(`p = 0.0002440810`), and checkpoint fingerprint
+`b6772ebd92ad4d1e3a4aaf211f93900614613791fab6043d8c9e1a92c4426951`.
+Runtime duration and generated export/history IDs vary by run, so the result
+file digest also varies with timing; each generated export binds to its exact
+request and result digests.
 
 ## Dataset and model pins
 
@@ -164,6 +176,5 @@ accepted checkpoint itself is not checked in.
   passes; the additional answer-accuracy check reported `196` forward passes
   and two model loads.
 
-This bundle has not yet been published from the public repository. The clean
-clone replay used the local commit above; another person cannot reproduce it
-from the public repository until that commit is published.
+The experiment is publicly reproducible from the branch above. It is not merged
+to `main`, and the Landing page changes have not been deployed.

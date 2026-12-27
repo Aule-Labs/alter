@@ -53,11 +53,10 @@ optimizer integration for additional metrics, broader optimization methods,
 and all-major-framework coverage remain open.
 The experiment replay bundle is in
 `docs/research/experiments/2026-12-26-gpt2-public-evaluation/`. The positive
-result replayed from a separate clean local clone; request/result hashes,
-export-history binding, and the matching checkpoint fingerprint are recorded
-in its README and handoff. The commit has not been pushed, so public-repository
-reproduction is still open. No deployment or package publication was
-performed.
+result replayed from a clean clone of the public feature branch; request/result
+hashes, export-history binding, and the matching checkpoint fingerprint are
+recorded in its README and handoff. The branch is not merged to `main`. No
+deployment or package publication was performed.
 
 ## Current integrated snapshot — 2026-12-23
 

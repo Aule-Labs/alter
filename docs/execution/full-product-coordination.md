@@ -108,7 +108,7 @@ in its current browser-only mode.
 - Working branch: `codex/full-product-2026-12-26`.
 - The original `main` checkout contains substantial staged changes and is 94 commits behind `origin/main`. Leave it untouched.
 - The standalone product plan is `docs/memos/2026-12-26-alter-full-product-and-website-plan.md`.
-- The user asked to continue using the current window toward 0% before its reset at 2026-12-27 00:36:47 UTC. Fresh Limitcheck at 2026-12-27 00:15:41 UTC showed 7% remaining in the primary window and 85% in the secondary, about 21 minutes until reset. Recheck before any expensive phase; if the primary window reaches 0% or the reset time arrives, stop and leave a handoff. Below 5%, run the required Limitcheck handoff and keep it current.
+- The user asked to continue using the current window toward 0% before its reset at 2026-12-27 00:36:47 UTC. Fresh Limitcheck at 2026-12-27 00:29:12 UTC showed 6% remaining in the primary window and 85% in the secondary, about 7 minutes until reset. Recheck before any expensive phase; if the primary window reaches 0% or the reset time arrives, stop and leave a handoff. Below 5%, run the required Limitcheck handoff and keep it current.
 - No agent may push, deploy, publish packages, auto-download model weights, or edit another owner's files.
 
 ## Interface consumed by workers

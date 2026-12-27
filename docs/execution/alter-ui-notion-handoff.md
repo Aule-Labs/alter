@@ -9,8 +9,10 @@ Updated: 2026-12-26
 - Working branch: `codex/full-product-2026-12-26`, based on `origin/main` at
   `5ba335b35e0bbe38734b5d5e1a02c7b633d746a7` in the isolated worktree
   `/Users/rangan/Desktop/Code/Alter-worktrees/full-product-2026-12-26`.
+- Public branch head at the clean-clone replay: `ac5b78b` on GitHub.
 - The original dirty checkout at `/Users/rangan/Desktop/Code/Alter` was left
-  untouched. No push, deployment, or package publication was performed.
+  untouched. The feature branch is public; it has not been merged to `main`.
+  No deployment or package publication was performed.
 - Local preview is available at [Landing](http://localhost:5173/alter-ai/)
   and [Workbench](http://localhost:5173/alter-ai/workbench). Both routes
   returned HTTP 200 in the local check on 2026-12-26.
@@ -65,13 +67,12 @@ or general capability. Protocol-locked replication is still needed.
 The experiment protocol, selected examples, results, export summary, hashes,
 and local reproduction instructions are in
 [`docs/research/experiments/2026-12-26-gpt2-public-evaluation/`](../research/experiments/2026-12-26-gpt2-public-evaluation/README.md).
-The positive run replayed from a separate clean local clone at commit
-`c8d8d13`. The replayed request hash was
+The positive run replayed from a clean clone of the public branch at commit
+`ac5b78b`. The replayed request hash was
 `c2b35dd258dcdf532d765596d1a17e680057be965426c6d48fbc74b416434d78`; the
-result hash was `71f505c15685a6ee0692e63414020e3da142b26d1e6e1a770c8029d51c74c343`.
-The export history binds to both and the checkpoint fingerprint matched the
-recorded `b6772ebd92ad4d1e3a4aaf211f93900614613791fab6043d8c9e1a92c4426951`.
-The commit has not been pushed, so public-repository reproduction remains open.
+committed result hash is `71f505c15685a6ee0692e63414020e3da142b26d1e6e1a770c8029d51c74c343`.
+The export history binds to both and the remote-clone replay matched the
+checkpoint fingerprint `b6772ebd92ad4d1e3a4aaf211f93900614613791fab6043d8c9e1a92c4426951`.
 
 ## Integrated verification
 
@@ -105,8 +106,9 @@ The commit has not been pushed, so public-repository reproduction remains open.
 - TensorFlow/Keras, JAX/Flax, ONNX Runtime, MLX, and broad additional family
   support are not implemented. Keep the support matrix explicit; do not claim
   all-major-framework support.
-- A protocol-locked positive replication and a clean external reproduction
-  release remain open. Overall Definition of Done is not complete.
+- A protocol-locked positive replication remains open. The experiment is
+  publicly reproducible from the feature branch, but the branch is not merged
+  to `main`. Overall Definition of Done is not complete.
 
 ## Next handoff steps
 

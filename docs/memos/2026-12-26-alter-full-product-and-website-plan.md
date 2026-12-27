@@ -85,7 +85,7 @@ Alter is complete only when:
 - [ ] The complete workflow is available in the web workbench without terminal use — the Workbench still lacks native GPT-2 optimization and export.
 - [x] Exposed functionality has automated coverage, and docs identify unsupported operations; full no-terminal end-to-end workflow remains open.
 - [x] Documentation reflects current implementation boundaries in the local worktree.
-- [ ] A complete optimization experiment is publicly reproducible from a clean external checkout — replay passed from a separate clean local clone at `c8d8d13`, with exact request hash, matching result/export binding, and the same checkpoint fingerprint. The commit has not been pushed, so public-repository reproduction remains open.
+- [x] A complete optimization experiment is publicly reproducible from a clean external checkout — it was replayed from a clean clone of the public `codex/full-product-2026-12-26` branch at `ac5b78b`; the result/export bindings and checkpoint fingerprint were verified.
 - [ ] A versioned support matrix covers the agreed major frameworks and records actual per-framework/model-family support — the matrix exists, but the framework list and broad support remain incomplete.
 
 Universal compatibility and guaranteed improvement are not required. The target is a scientifically defensible pipeline for explicitly supported models. The main measure is a demonstrably better model under a defined objective and acceptable regression limits.

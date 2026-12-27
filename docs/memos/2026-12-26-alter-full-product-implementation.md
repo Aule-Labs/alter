@@ -79,10 +79,10 @@ and Safetensors hash. The exported checkpoint was independently reloaded and
 executed; maximum logit difference was `0.0` at tolerance `1e-5`. The public
 experiment bundle is under
 `docs/research/experiments/2026-12-26-gpt2-public-evaluation/`. The runner
-replayed successfully from a separate clean local clone at commit `c8d8d13`.
-The regenerated request/result hashes and export-history binding are recorded
-in that experiment README. The commit has not been pushed, so public-repository
-reproduction remains open.
+replayed successfully from a clean clone of the public feature branch at
+`ac5b78b`. The regenerated request/result hashes and export-history binding
+are recorded in that experiment README. The branch has not been merged to
+`main`.
 
 ## Integrated verification
 
