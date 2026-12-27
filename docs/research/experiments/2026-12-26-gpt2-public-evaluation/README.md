@@ -99,6 +99,16 @@ the generated public dataset prompts and should stay out of source control. The
 committed protocol, result, export, and behavioral-check files contain the
 selected public row IDs and aggregate evidence, not prompt text or raw rows.
 
+The command above was replayed from a separate clean local clone at commit
+`c8d8d13`. The regenerated request SHA-256 was
+`c2b35dd258dcdf532d765596d1a17e680057be965426c6d48fbc74b416434d78`; the
+result SHA-256 was
+`71f505c15685a6ee0692e63414020e3da142b26d1e6e1a770c8029d51c74c343`. The
+export history binds to both hashes, and the exported checkpoint fingerprint
+matched `b6772ebd92ad4d1e3a4aaf211f93900614613791fab6043d8c9e1a92c4426951`.
+Runtime duration and generated export/history IDs vary by run; the selected
+interventions, evaluation results, and checkpoint fingerprint matched.
+
 ## Dataset and model pins
 
 - Model: [`openai-community/gpt2`](https://huggingface.co/openai-community/gpt2),
@@ -154,6 +164,6 @@ accepted checkpoint itself is not checked in.
   passes; the additional answer-accuracy check reported `196` forward passes
   and two model loads.
 
-This is a reproducibility bundle in the current worktree. It has not yet been
-published from a public repository release or run from a clean external
-checkout.
+This bundle has not yet been published from the public repository. The clean
+clone replay used the local commit above; another person cannot reproduce it
+from the public repository until that commit is published.

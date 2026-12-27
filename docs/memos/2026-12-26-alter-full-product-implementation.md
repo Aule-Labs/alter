@@ -78,9 +78,11 @@ A same-sample rerun matched intervention choices, metrics, history fingerprint,
 and Safetensors hash. The exported checkpoint was independently reloaded and
 executed; maximum logit difference was `0.0` at tolerance `1e-5`. The public
 experiment bundle is under
-`docs/research/experiments/2026-12-26-gpt2-public-evaluation/`. Its local
-reproduction path has not been verified from a clean external checkout or
-published as a public release.
+`docs/research/experiments/2026-12-26-gpt2-public-evaluation/`. The runner
+replayed successfully from a separate clean local clone at commit `c8d8d13`.
+The regenerated request/result hashes and export-history binding are recorded
+in that experiment README. The commit has not been pushed, so public-repository
+reproduction remains open.
 
 ## Integrated verification
 

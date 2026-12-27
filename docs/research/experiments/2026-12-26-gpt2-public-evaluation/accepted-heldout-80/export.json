@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "exportId": "export-07d64a26589d6e72f716871f6c9b95658029c9bc40a333f0f4e749ebd5a956db",
+  "exportId": "export-7a449df0a28e01d7c32a8fdcd0b5a5ca21746f7fddfbf03a6ae00e64a0afb52e",
   "modelId": "local-gpt2-d882ee859c7e1931",
   "optimizationId": "gpt2-public-evaluation-winogrande-high-power-2026-12-26",
   "sourceCheckpointSha256": "a4c9b44474bcb1e3684c3381045a93abe1950ff1e72f8826cf14cea65ad58d2c",
@@ -50,7 +50,7 @@
   "absoluteTolerance": 1e-05,
   "history": {
     "schemaVersion": "1.0",
-    "historyId": "export-07d64a26589d6e72f716871f6c9b95658029c9bc40a333f0f4e749ebd5a956db:history:v1",
+    "historyId": "export-7a449df0a28e01d7c32a8fdcd0b5a5ca21746f7fddfbf03a6ae00e64a0afb52e:history:v1",
     "modelId": "local-gpt2-d882ee859c7e1931",
     "sourceCheckpoint": {
       "algorithm": "sha256",
@@ -131,7 +131,7 @@
     },
     "modifications": [
       {
-        "modificationId": "mod-5b3bf72722583d70573be28188639282c99ca4a3a6a45c33db3b847a1a8cfd4c",
+        "modificationId": "mod-c0b77d54f1664df13775da91d2dfa20da83d8175de0315b16ce1af83be54706a",
         "sequence": 1,
         "parentCheckpointSha256": "a4c9b44474bcb1e3684c3381045a93abe1950ff1e72f8826cf14cea65ad58d2c",
         "resultCheckpointSha256": "96afc66b9f165661343fcc3d554f0dd16eda57c694dd508b6e107a2ed3a5124f",
@@ -144,40 +144,40 @@
           }
         },
         "evaluation": {
-          "scope": "development",
+          "scope": "held-out",
           "objective": {
             "metric": "target-token-probability",
             "direction": "maximize",
             "baseline": {
               "metric": "target-token-probability",
-              "value": 0.009335063281469047,
-              "exampleCount": 5
+              "value": 0.011521545475261519,
+              "exampleCount": 80
             },
             "modified": {
               "metric": "target-token-probability",
-              "value": 0.011116277007386089,
-              "exampleCount": 5
+              "value": 0.020229631976690143,
+              "exampleCount": 80
             },
-            "orientedImprovement": 0.001781213725917042,
-            "minimumImprovement": 0.0,
+            "orientedImprovement": 0.008708086501428625,
+            "minimumImprovement": 0.001,
             "passed": true
           },
           "regressionSets": [
             {
-              "name": "unrelated development regression",
+              "name": "unrelated held-out regression",
               "metric": "target-token-probability",
               "direction": "maximize",
               "baseline": {
                 "metric": "target-token-probability",
-                "value": 0.0015298559330403805,
-                "exampleCount": 5
+                "value": 0.008267642414365482,
+                "exampleCount": 18
               },
               "modified": {
                 "metric": "target-token-probability",
-                "value": 0.0050565801444463435,
-                "exampleCount": 5
+                "value": 0.01057152807778847,
+                "exampleCount": 18
               },
-              "orientedWorsening": -0.0035267242114059632,
+              "orientedWorsening": -0.0023038856634229887,
               "maxWorsening": 0.02,
               "passed": true
             }
@@ -190,7 +190,7 @@
         "reproducibility": {
           "optimizationId": "gpt2-public-evaluation-winogrande-high-power-2026-12-26",
           "requestSha256": "c2b35dd258dcdf532d765596d1a17e680057be965426c6d48fbc74b416434d78",
-          "resultSha256": "f11d2d179e91dd3cae692e0a5d34655ef48f28a1d6d603d5aad0e47861b3db21"
+          "resultSha256": "71f505c15685a6ee0692e63414020e3da142b26d1e6e1a770c8029d51c74c343"
         },
         "reversal": {
           "strategy": "replay-from-source",
@@ -198,7 +198,7 @@
         }
       },
       {
-        "modificationId": "mod-203323aac3e974e13f4b00c7e4cc1987c31e279dde681a4259f4f34e18d8b230",
+        "modificationId": "mod-64567ee35aa85213dc23a4bff93ce2d3fa389d69f7bfd022b5b44d4ebe7d0fe8",
         "sequence": 2,
         "parentCheckpointSha256": "96afc66b9f165661343fcc3d554f0dd16eda57c694dd508b6e107a2ed3a5124f",
         "resultCheckpointSha256": "b6772ebd92ad4d1e3a4aaf211f93900614613791fab6043d8c9e1a92c4426951",
@@ -211,40 +211,40 @@
           }
         },
         "evaluation": {
-          "scope": "development",
+          "scope": "held-out",
           "objective": {
             "metric": "target-token-probability",
             "direction": "maximize",
             "baseline": {
               "metric": "target-token-probability",
-              "value": 0.011116277007386089,
-              "exampleCount": 5
+              "value": 0.011521545475261519,
+              "exampleCount": 80
             },
             "modified": {
               "metric": "target-token-probability",
-              "value": 0.011198945855721832,
-              "exampleCount": 5
+              "value": 0.020229631976690143,
+              "exampleCount": 80
             },
-            "orientedImprovement": 8.266884833574295e-05,
-            "minimumImprovement": 0.0,
+            "orientedImprovement": 0.008708086501428625,
+            "minimumImprovement": 0.001,
             "passed": true
           },
           "regressionSets": [
             {
-              "name": "unrelated development regression",
+              "name": "unrelated held-out regression",
               "metric": "target-token-probability",
               "direction": "maximize",
               "baseline": {
                 "metric": "target-token-probability",
-                "value": 0.0050565801444463435,
-                "exampleCount": 5
+                "value": 0.008267642414365482,
+                "exampleCount": 18
               },
               "modified": {
                 "metric": "target-token-probability",
-                "value": 0.00516203154111281,
-                "exampleCount": 5
+                "value": 0.01057152807778847,
+                "exampleCount": 18
               },
-              "orientedWorsening": -0.0001054513966664665,
+              "orientedWorsening": -0.0023038856634229887,
               "maxWorsening": 0.02,
               "passed": true
             }
@@ -257,7 +257,7 @@
         "reproducibility": {
           "optimizationId": "gpt2-public-evaluation-winogrande-high-power-2026-12-26",
           "requestSha256": "c2b35dd258dcdf532d765596d1a17e680057be965426c6d48fbc74b416434d78",
-          "resultSha256": "f11d2d179e91dd3cae692e0a5d34655ef48f28a1d6d603d5aad0e47861b3db21"
+          "resultSha256": "71f505c15685a6ee0692e63414020e3da142b26d1e6e1a770c8029d51c74c343"
         },
         "reversal": {
           "strategy": "replay-from-source",

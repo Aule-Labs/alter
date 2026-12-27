@@ -482,7 +482,7 @@
   "resourceUsage": {
     "forwardPasses": 256,
     "modelLoads": 4,
-    "elapsedMs": 7372.555
+    "elapsedMs": 8515.512
   },
   "warnings": [
     "Candidate generation stops at searchSpace.maxCandidates; unenumerated model components were not evaluated."

@@ -65,8 +65,13 @@ or general capability. Protocol-locked replication is still needed.
 The experiment protocol, selected examples, results, export summary, hashes,
 and local reproduction instructions are in
 [`docs/research/experiments/2026-12-26-gpt2-public-evaluation/`](../research/experiments/2026-12-26-gpt2-public-evaluation/README.md).
-The bundle has not been replayed from a clean external checkout or published
-as a public reproduction release.
+The positive run replayed from a separate clean local clone at commit
+`c8d8d13`. The replayed request hash was
+`c2b35dd258dcdf532d765596d1a17e680057be965426c6d48fbc74b416434d78`; the
+result hash was `71f505c15685a6ee0692e63414020e3da142b26d1e6e1a770c8029d51c74c343`.
+The export history binds to both and the checkpoint fingerprint matched the
+recorded `b6772ebd92ad4d1e3a4aaf211f93900614613791fab6043d8c9e1a92c4426951`.
+The commit has not been pushed, so public-repository reproduction remains open.
 
 ## Integrated verification
 

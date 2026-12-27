@@ -34,9 +34,10 @@ knowledge editing, fine-tuning, quantization, optimizer integration of the
 broader evaluation metrics, and agreed major-framework coverage remain
 unsupported or incomplete. The accepted result uses
 a probability proxy and a threshold selected after a pilot; protocol-locked
-replication remains desirable. The experiment bundle is reproducible in this
-worktree but has not been released from a clean public checkout. No push,
-deployment, or package publication was performed.
+replication remains desirable. The experiment replayed from a separate clean
+local clone and its export history binds to the replayed request and result.
+The commit has not been pushed, so public-repository reproduction is still
+open. No deployment or package publication was performed.
 
 ## Latest release — Weight Diff and Conflict Radar — 2026-12-23
 
