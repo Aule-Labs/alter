@@ -8,8 +8,8 @@ import { downloadBlob } from "../lib/download.js";
 import { LatestRequestGuard } from "../lib/latest-request.js";
 import { runFixtureIfAvailable } from "../lib/fixture-action.js";
 import { BrandMark } from "../components/BrandMark.js";
-import type { BrowserWorkerResponse, DenseExecutionInfo, DenseExperimentResult, ExperimentModelReference, ProbeValue } from "@alter/webgpu";
-import { CONSERVATIVE_GPU_BUDGET_BYTES, conservativeBrowserProfile, DENSE_SAFETENSORS_MODEL_TYPE, DETERMINISTIC_DENSE_FIXTURE, DETERMINISTIC_DENSE_INPUT, MAX_COMBINED_SAFETENSORS_HEADER_BYTES, MAX_CONFIG_JSON_BYTES, MAX_DENSE_SAFETENSORS_DIMENSION, MAX_DENSE_SAFETENSORS_LAYERS, MAX_DENSE_SAFETENSORS_WEIGHT_BYTES, MAX_MODEL_BYTES, MAX_SAFETENSORS_HEADER_BYTES, MAX_SAFETENSORS_SHARDS, MAX_SAFETENSORS_TENSORS, MAX_TENSOR_DIMENSION, parseJsonRejectingDuplicateKeys } from "@alter/webgpu";
+import type { BrowserWorkerResponse, DenseEvaluationSet, DenseExecutionInfo, DenseExperimentResult, DenseHeldOutRegressionSet, DenseOptimizationRequest, DenseOptimizationResult, ExperimentModelReference, Gpt2CpuComparison, Gpt2CpuExecutionInfo, ProbeValue } from "@alter/webgpu";
+import { conservativeBrowserProfile, DENSE_SAFETENSORS_MODEL_TYPE, DETERMINISTIC_DENSE_FIXTURE, DETERMINISTIC_DENSE_INPUT, GPT2_BROWSER_MAX_CONTEXT_TOKENS, MAX_CONFIG_JSON_BYTES, MAX_DENSE_SAFETENSORS_WEIGHT_BYTES, MAX_MODEL_BYTES, parseJsonRejectingDuplicateKeys } from "@alter/webgpu";
 import { validateConflictRadarReport, validateWeightDiffReport, type CanonicalWeightComponent, type ConflictRadarMetrics, type ConflictRadarReport, type MemoryEstimate, type ModelManifest, type ModelReport, type TensorDescriptor, type WeightDiffMetrics, type WeightDiffReport } from "@alter/shared";
 import type { BrowserCheckpointSelection, BrowserWeightAnalysisOptions } from "@alter/webgpu";
 import { assessBrowserModel } from "../lib/browser-runtime-assessment.js";
@@ -29,9 +29,34 @@ type DenseArtifact = {
   result: DenseExperimentResult;
 };
 
+type DenseOptimizationDatasetBundle = {
+  development: DenseEvaluationSet;
+  heldOut: DenseEvaluationSet;
+  heldOutRegressionSets: DenseHeldOutRegressionSet[];
+};
+
 const HISTORY_KEY = "alter.browser.history.v1";
 const MAX_HISTORY = 12;
+const MAX_DENSE_OPTIMIZATION_DATASET_BYTES = 1024 * 1024;
 const FORMATTER = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+
+function parseDenseOptimizationDatasetBundle(value: unknown): DenseOptimizationDatasetBundle {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Choose a JSON object with development, heldOut, and heldOutRegressionSets fields.");
+  const bundle = value as Record<string, unknown>;
+  const allowed = new Set(["development", "heldOut", "heldOutRegressionSets"]);
+  if (Object.keys(bundle).some((key) => !allowed.has(key))) throw new Error("Optimization data has an unsupported top-level field.");
+  if (!bundle.development || typeof bundle.development !== "object" || Array.isArray(bundle.development)
+    || !bundle.heldOut || typeof bundle.heldOut !== "object" || Array.isArray(bundle.heldOut)
+    || !Array.isArray(bundle.heldOutRegressionSets)) {
+    throw new Error("Optimization data must include development, heldOut, and heldOutRegressionSets.");
+  }
+  return bundle as unknown as DenseOptimizationDatasetBundle;
+}
+
+function downloadDenseOptimizationEvidence(result: DenseOptimizationResult): void {
+  const { artifact: _artifact, ...evidence } = result;
+  downloadBlob(new Blob([JSON.stringify(evidence, null, 2)], { type: "application/json" }), `alter-dense-optimization-${result.optimizationId}.json`);
+}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -252,9 +277,8 @@ function MetadataOverview({ report, selectedBytes }: { report: ModelReport; sele
         <span>Head width <b>{attention.headDim === null ? "Unknown" : FORMATTER.format(attention.headDim)}</b></span>
         <span>Tensor storage bytes <b>{report.tensorBytes === null ? "Unknown" : formatBytes(report.tensorBytes)}</b></span>
       </div>
-      <p className="limitation-line">Metadata-only. Alter read config and Safetensors headers; it did not read weight payloads.</p>
-      <p className="limitation-line">A family report status does not establish that browser execution is supported or tested for this model.</p>
-      {report.warnings.map((warning) => <p key={warning} className="limitation-line">{warning}</p>)}
+      <p className="model-support-copy">Metadata only: Alter read the config and Safetensors headers, not the weight payloads. A family match does not confirm that this model can run in the browser.</p>
+      {report.warnings.length > 0 && <ul className="model-support-list">{report.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
     </section>
   );
 }
@@ -310,7 +334,7 @@ export function MemoryEstimateAssumptions({ estimate, batchSize, contextLength }
   );
 }
 
-function RuntimePanel({ profile, manifest, modelReport, memoryEstimate, metadataWarning, metadataOnlyReason, denseExecution, denseExecutionReason }: {
+function RuntimePanel({ profile, manifest, modelReport, memoryEstimate, metadataWarning, metadataOnlyReason, denseExecution, denseExecutionReason, gpt2Execution, gpt2ExecutionReason }: {
   profile: RuntimeProfile | null;
   manifest: ModelManifest | null;
   modelReport: ModelReport | null;
@@ -319,16 +343,24 @@ function RuntimePanel({ profile, manifest, modelReport, memoryEstimate, metadata
   metadataOnlyReason: string | null;
   denseExecution: DenseExecutionInfo | null;
   denseExecutionReason: string | null;
+  gpt2Execution: Gpt2CpuExecutionInfo | null;
+  gpt2ExecutionReason: string | null;
 }) {
   const estimate = modelReport ? memoryEstimate?.totalBytes ?? null : null;
   const hasModel = manifest !== null || modelReport !== null;
-  const browserExecutionAvailable = denseExecution !== null && metadataOnlyReason === null;
+  const browserExecutionAvailable = (denseExecution !== null || gpt2Execution !== null) && metadataOnlyReason === null;
   const verdict = assessBrowserModel(profile, estimate, browserExecutionAvailable);
-  const verdictLabel = metadataOnlyReason || (hasModel && !browserExecutionAvailable)
+  const verdictLabel = gpt2Execution
+    ? "GPT-2 CPU ready"
+    : metadataOnlyReason || (hasModel && !browserExecutionAvailable)
     ? "Metadata only"
     : verdict ? VERDICT_LABELS[verdict.code] : estimate === null ? "Incomplete estimate" : "Waiting for browser probe";
   const verdictReason = metadataOnlyReason
-    ?? (hasModel && !browserExecutionAvailable ? denseExecutionReason ?? "No browser execution adapter is supported for this model." : verdict?.reason ?? denseExecutionReason ?? (profile ? "Alter has not produced a complete model estimate." : "Enable browser testing to query adapter availability and per-resource limits."));
+    ?? (gpt2Execution
+      ? "GPT-2 runs on CPU with streamed F32 tensors; this path does not allocate WebGPU buffers."
+      : hasModel && !browserExecutionAvailable
+        ? modelReport?.spec.familyId === "gpt2" ? gpt2ExecutionReason ?? denseExecutionReason ?? "The selected GPT-2 files do not meet the browser CPU checks." : denseExecutionReason ?? "No browser execution adapter is supported for this model."
+        : verdict?.reason ?? denseExecutionReason ?? (profile ? "Alter has not produced a complete model estimate." : "Enable browser testing to query adapter availability and per-resource limits."));
   return (
     <section className="runtime-panel" aria-labelledby="runtime-panel-title">
       <div className="section-title-row">
@@ -337,6 +369,7 @@ function RuntimePanel({ profile, manifest, modelReport, memoryEstimate, metadata
       {hasModel ? (
         <div className="runtime-model-assessment" role="status" aria-live="polite">
           <div><span>Model-specific memory estimate</span><strong>{estimate === null ? "Unknown" : formatBytes(estimate)}</strong><span className={"runtime-source runtime-source-" + (estimate === null ? "unknown" : "estimate")}>{estimate === null ? "unknown" : "estimate"}</span></div>
+          {gpt2Execution && <div><span>Streamed GPT-2 CPU peak</span><strong>{formatBytes(gpt2Execution.estimatedPeakBytes)}</strong><span className="runtime-source runtime-source-estimate">estimate</span></div>}
           <div><span>Browser verdict</span><strong>{verdictLabel}</strong></div>
           <p>{verdictReason}</p>
           {modelReport && memoryEstimate && <>
@@ -347,7 +380,7 @@ function RuntimePanel({ profile, manifest, modelReport, memoryEstimate, metadata
               contextLength={Math.min(modelReport.spec.maxPositionEmbeddings ?? conservativeBrowserProfile.maxContextTokens, conservativeBrowserProfile.maxContextTokens)}
             />
           </>}
-          {!modelReport && <p>A complete ModelSpec-based memory estimate requires a selected config.json; Alter does not substitute a device-capacity guess.</p>}
+          {!modelReport && <p>A model-specific memory estimate needs a selected config.json. Alter does not infer available device memory.</p>}
           {metadataWarning && <p>{metadataWarning}</p>}
         </div>
       ) : (
@@ -391,12 +424,10 @@ function RuntimePanel({ profile, manifest, modelReport, memoryEstimate, metadata
               Fixed WebGPU benchmark {profile.benchmark?.status ?? "unavailable"}: {profile.benchmark?.reason ?? profile.benchmarkReason ?? "No WebGPU device was probed."}
             </p>
           )}
-          <p className="runtime-caveat">
-            WebGPU reports per-resource limits, not total free GPU memory. Alter does not convert these limits into a VRAM capacity claim. This static workbench does not query whether the local native runner is installed or how much system, CUDA, or MPS memory is available.
-          </p>
+          <p className="runtime-caveat">WebGPU reports per-resource limits, not total free GPU memory. This page also cannot report memory available to a local native runner.</p>
         </>
       ) : (
-        <p className="runtime-caveat">No device probe has run. Select “Enable browser testing” below to inspect WebGPU and run the fixed matmul probe. No model file is uploaded. WebGPU does not reveal total free GPU memory.</p>
+        <p className="runtime-caveat">No WebGPU probe has run. Enable browser testing to check adapter support and per-resource limits. WebGPU does not reveal total free GPU memory.</p>
       )}
     </section>
   );
@@ -929,9 +960,9 @@ function WeightAnalysisPanel({ client, workerReady, busy, setBusy }: {
           <label>Remote byte cap (MiB)<input type="number" min="1" max="2861" step="1" value={remoteLimitMiB} onChange={(event) => setRemoteLimitMiB(event.target.value)} aria-label="Maximum remote bytes to read in MiB" /></label>
           <label className="weight-component-filter">Components<select multiple size={4} value={componentFilter} onChange={(event) => setComponentFilter(Array.from(event.target.selectedOptions, (option) => option.value as CanonicalWeightComponent))} aria-label="Filter by canonical tensor components">{WEIGHT_COMPONENTS.map((component) => <option key={component} value={component}>{component}</option>)}</select></label>
         </div>
-        <p className="weight-limit-note">Default dtype noise floors: F32 1e-6, F16 1e-3, BF16 1e-2. Browser analysis is capped at 3,000,000,000 combined source bytes, 64 shards per checkpoint, 100,000 tensors, and bounded 4 MiB source chunks. Browser comparisons do not compute attention head slices; load a native CLI JSON report created with <code>alter diff --heads</code> or <code>alter radar --heads</code> to inspect those rows. Remote URLs require CORS and exact HTTP Range responses.</p>
+        <p className="weight-limit-note">Default noise floor depends on dtype: F32 1e-6, F16 1e-3, BF16 1e-2. Browser comparisons accept up to 3 GB of combined files and do not compute attention-head slices. Use a native CLI report with <code>--heads</code> for those rows. Remote files need CORS and HTTP Range support.</p>
         <div className="weight-run-actions"><button className="button button-primary" type="button" disabled={!workerReady || busy !== null} onClick={() => void runAnalysis()}>{busy ? "Analysis running…" : mode === "diff" ? "Run 2-way diff" : "Run 3-way radar"}</button><button className="button button-secondary" type="button" disabled={!workerReady || busy !== null} onClick={runBundledSyntheticFixture}>Try bundled synthetic fixture</button>{busy && <button className="text-button" type="button" onClick={() => void cancelAnalysis()}>Cancel</button>}</div>
-        <p className="weight-limit-note">The bundled fixture uses tiny synthetic tensors generated in this browser. It is not a pretrained checkpoint and does not execute a model.</p>
+        <p className="weight-limit-note">The bundled fixture uses synthetic tensors. It is not a pretrained checkpoint and does not execute a model.</p>
       </> : <div className="weight-load-note"><p>Load a validated Weight Diff or Conflict Radar JSON report. The report is capped at {formatBytes(MAX_WEIGHT_REPORT_IMPORT_BYTES)} and does not load model weights.</p><button className="button button-secondary" type="button" onClick={() => reportPicker.current?.click()}>Choose JSON report</button></div>}
       {progress && <p className="operation-status" role="status">{progress}</p>}
       {message && <p className="weight-analysis-message" role="alert">{message}</p>}
@@ -943,6 +974,7 @@ function WeightAnalysisPanel({ client, workerReady, busy, setBusy }: {
 export function Workbench() {
   const filePicker = useRef<HTMLInputElement>(null);
   const importPicker = useRef<HTMLInputElement>(null);
+  const optimizationPicker = useRef<HTMLInputElement>(null);
   const clientRef = useRef<BrowserWorkerClient | null>(null);
   const runningRequest = useRef<string | null>(null);
   const tensorRequestGuard = useRef(new LatestRequestGuard());
@@ -960,6 +992,12 @@ export function Workbench() {
   const [metadataOnlyReason, setMetadataOnlyReason] = useState<string | null>(null);
   const [denseExecution, setDenseExecution] = useState<DenseExecutionInfo | null>(null);
   const [denseExecutionReason, setDenseExecutionReason] = useState<string | null>(null);
+  const [gpt2Execution, setGpt2Execution] = useState<Gpt2CpuExecutionInfo | null>(null);
+  const [gpt2ExecutionReason, setGpt2ExecutionReason] = useState<string | null>(null);
+  const [gpt2Prompt, setGpt2Prompt] = useState("Hello, world!");
+  const [gpt2Layer, setGpt2Layer] = useState(0);
+  const [gpt2Scale, setGpt2Scale] = useState(0.95);
+  const [gpt2Comparison, setGpt2Comparison] = useState<Gpt2CpuComparison | null>(null);
   const [selectedTensor, setSelectedTensor] = useState<TensorDescriptor | null>(null);
   const [tensorQuery, setTensorQuery] = useState("");
   const [statistics, setStatistics] = useState<Extract<BrowserWorkerResponse, { type: "TENSOR_STATS" }>["statistics"] | null>(null);
@@ -967,6 +1005,10 @@ export function Workbench() {
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
   const [result, setResult] = useState<DenseExperimentResult | null>(null);
+  const [optimizationData, setOptimizationData] = useState<DenseOptimizationDatasetBundle | null>(null);
+  const [optimizationNotice, setOptimizationNotice] = useState<string | null>(null);
+  const [optimizationResult, setOptimizationResult] = useState<DenseOptimizationResult | null>(null);
+  const [minimumImprovement, setMinimumImprovement] = useState(0.005);
   const [scale, setScale] = useState(0);
   const [history, setHistory] = useState<DenseArtifact[]>(readHistory);
   const [historyNotice, setHistoryNotice] = useState<string | null>(null);
@@ -1020,6 +1062,12 @@ export function Workbench() {
     setMetadataOnlyReason(null);
     setDenseExecution(null);
     setDenseExecutionReason(null);
+    setGpt2Execution(null);
+    setGpt2ExecutionReason(null);
+    setGpt2Comparison(null);
+    setOptimizationData(null);
+    setOptimizationNotice(null);
+    setOptimizationResult(null);
     setFixtureSelected(false);
     setSelectedTensor(null);
     setTensorQuery("");
@@ -1028,13 +1076,14 @@ export function Workbench() {
     const weights = files.filter((file) => file.name.toLowerCase().endsWith(".safetensors"));
     const configs = files.filter((file) => file.name.toLowerCase() === "config.json");
     const indexes = files.filter((file) => file.name.toLowerCase() === "model.safetensors.index.json");
-    const unsupported = files.filter((file) => !file.name.toLowerCase().endsWith(".safetensors") && file.name.toLowerCase() !== "config.json" && file.name.toLowerCase() !== "model.safetensors.index.json");
+    const tokenizers = files.filter((file) => file.name.toLowerCase() === "tokenizer.json");
+    const unsupported = files.filter((file) => !file.name.toLowerCase().endsWith(".safetensors") && !["config.json", "model.safetensors.index.json", "tokenizer.json"].includes(file.name.toLowerCase()));
     if (indexes.length > 0 && configs.length === 0) {
       setError("model.safetensors.index.json requires a config.json for metadata validation.");
       return;
     }
-    if (unsupported.length || configs.length > 1 || indexes.length > 1 || weights.length === 0) {
-      setError("Choose one or more .safetensors shards, one config.json, and optionally one model.safetensors.index.json.");
+    if (unsupported.length || configs.length > 1 || indexes.length > 1 || tokenizers.length > 1 || weights.length === 0) {
+      setError("Choose .safetensors shards and at most one each of config.json, model.safetensors.index.json, and tokenizer.json.");
       return;
     }
     if (configs[0] && configs[0].size > MAX_CONFIG_JSON_BYTES) {
@@ -1043,6 +1092,10 @@ export function Workbench() {
     }
     if (indexes[0] && indexes[0].size > MAX_CONFIG_JSON_BYTES) {
       setError("model.safetensors.index.json exceeds the 1 MiB metadata limit.");
+      return;
+    }
+    if (tokenizers[0] && tokenizers[0].size > 4 * 1024 * 1024) {
+      setError("tokenizer.json exceeds the 4 MiB tokenizer limit.");
       return;
     }
     const client = clientRef.current;
@@ -1056,6 +1109,7 @@ export function Workbench() {
         displayName: weights[0]!.name.replace(/(?:\.safetensors)$/i, ""),
         ...(configs[0] ? { configurationFile: configs[0] } : {}),
         ...(indexes[0] ? { indexFile: indexes[0] } : {}),
+        ...(tokenizers[0] ? { tokenizerFile: tokenizers[0] } : {}),
       });
       if (response.type === "MODEL_METADATA_ONLY") {
         setModelReport(response.modelReport);
@@ -1064,6 +1118,8 @@ export function Workbench() {
         setMetadataOnlyReason(response.reason);
         setDenseExecution(null);
         setDenseExecutionReason(response.reason);
+        setGpt2Execution(null);
+        setGpt2ExecutionReason(response.reason);
         setError(null);
         setBusy(null);
         return;
@@ -1076,10 +1132,48 @@ export function Workbench() {
       setMetadataOnlyReason(null);
       setDenseExecution(response.denseExecution.available ? response.denseExecution.info : null);
       setDenseExecutionReason(response.denseExecution.available ? null : response.denseExecution.reason);
+      setGpt2Execution(response.gpt2Execution.available ? response.gpt2Execution.info : null);
+      setGpt2ExecutionReason(response.gpt2Execution.available ? null : response.gpt2Execution.reason);
       setError(null);
       setBusy(null);
     } catch (reason) {
       setFailure(reason);
+    }
+  };
+
+  const runGpt2Comparison = async () => {
+    const client = clientRef.current;
+    if (!client || !gpt2Execution) return;
+    const id = requestId();
+    runningRequest.current = id;
+    setGpt2Comparison(null);
+    setResult(null);
+    setOptimizationResult(null);
+    setError(null);
+    setBusy("Running GPT-2 on CPU");
+    setProgress("Preparing local prompt tokens");
+    try {
+      const response = await client.request({
+        id,
+        type: "RUN_INSPECTED_GPT2_MODEL",
+        prompt: gpt2Prompt,
+        intervention: { layer: gpt2Layer, scale: gpt2Scale },
+      }, (message) => {
+        setProgress(`${message.phase} · ${message.completedSteps ?? 0} of ${message.totalSteps ?? 0}`);
+      });
+      if (response.type === "CANCELLED") {
+        setProgress("GPT-2 run cancelled");
+        setBusy(null);
+        return;
+      }
+      if (response.type !== "GPT2_COMPARISON_RESULT") throw new Error("The worker returned an unexpected GPT-2 response.");
+      setGpt2Comparison(response.result);
+      setBusy(null);
+      setProgress(null);
+    } catch (reason) {
+      setFailure(reason);
+    } finally {
+      runningRequest.current = null;
     }
   };
 
@@ -1109,6 +1203,7 @@ export function Workbench() {
     const id = requestId();
     runningRequest.current = id;
     setResult(null);
+    setOptimizationResult(null);
     setError(null);
     setBusy("Running model");
     setProgress("Preparing the device");
@@ -1131,6 +1226,78 @@ export function Workbench() {
       setBusy(null);
       setProgress(null);
       setHistoryNotice(null);
+    } catch (reason) {
+      setFailure(reason);
+    } finally {
+      runningRequest.current = null;
+    }
+  };
+
+  const importOptimizationData = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    setOptimizationResult(null);
+    setOptimizationNotice(null);
+    if (!file) return;
+    if (file.size > MAX_DENSE_OPTIMIZATION_DATASET_BYTES) {
+      setOptimizationData(null);
+      setOptimizationNotice("Optimization data exceeds the 1 MiB limit.");
+      return;
+    }
+    try {
+      const value = parseJsonRejectingDuplicateKeys(await file.text());
+      const bundle = parseDenseOptimizationDatasetBundle(value);
+      setOptimizationData(bundle);
+      const examples = bundle.development.examples.length + bundle.heldOut.examples.length
+        + bundle.heldOutRegressionSets.reduce((sum, set) => sum + set.examples.length, 0);
+      setOptimizationNotice(`${examples} local examples loaded across development, held-out, and regression splits.`);
+    } catch (reason) {
+      setOptimizationData(null);
+      setOptimizationNotice(reason instanceof Error ? reason.message : "Optimization data could not be read.");
+    }
+  };
+
+  const runDenseOptimization = async () => {
+    const client = clientRef.current;
+    if (!client || !capabilities?.available || !denseExecution || !optimizationData) return;
+    const id = requestId();
+    runningRequest.current = id;
+    setOptimizationResult(null);
+    setResult(null);
+    setError(null);
+    setBusy("Optimizing Dense model");
+    setProgress("Preparing the bounded candidate search");
+    setOptimizationNotice(null);
+    const request: DenseOptimizationRequest = {
+      schemaVersion: "1.0",
+      optimizationId: id,
+      objective: {
+        metric: "target-probability",
+        direction: "maximize",
+        minimumHeldOutImprovement: minimumImprovement,
+        alpha: 0.05,
+        bootstrapResamples: 4096,
+      },
+      ...optimizationData,
+    };
+    try {
+      const response = await client.request({ id, type: "RUN_DENSE_OPTIMIZATION", request }, (message) => {
+        setProgress(`${message.phase} · ${message.completedSteps ?? 0} of ${message.totalSteps ?? 0}`);
+      });
+      if (response.type === "CANCELLED") {
+        setProgress("Optimization cancelled; the source model is unchanged.");
+        setBusy(null);
+        return;
+      }
+      if (response.type !== "DENSE_OPTIMIZATION_RESULT") throw new Error("The worker returned an unexpected optimization response.");
+      setOptimizationResult(response.result);
+      setOptimizationNotice(response.result.status === "accepted"
+        ? "Held-out objective, regression, and statistical gates passed. New checkpoint files are ready to download."
+        : response.result.status === "no-candidate"
+          ? "Development data did not identify a candidate. Held-out examples were not evaluated."
+          : "The candidate failed the held-out objective or regression gate. No optimized checkpoint was created.");
+      setBusy(null);
+      setProgress(null);
     } catch (reason) {
       setFailure(reason);
     } finally {
@@ -1196,16 +1363,18 @@ export function Workbench() {
     }
   };
 
-  const cancelButtonVisible = busy === "Running model";
-  const capabilityLabel = !capabilities
-    ? "Inspection only"
-    : capabilities.available
-      ? denseExecution
-        ? "WebGPU adapter found"
-        : hasInspectableModel
-          ? "Inspection only · this model cannot run here"
-          : "WebGPU adapter found"
-      : "Inspection only · WebGPU unavailable";
+  const cancelButtonVisible = busy === "Running model" || busy === "Optimizing Dense model" || busy === "Running GPT-2 on CPU";
+  const capabilityLabel = gpt2Execution
+    ? "GPT-2 CPU ready"
+    : !capabilities
+      ? "Inspection only"
+      : capabilities.available
+        ? denseExecution
+          ? "WebGPU adapter found"
+          : hasInspectableModel
+            ? "Inspection only · this model cannot run here"
+            : "WebGPU adapter found"
+        : "Inspection only · WebGPU unavailable";
   return (
     <div className="workbench-shell">
       <header className="workbench-header">
@@ -1226,7 +1395,7 @@ export function Workbench() {
           <div className="rail-heading">
             <div><p className="field-label">Model files</p><strong title={modelDisplayName ?? undefined}>{modelDisplayName ?? (fixtureSelected ? "Bundled Dense fixture" : "No model loaded")}</strong></div>
           </div>
-          <input ref={filePicker} className="visually-hidden" type="file" tabIndex={-1} multiple accept=".safetensors,.json" onChange={selectModelFiles} aria-label="Select Safetensors model files, optional config.json, and optional model.safetensors.index.json" />
+          <input ref={filePicker} className="visually-hidden" type="file" tabIndex={-1} multiple accept=".safetensors,.json" onChange={selectModelFiles} aria-label="Select Safetensors model files, optional config.json and model.safetensors.index.json, and optional tokenizer.json" />
           <button className="rail-select" type="button" disabled={busy !== null} onClick={() => filePicker.current?.click()}>
             {hasInspectableModel ? "Choose another model" : "Choose model files"}
           </button>
@@ -1254,7 +1423,7 @@ export function Workbench() {
           ) : modelReport ? (
             <div className="model-tree-wrap metadata-tree-note">
               <div className="model-summary"><span className="architecture-chip">{modelReport.spec.modelType ?? modelReport.spec.familyId}</span><span>{FORMATTER.format(modelReport.tensorCount)} tensors</span></div>
-              <p>This selection was read from config and headers only. Tensor browsing, payload sampling, and browser execution are unavailable above the file-size safety cap.</p>
+              <p>This selection is too large or is missing a shard index for tensor inspection. Alter read the config and Safetensors headers only.</p>
             </div>
           ) : (
             <div className="rail-empty">{fixtureSelected ? "The bundled fixture is separate from local model files." : "Choose a model file to see its parts."}</div>
@@ -1262,29 +1431,14 @@ export function Workbench() {
 
           <div className="rail-resource">
             <details>
-              <summary className="field-label">Current safety limits</summary>
-              <p>These fixed execution and parsing guards apply to their listed paths. They are not device measurements.</p>
+              <summary className="field-label">Safety limits</summary>
+              <p>These caps apply to Alter’s browser paths. The GPU figure covers Alter-owned WebGPU buffers; other browser and system GPU use is not visible here.</p>
               <dl>
-                <div><dt><code>MAX_MODEL_BYTES</code></dt><dd>{formatBytes(MAX_MODEL_BYTES)}</dd></div>
-                <div><dt><code>MAX_CONFIG_JSON_BYTES</code></dt><dd>{formatBytes(MAX_CONFIG_JSON_BYTES)}</dd></div>
-                <div><dt><code>MAX_COMBINED_SAFETENSORS_HEADER_BYTES</code></dt><dd>{formatBytes(MAX_COMBINED_SAFETENSORS_HEADER_BYTES)}</dd></div>
-                <div><dt><code>MAX_TENSOR_DIMENSION</code></dt><dd>{FORMATTER.format(MAX_TENSOR_DIMENSION)}</dd></div>
-                <div><dt><code>MAX_DENSE_SAFETENSORS_LAYERS</code></dt><dd>{FORMATTER.format(MAX_DENSE_SAFETENSORS_LAYERS)}</dd></div>
-                <div><dt><code>MAX_DENSE_SAFETENSORS_DIMENSION</code></dt><dd>{FORMATTER.format(MAX_DENSE_SAFETENSORS_DIMENSION)}</dd></div>
-                <div><dt><code>MAX_DENSE_SAFETENSORS_WEIGHT_BYTES</code></dt><dd>{formatBytes(MAX_DENSE_SAFETENSORS_WEIGHT_BYTES)}</dd></div>
-                <div><dt><code>CONSERVATIVE_GPU_BUDGET_BYTES</code></dt><dd>{formatBytes(CONSERVATIVE_GPU_BUDGET_BYTES)}</dd></div>
-                <div><dt><code>MAX_SAFETENSORS_HEADER_BYTES</code></dt><dd>{formatBytes(MAX_SAFETENSORS_HEADER_BYTES)}</dd></div>
-                <div><dt><code>MAX_SAFETENSORS_SHARDS</code></dt><dd>{FORMATTER.format(MAX_SAFETENSORS_SHARDS)}</dd></div>
-                <div><dt><code>MAX_SAFETENSORS_TENSORS</code></dt><dd>{FORMATTER.format(MAX_SAFETENSORS_TENSORS)}</dd></div>
-                <div><dt><code>maxCpuBytes</code></dt><dd>{formatBytes(conservativeBrowserProfile.maxCpuBytes)}</dd></div>
-                <div><dt><code>maxGpuBytes</code></dt><dd>{formatBytes(conservativeBrowserProfile.maxGpuBytes)}</dd></div>
-                <div><dt><code>maxContextTokens</code></dt><dd>{FORMATTER.format(conservativeBrowserProfile.maxContextTokens)}</dd></div>
-                <div><dt><code>maxBatchSize</code></dt><dd>{FORMATTER.format(conservativeBrowserProfile.maxBatchSize)}</dd></div>
-                <div><dt><code>maxCandidateComponents</code></dt><dd>{FORMATTER.format(conservativeBrowserProfile.maxCandidateComponents)}</dd></div>
-                <div><dt><code>maxEvaluationExamples</code></dt><dd>{FORMATTER.format(conservativeBrowserProfile.maxEvaluationExamples)}</dd></div>
-                <div><dt><code>maxForwardPasses</code></dt><dd>{FORMATTER.format(conservativeBrowserProfile.maxForwardPasses)}</dd></div>
-                <div><dt><code>maxOperationMs</code></dt><dd>{FORMATTER.format(conservativeBrowserProfile.maxOperationMs)} ms</dd></div>
-                <div><dt><code>maxConcurrentExperiments</code></dt><dd>{FORMATTER.format(conservativeBrowserProfile.maxConcurrentExperiments)}</dd></div>
+                <div><dt>Combined selected files</dt><dd>{FORMATTER.format(MAX_MODEL_BYTES)} bytes (3 GB)</dd></div>
+                <div><dt>Estimated browser CPU memory</dt><dd>{formatBytes(conservativeBrowserProfile.maxCpuBytes)}</dd></div>
+                <div><dt>Dense v1 weights and biases</dt><dd>{formatBytes(MAX_DENSE_SAFETENSORS_WEIGHT_BYTES)}</dd></div>
+                <div><dt>Alter-owned WebGPU buffer allocations</dt><dd>{formatBytes(conservativeBrowserProfile.maxGpuBytes)}</dd></div>
+                <div><dt>Safetensors files</dt><dd>64 shards per checkpoint · 100,000 tensors</dd></div>
               </dl>
             </details>
           </div>
@@ -1307,15 +1461,15 @@ export function Workbench() {
               </div>
               <div>
                 <dt>Run in this browser</dt>
-                <dd>Run the bundled Dense fixture or a matching Dense v1 (<code>alter-dense-safetensors-v1</code>) graph with 2–8 row-major F32 layers and up to 32 MiB of weights and biases. WebGPU is required.</dd>
+                <dd>Run a standard GPT-2 checkpoint on CPU with its local config and tokenizer, or run the small Dense v1 graph with WebGPU. GPT-2 browser runs accept up to {GPT2_BROWSER_MAX_CONTEXT_TOKENS} prompt tokens and compare one residual-scale change.</dd>
               </div>
               <div>
-                <dt>Run local GPT-2 experiments</dt>
-                <dd>The native CLI runs local GPT-2-compatible checkpoints. Use a prompt and target to compare the baseline with a supported intervention. See the <a href="https://github.com/Aule-Labs/alter/blob/main/docs/cli/commands.md" target="_blank" rel="noreferrer">native CLI commands</a>.</dd>
+                <dt>Optimize and export</dt>
+                <dd>The browser does not optimize GPT-2 weights or export an optimized Transformer checkpoint. Use the local native CLI for GPT-2 optimization and checkpoint export.</dd>
               </div>
               <div>
-                <dt>Not supported here</dt>
-                <dd>This browser does not execute Transformer models. Alter does not run inference through hosted model APIs. Other Safetensors architectures are inspection-only in this browser.</dd>
+                <dt>Other architectures</dt>
+                <dd>Transformer families other than GPT-2 are inspection-only in this browser. Alter does not call hosted inference APIs.</dd>
               </div>
             </dl>
           </section>
@@ -1347,7 +1501,7 @@ export function Workbench() {
                   {Object.entries(manifest.architectureDetails).map(([key, value]) => <span key={key}>{key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)} <b>{FORMATTER.format(value)}</b></span>)}
                 </div>
               )}
-              {manifest.limitations.map((limitation) => <p key={limitation} className="limitation-line">{limitation}</p>)}
+              {manifest.limitations.length > 0 && <ul className="model-support-list">{manifest.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul>}
             </section>
           ) : modelReport ? (
             <MetadataOverview report={modelReport} selectedBytes={combinedBytes} />
@@ -1357,11 +1511,11 @@ export function Workbench() {
               <div className="overview-line"><span>Architecture</span><strong>Alter Dense v1</strong></div>
               <div className="overview-line"><span>Layers</span><strong>2</strong></div>
               <div className="overview-line"><span>Weights</span><strong>Bundled deterministic fixture</strong></div>
-              <p className="estimate-line">This fixture is included with Alter. It is separate from local model files and is not a pretrained model result.</p>
+              <p className="model-support-copy">Bundled synthetic test data; not a pretrained checkpoint.</p>
             </section>
           )}
 
-          <RuntimePanel profile={runtimeProfile} manifest={manifest} modelReport={modelReport} memoryEstimate={memoryEstimate} metadataWarning={metadataWarning} metadataOnlyReason={metadataOnlyReason} denseExecution={denseExecution} denseExecutionReason={denseExecutionReason} />
+          <RuntimePanel profile={runtimeProfile} manifest={manifest} modelReport={modelReport} memoryEstimate={memoryEstimate} metadataWarning={metadataWarning} metadataOnlyReason={metadataOnlyReason} denseExecution={denseExecution} denseExecutionReason={denseExecutionReason} gpt2Execution={gpt2Execution} gpt2ExecutionReason={gpt2ExecutionReason} />
 
           <WeightAnalysisPanel client={clientRef.current} workerReady={workerReady} busy={busy} setBusy={setBusy} />
 
@@ -1395,7 +1549,7 @@ export function Workbench() {
 
           <section className="experiment-section" aria-label="Optional browser experiment">
             <div className="section-title-row"><div><h3>Run a browser experiment</h3></div></div>
-            <p className="muted-copy">This is off by default. Turn on browser testing only when you want to run the model.</p>
+            <p className="muted-copy">This panel runs Dense v1 with WebGPU. GPT-2 runs separately on CPU below when its local tokenizer is selected.</p>
             {!executionEnabled ? (
               <button className="button button-secondary" type="button" disabled={!workerReady || checkingGpu} onClick={() => void enableExecution()}>
                 {checkingGpu ? "Checking browser…" : "Enable browser testing"}
@@ -1404,8 +1558,10 @@ export function Workbench() {
               <div className="section-title-row execution-model-title"><div><h4>{denseExecution?.displayName ?? "Sample model"}</h4></div><span className="fixture-tag">{denseExecution ? `Your model · ${denseExecution.layerCount} layers` : "Sample · 2 layers"}</span></div>
               <p className="muted-copy">{denseExecution
                 ? `This is the selected file. Alter will load ${denseExecution.weightBytes.toLocaleString()} validated weight bytes for this browser experiment.`
-                : manifest
-                  ? `The selected file remains inspection-only in this browser. ${denseExecutionReason ?? "Its architecture is not mapped to the supported browser execution format."} The sample below is separate and does not run this file.`
+                : manifest && gpt2Execution
+                  ? "The selected GPT-2 model runs in the CPU section below. This sample fixture is separate and does not use its weights."
+                  : manifest
+                    ? `The selected file remains inspection-only in this browser. ${denseExecutionReason ?? "Its architecture is not mapped to the supported browser execution format."} The sample below is separate and does not run this file.`
                   : "This deterministic fixture is separate from any model file. It shows the experiment flow without downloading or loading a checkpoint."}</p>
               <div className="experiment-controls">
                 <label htmlFor="intervention-scale">Layer 0 activation scale <output htmlFor="intervention-scale">{scale.toFixed(2)}</output></label>
@@ -1422,6 +1578,89 @@ export function Workbench() {
                 <div className="result-column"><span>MODIFIED · scale {result.intervention.scale.toFixed(2)}</span><strong>{result.modified.targetProbability.toFixed(6)}</strong><code>[{result.modified.logits.map((value) => value.toFixed(4)).join(", ")}]</code></div>
                 <div className="result-difference"><span>CHANGE IN ANSWER</span><strong>{result.difference >= 0 ? "+" : ""}{result.difference.toFixed(6)}</strong><small>{result.elapsedMs.toFixed(1)} ms · browser</small></div>
                 <p>{result.limitations.join(" ")}</p>
+              </div>
+            )}
+          </section>
+
+          {gpt2Execution ? (
+            <section className="experiment-section gpt2-cpu-section" aria-label="GPT-2 CPU experiment">
+              <div className="section-title-row"><div><h3>Run GPT-2 on CPU</h3></div><span className="fixture-tag">Local · no GPU</span></div>
+              <p className="muted-copy">The browser streams F32 tensors from the selected local checkpoint, runs one baseline forward pass, then repeats it with a residual scale at one layer. The prompt stays in this page.</p>
+              <div className="gpt2-cpu-facts">
+                <span>{gpt2Execution.configuration.layerCount} layers</span>
+                <span>{gpt2Execution.configuration.hiddenSize} hidden units</span>
+                <span>{gpt2Execution.configuration.vocabularySize.toLocaleString()} tokens</span>
+                <span>{formatBytes(gpt2Execution.requiredWeightBytes)} F32 weights</span>
+                <span>{formatBytes(gpt2Execution.estimatedPeakBytes)} estimated peak of {formatBytes(gpt2Execution.cpuMemoryBudgetBytes)}</span>
+              </div>
+              <div className="gpt2-cpu-controls">
+                <label htmlFor="gpt2-prompt">Prompt</label>
+                <textarea id="gpt2-prompt" value={gpt2Prompt} maxLength={4_096} disabled={busy !== null} onChange={(event) => { setGpt2Prompt(event.target.value); setGpt2Comparison(null); }} rows={3} />
+                <label htmlFor="gpt2-layer">Residual scale at layer {gpt2Layer}</label>
+                <input id="gpt2-layer" type="range" min="0" max={gpt2Execution.configuration.layerCount - 1} step="1" value={gpt2Layer} disabled={busy !== null} onChange={(event) => { setGpt2Layer(Number(event.target.value)); setGpt2Comparison(null); }} />
+                <label htmlFor="gpt2-scale">Scale <output htmlFor="gpt2-scale">{gpt2Scale.toFixed(2)}</output></label>
+                <input id="gpt2-scale" type="range" min="0" max="2" step="0.05" value={gpt2Scale} disabled={busy !== null} onChange={(event) => { setGpt2Scale(Number(event.target.value)); setGpt2Comparison(null); }} />
+                <button className="button button-primary" type="button" disabled={busy !== null || !gpt2Prompt.trim()} onClick={() => void runGpt2Comparison()}>
+                  {busy === "Running GPT-2 on CPU" ? "Running GPT-2…" : "Compare next-token scores"}
+                </button>
+              </div>
+              {gpt2ExecutionReason && <p className="operation-status" role="status">{gpt2ExecutionReason}</p>}
+              {gpt2Comparison && (
+                <div className="result-panel gpt2-cpu-result" aria-live="polite">
+                  <div className="result-column">
+                    <span>BASELINE · top next tokens</span>
+                    {gpt2Comparison.baseline.map((token) => <div className="gpt2-token-row" key={`baseline-${token.id}`}><code>{JSON.stringify(token.text)}</code><strong>{token.probability.toFixed(6)}</strong></div>)}
+                  </div>
+                  <div className="result-column">
+                    <span>MODIFIED · layer {gpt2Comparison.intervention.layer} · scale {gpt2Comparison.intervention.scale.toFixed(2)}</span>
+                    {gpt2Comparison.modified.map((token) => <div className="gpt2-token-row" key={`modified-${token.id}`}><code>{JSON.stringify(token.text)}</code><strong>{token.probability.toFixed(6)}</strong></div>)}
+                  </div>
+                  <div className="result-difference"><span>MAX LOGIT CHANGE</span><strong>{gpt2Comparison.maxAbsoluteLogitDifference.toFixed(6)}</strong><small>{gpt2Comparison.elapsedMs.toFixed(1)} ms · CPU</small></div>
+                  <p>This is a one-prompt comparison. It does not establish an improvement or run the held-out optimization gate.</p>
+                </div>
+              )}
+            </section>
+          ) : manifest?.architecture === "gpt2" ? (
+            <section className="experiment-section gpt2-cpu-section" aria-label="GPT-2 CPU support status">
+              <div className="section-title-row"><div><h3>GPT-2 CPU run unavailable</h3></div></div>
+              <p className="muted-copy">{gpt2ExecutionReason ?? "Select config.json and tokenizer.json with this GPT-2 checkpoint to run it locally on CPU."}</p>
+              <p className="muted-copy">Weights stay in the selected local files. Browser CPU execution is capped at 1 GiB estimated memory; the selected files also have a 3 GB combined size cap.</p>
+            </section>
+          ) : null}
+
+          <section className="experiment-section" aria-label="Dense v1 optimization">
+            <div className="section-title-row"><div><h3>Optimize this Dense v1 model</h3></div></div>
+            <p className="muted-copy">Search two activation-scale candidates on one development example. The selected candidate gets one final gate on five held-out objective examples and one held-out regression example. All model files and evaluations stay in this browser.</p>
+            <input ref={optimizationPicker} type="file" accept="application/json,.json" className="visually-hidden" tabIndex={-1} onChange={importOptimizationData} aria-label="Choose Dense optimization development, held-out, and regression data" />
+            <div className="optimization-controls">
+              <button className="button button-secondary" type="button" disabled={busy !== null} onClick={() => optimizationPicker.current?.click()}>
+                {optimizationData ? "Replace local evaluation data" : "Choose local evaluation data"}
+              </button>
+              <label htmlFor="minimum-heldout-improvement">Minimum held-out target-probability gain</label>
+              <input id="minimum-heldout-improvement" type="number" min="0" max="1" step="0.001" value={minimumImprovement} disabled={busy !== null} onChange={(event) => setMinimumImprovement(Number(event.target.value))} />
+              <button className="button button-primary" type="button" disabled={!capabilities?.available || !denseExecution || !optimizationData || busy !== null} onClick={() => void runDenseOptimization()}>
+                {busy === "Optimizing Dense model" ? "Optimizing…" : "Run held-out optimization"}
+              </button>
+            </div>
+            <details className="optimization-format">
+              <summary>Required evaluation fields</summary>
+              <p>Use a JSON object with <code>development</code>, <code>heldOut</code>, and <code>heldOutRegressionSets</code>. Each set needs a dataset ID, revision, split, and examples. Each example has an <code>input</code> vector matching this model and a <code>targetIndex</code>. Set one dev example, at least five held-out objective examples, and one separate held-out regression example; repeated rows across splits are rejected.</p>
+            </details>
+            {optimizationNotice && <p className="optimization-notice" role="status">{optimizationNotice}</p>}
+            {optimizationResult && (
+              <div className="result-panel optimization-result" aria-live="polite">
+                <div className="result-column"><span>STATUS</span><strong>{optimizationResult.status}</strong><small>{optimizationResult.selectedIntervention ? `Layer ${optimizationResult.selectedIntervention.layer} · scale ${optimizationResult.selectedIntervention.scale}` : "No selected intervention"}</small></div>
+                <div className="result-column"><span>HELD-OUT CHANGE</span><strong>{optimizationResult.heldOut ? `${optimizationResult.heldOut.orientedImprovement >= 0 ? "+" : ""}${optimizationResult.heldOut.orientedImprovement.toFixed(6)}` : "Not run"}</strong><small>{optimizationResult.heldOut ? `p=${optimizationResult.heldOut.statistics.pValue.toFixed(4)} · lower bound ${optimizationResult.heldOut.statistics.oneSidedLowerConfidenceBound.toFixed(6)}` : "No candidate passed development search"}</small></div>
+                <div className="result-difference"><span>OBJECTIVE STATISTICAL SUPPORT</span><strong>{optimizationResult.statisticalSupport}</strong><small>{optimizationResult.resourceUsage.forwardPasses} / {conservativeBrowserProfile.maxForwardPasses} model passes</small></div>
+                <p>{optimizationResult.heldOutRegressionSets.map((check) => `${check.name}: ${check.passed ? "passed" : "failed"} (worsening ${check.orientedWorsening.toFixed(6)} / max ${check.maxWorsening.toFixed(6)})`).join(" · ") || "No held-out regression checks ran."} {optimizationResult.limitations.join(" ")}</p>
+                <p className="optimization-fingerprints">Source execution SHA-256 <code title={optimizationResult.sourceExecutionFingerprintSha256}>{optimizationResult.sourceExecutionFingerprintSha256.slice(0, 16)}…</code> · Optimized execution SHA-256 <code title={optimizationResult.optimizedExecutionFingerprintSha256 ?? undefined}>{optimizationResult.optimizedExecutionFingerprintSha256?.slice(0, 16) ?? "not exported"}…</code></p>
+                <div className="optimization-downloads">
+                  <button className="text-button" type="button" onClick={() => downloadDenseOptimizationEvidence(optimizationResult)}>Download evidence JSON</button>
+                  {optimizationResult.status === "accepted" && optimizationResult.artifact && <>
+                    <button className="text-button" type="button" onClick={() => downloadBlob(optimizationResult.artifact!.weights, optimizationResult.artifact!.weightsFileName)}>Download optimized Safetensors</button>
+                    <button className="text-button" type="button" onClick={() => downloadBlob(optimizationResult.artifact!.configuration, optimizationResult.artifact!.configurationFileName)}>Download config</button>
+                  </>}
+                </div>
               </div>
             )}
           </section>

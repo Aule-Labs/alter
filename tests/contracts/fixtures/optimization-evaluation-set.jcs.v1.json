@@ -1,0 +1,9 @@
+{
+  "evaluation": {
+    "examples": [{ "inputText": "2+2?", "targetText": "4" }],
+    "metric": "target-token-probability",
+    "seed": 17
+  },
+  "canonicalUtf8Json": "{\"examples\":[{\"inputText\":\"2+2?\",\"targetText\":\"4\"}],\"metric\":\"target-token-probability\",\"seed\":17}",
+  "sha256": "6b1850f7b32c745c55cdaf5e25cd6bcee2f86d608e10829d127badf0920fe28c"
+}

@@ -248,6 +248,59 @@ def _safe_model_files(
     return ModelFiles(root, files, total, config, model_id, expected_weight_map if selected.is_dir() else None)
 
 
+def checkpoint_content_identity(
+    path: str | os.PathLike[str],
+    *,
+    max_model_bytes: int = 10 * 1024**3,
+) -> dict[str, Any]:
+    """Stream-hash the local weights and inference metadata used by the engine."""
+    model_files = _safe_model_files(path, max_model_bytes)
+    paths = set(model_files.shards)
+    if Path(path).expanduser().is_dir():
+        for name in (
+            "config.json",
+            "model.safetensors.index.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "vocab.json",
+            "merges.txt",
+            "added_tokens.json",
+        ):
+            candidate = model_files.root / name
+            if candidate.is_file():
+                paths.add(candidate.resolve())
+
+    file_rows: list[dict[str, Any]] = []
+    for file_path in sorted(paths, key=lambda item: item.relative_to(model_files.root).as_posix()):
+        if file_path.is_symlink() or not file_path.is_file():
+            raise _error("MODEL_INVALID", "Checkpoint content files must be regular, non-symbolic-link files.", file=file_path.name)
+        try:
+            before = file_path.stat()
+            digest = hashlib.sha256()
+            with file_path.open("rb") as handle:
+                opened = os.fstat(handle.fileno())
+                if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns) != (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns):
+                    raise _error("MODEL_INVALID", "Checkpoint file changed while its content identity was being prepared.", file=file_path.name)
+                while chunk := handle.read(1024 * 1024):
+                    digest.update(chunk)
+                after = os.fstat(handle.fileno())
+            if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns):
+                raise _error("MODEL_INVALID", "Checkpoint file changed while its content identity was being prepared.", file=file_path.name)
+        except EngineError:
+            raise
+        except OSError as exc:
+            raise _error("MODEL_INVALID", "Could not hash local checkpoint content.", file=file_path.name, reason=str(exc)) from exc
+        file_rows.append({
+            "file": file_path.relative_to(model_files.root).as_posix(),
+            "sizeBytes": before.st_size,
+            "sha256": digest.hexdigest(),
+        })
+
+    aggregate = hashlib.sha256(json.dumps(file_rows, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    return {"algorithm": "sha256", "files": file_rows, "sha256": aggregate}
+
+
 def infer_component(name: str) -> tuple[int | None, str | None]:
     match = re.search(r"(?:^|\.)h\.(\d+)\.", name)
     if match is None:
@@ -478,7 +531,12 @@ def inspect_model(
     layer_count = files.config.get("n_layer", files.config.get("num_hidden_layers"))
     head_count = files.config.get("n_head", files.config.get("num_attention_heads"))
     hidden = files.config.get("n_embd", files.config.get("hidden_size"))
-    mlp = files.config.get("n_inner", files.config.get("intermediate_size"))
+    mlp = files.config.get("n_inner")
+    if type(mlp) is not int or mlp <= 0:
+        mlp = files.config.get("intermediate_size")
+    if (type(mlp) is not int or mlp <= 0) and model_type == "gpt2" and type(hidden) is int and hidden > 0:
+        # GPT-2 uses a four-times hidden-width MLP when n_inner is null.
+        mlp = 4 * hidden
     vocab = files.config.get("vocab_size")
     context = files.config.get("n_positions", files.config.get("max_position_embeddings"))
     # File size includes the listed weight shards and related model/tokenizer files.
@@ -513,6 +571,7 @@ def inspect_model(
     return {
         "schemaVersion": "1.0",
         "modelId": model_id,
+        "checkpointContent": checkpoint_content_identity(path, max_model_bytes=max_model_bytes),
         "displayName": display_name,
         "architecture": architecture,
         "format": "safetensors",
@@ -524,8 +583,8 @@ def inspect_model(
         "tensors": [tensor.descriptor() for tensor in tensors.values()],
         "limitations": [
             "Static inspection validates Safetensors metadata and computes tensor statistics without loading model weights into a framework.",
-            "Native execution currently supports local GPT-2 compatible causal language models with tokenizer files.",
-            "The manifest-sha256 fingerprint identifies model metadata and tensor layout; it is not a full weight-file content hash.",
+            "Native execution is limited to explicitly registered local causal language model families and operations reported in supportedOperations.",
+            "The manifest-sha256 fingerprint identifies model metadata and tensor layout, not weight bytes; checkpointContent separately records streamed hashes for weights and inference metadata.",
         ],
         "architectureDetails": (
             {"modelType": model_type} if isinstance(model_type, str) and model_type else {}

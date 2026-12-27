@@ -1,5 +1,6 @@
 import {
   ALTER_SCHEMA_VERSION,
+  INTERVENTION_KINDS,
   type EngineErrorCode,
   type ActivationPatchResult,
   type DatasetExperimentResult,
@@ -7,7 +8,9 @@ import {
   type ExperimentArtifact,
   type ExperimentResult,
   type ExperimentSpec,
+  type InterventionSpec,
   type ModelManifest,
+  type ResourceBudget,
   type TensorDescriptor,
 } from "./types.js";
 
@@ -173,12 +176,12 @@ export function validateEvaluationSpec(input: unknown): ValidationResult<Evaluat
 }
 
 function validateInterventions(value: unknown, path: string, errors: ValidationIssue[]): void {
-  const kinds = ["mlp-channel-ablation", "attention-head-ablation", "layer-contribution-ablation", "activation-scaling", "weight-masking"];
+  const kinds = INTERVENTION_KINDS;
   if (!Array.isArray(value)) { add(errors, path, "must be an array"); return; }
   value.forEach((item, index) => {
     const itemPath = `${path}[${index}]`;
     if (!isRecord(item)) { add(errors, itemPath, "must be an object"); return; }
-    if (!kinds.includes(String(item.kind))) add(errors, `${itemPath}.kind`, `must be one of ${kinds.join(", ")}`);
+    if (typeof item.kind !== "string" || !kinds.includes(item.kind as (typeof kinds)[number])) add(errors, `${itemPath}.kind`, `must be one of ${kinds.join(", ")}`);
     const allowedByKind: Record<string, readonly string[]> = {
       "mlp-channel-ablation": ["kind", "layer", "neuron", "tokenPositions"],
       "attention-head-ablation": ["kind", "layer", "head", "tokenPositions"],
@@ -207,6 +210,18 @@ function validateInterventions(value: unknown, path: string, errors: ValidationI
   });
 }
 
+export function validateInterventionSpecs(input: unknown): ValidationResult<InterventionSpec[]> {
+  const errors: ValidationIssue[] = [];
+  validateInterventions(input, "$", errors);
+  return errors.length ? { valid: false, errors } : { valid: true, value: input as InterventionSpec[], errors };
+}
+
+export function validateResourceBudgetSpec(input: unknown): ValidationResult<ResourceBudget> {
+  const errors: ValidationIssue[] = [];
+  validateBudget(input, "$", errors);
+  return errors.length ? { valid: false, errors } : { valid: true, value: input as ResourceBudget, errors };
+}
+
 export function validateExperimentSpec(input: unknown): ValidationResult<ExperimentSpec> {
   const errors: ValidationIssue[] = [];
   if (!isRecord(input)) return { valid: false, errors: [{ path: "$", message: "must be an object" }] };
@@ -232,6 +247,26 @@ export function validateModelManifest(input: unknown): ValidationResult<ModelMan
   stringArrayAt(input.supportedOperations, "$.supportedOperations", errors);
   stringArrayAt(input.limitations, "$.limitations", errors);
   if (input.fingerprint !== undefined) stringAt(input, "fingerprint", "$", errors);
+  if (input.checkpointContent !== undefined) {
+    if (!isRecord(input.checkpointContent)) add(errors, "$.checkpointContent", "must be an object");
+    else {
+      const content = input.checkpointContent;
+      propertiesAt(content, "$.checkpointContent", errors, ["algorithm", "files", "sha256"]);
+      if (content.algorithm !== "sha256") add(errors, "$.checkpointContent.algorithm", "must equal sha256");
+      if (typeof content.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(content.sha256)) add(errors, "$.checkpointContent.sha256", "must be a lowercase SHA-256 digest");
+      if (!Array.isArray(content.files) || content.files.length < 1 || content.files.length > 64) add(errors, "$.checkpointContent.files", "must contain between 1 and 64 file identities");
+      else content.files.forEach((entry, index) => {
+        const path = `$.checkpointContent.files[${index}]`;
+        if (!isRecord(entry)) add(errors, path, "must be an object");
+        else {
+          propertiesAt(entry, path, errors, ["file", "sizeBytes", "sha256"]);
+          stringAt(entry, "file", path, errors, 0);
+          integerAt(entry, "sizeBytes", path, errors, 0);
+          if (typeof entry.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(entry.sha256)) add(errors, `${path}.sha256`, "must be a lowercase SHA-256 digest");
+        }
+      });
+    }
+  }
   if (!Array.isArray(input.tensors)) add(errors, "$.tensors", "must be an array");
   else {
     input.tensors.forEach((tensor, index) => validateTensor(tensor, `$.tensors[${index}]`, errors));

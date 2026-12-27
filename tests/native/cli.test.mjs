@@ -25,12 +25,13 @@ test("CLI top-level help documents available command groups", () => {
   assert.match(output, /experiment patch/);
   assert.match(output, /experiment dataset/);
   assert.match(output, /experiment scan/);
+  assert.match(output, /experiment optimize/);
   assert.match(output, /packages\/engine\[native\]/);
 });
 
 test("CLI subcommand help does not load the native engine", () => {
   assert.match(run(["inspect", "--help"]), /Tensor payloads are not loaded/);
-  assert.match(run(["doctor", "--help"]), /Check Python, PyTorch/);
+  assert.match(run(["doctor", "--help"]), /CPU-only native inference/);
   assert.match(run(["model", "inspect", "--help"]), /Validate local Safetensors headers/);
   assert.match(run(["experiment", "run", "--help"]), /activation-scaling/);
   assert.match(run(["experiment", "scan", "--help"]), /max-components/);
@@ -39,11 +40,24 @@ test("CLI subcommand help does not load the native engine", () => {
   assert.match(experimentHelp, /logit-difference/);
   assert.match(experimentHelp, /--flat-index/);
   assert.match(experimentHelp, /--negative-token/);
+  assert.match(experimentHelp, /Native inference is CPU-only/);
+  assert.doesNotMatch(experimentHelp, /--max-gpu-memory/);
   const patchHelp = run(["experiment", "patch", "--help"]);
   assert.match(patchHelp, /resid_pre/);
+  assert.match(patchHelp, /Native inference is CPU-only/);
   assert.match(patchHelp, /--source-positions/);
   const datasetHelp = run(["experiment", "dataset", "--help"]);
   assert.match(datasetHelp, /failedExamples/);
+  assert.match(datasetHelp, /Native inference is CPU-only/);
+  const scanHelp = run(["experiment", "scan", "--help"]);
+  assert.match(scanHelp, /Native inference is CPU-only/);
+  assert.doesNotMatch(scanHelp, /--max-gpu-memory/);
+  const optimizeHelp = run(["experiment", "optimize", "--help"]);
+  assert.match(optimizeHelp, /--request <json-file>/);
+  assert.match(optimizeHelp, /--export-checkpoint <new-directory>/);
+  assert.match(optimizeHelp, /development data/);
+  assert.match(optimizeHelp, /held-out data/);
+  assert.match(optimizeHelp, /new executable GPT-2 Safetensors checkpoint/);
 });
 
 test("top-level inspect returns Tier 0 metadata without loading tensor payloads", () => {

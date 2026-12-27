@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "1.0",
+  "matrixId": "contract-test-only-duplicate-capability",
+  "updatedAt": "2026-12-26T19:00:00Z",
+  "entries": [
+    {
+      "frameworkId": "fixture-framework",
+      "frameworkVersion": "1.0.0",
+      "runtimeId": "fixture-runtime",
+      "runtimeVersion": "1.0.0",
+      "familyId": "fixture-family",
+      "architecture": "fixture-architecture",
+      "modelVersion": "1.0.0",
+      "checkpointFormat": "fixture-format",
+      "checkpointFormatVersion": null,
+      "weightDTypes": ["F32"],
+      "backend": "test-cpu",
+      "capabilities": {
+        "checkpoint-validation": {
+          "status": "supported",
+          "evidence": [{
+            "kind": "automated-test",
+            "referenceId": "matrix-fixture-validation",
+            "outcome": "passed",
+            "checkedAt": "2026-12-26T19:00:00Z"
+          }],
+          "limitations": []
+        },
+        "checkpoint\u002dvalidation": {
+          "status": "supported",
+          "evidence": [{
+            "kind": "automated-test",
+            "referenceId": "different-evidence-same-capability",
+            "outcome": "passed",
+            "checkedAt": "2026-12-26T19:00:00Z"
+          }],
+          "limitations": []
+        }
+      },
+      "resourceLimits": {
+        "maxGpuBytes": 0,
+        "enforcement": "enforced",
+        "gpuMemoryScope": "not-used"
+      },
+      "limitations": ["Duplicate capability property fixture only."]
+    }
+  ]
+}

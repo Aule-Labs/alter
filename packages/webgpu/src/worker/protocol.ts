@@ -6,6 +6,8 @@ import type { TensorStatistics } from "../safetensors.js";
 import type { DenseSafetensorsConfiguration } from "../dense-safetensors.js";
 import type { BrowserCheckpointSelection, BrowserWeightAnalysisOptions } from "../weight-diff-browser.js";
 import type { ConflictRadarReport, WeightDiffReport } from "@alter/shared";
+import type { DenseOptimizationRequest, DenseOptimizationResult } from "../dense-optimizer.js";
+import type { Gpt2CpuComparison, Gpt2CpuConfiguration } from "../gpt2-cpu.js";
 
 export type { BrowserDeviceProbe, ProbeValue, ProbeValueSource } from "../device-probe.js";
 export type { WebGpuBenchmarkConfig, WebGpuBenchmarkResult, WebGpuMatmulBenchmarkResult } from "../device-benchmark.js";
@@ -22,6 +24,15 @@ export interface DenseExecutionInfo {
   weightBytes: number;
 }
 
+export interface Gpt2CpuExecutionInfo {
+  configuration: Gpt2CpuConfiguration;
+  cpuMemoryBudgetBytes: number;
+  estimatedPeakBytes: number;
+  maximumPromptTokens: number;
+  requiredWeightBytes: number;
+  backend: "cpu-streamed-f32";
+}
+
 export interface ExperimentModelReference {
   modelId: string;
   displayName: string;
@@ -36,10 +47,12 @@ export interface ExperimentModelReference {
 export type BrowserWorkerRequest =
   | { id: string; type: "GET_CAPABILITIES" }
   | { id: string; type: "GET_RUNTIME_PROFILE" }
-  | { id: string; type: "INSPECT_MODEL"; files: Blob[]; displayName?: string; configurationFile?: Blob; indexFile?: Blob }
+  | { id: string; type: "INSPECT_MODEL"; files: Blob[]; displayName?: string; configurationFile?: Blob; indexFile?: Blob; tokenizerFile?: Blob }
   | { id: string; type: "GET_TENSOR_STATS"; tensorName: string; maxElements?: number }
   | { id: string; type: "RUN_EXPERIMENT"; model: DenseNetworkModel; input: number[]; targetIndex: number; intervention: DenseIntervention }
   | { id: string; type: "RUN_INSPECTED_DENSE_MODEL"; intervention: DenseIntervention }
+  | { id: string; type: "RUN_INSPECTED_GPT2_MODEL"; prompt: string; intervention: { layer: number; scale: number } }
+  | { id: string; type: "RUN_DENSE_OPTIMIZATION"; request: DenseOptimizationRequest }
   | { id: string; type: "RUN_WEIGHT_DIFF"; base: BrowserCheckpointSelection; target: BrowserCheckpointSelection; options?: BrowserWeightAnalysisOptions }
   | { id: string; type: "RUN_CONFLICT_RADAR"; base: BrowserCheckpointSelection; modelA: BrowserCheckpointSelection; modelB: BrowserCheckpointSelection; options?: BrowserWeightAnalysisOptions }
   | { id: string; type: "CANCEL_EXPERIMENT"; targetRequestId: string }
@@ -57,11 +70,13 @@ export type BrowserWorkerResponse =
     benchmark: WebGpuBenchmarkResult | null;
     benchmarkReason?: string;
   }
-  | { id: string; type: "MODEL_LOADED"; manifest: ModelManifest; denseExecution: { available: true; info: DenseExecutionInfo } | { available: false; reason: string }; modelReport?: ModelReport; memoryEstimate?: MemoryEstimate | null; metadataWarning?: string }
+  | { id: string; type: "MODEL_LOADED"; manifest: ModelManifest; denseExecution: { available: true; info: DenseExecutionInfo } | { available: false; reason: string }; gpt2Execution: { available: true; info: Gpt2CpuExecutionInfo } | { available: false; reason: string }; modelReport?: ModelReport; memoryEstimate?: MemoryEstimate | null; metadataWarning?: string }
   | { id: string; type: "MODEL_METADATA_ONLY"; modelReport: ModelReport; memoryEstimate: MemoryEstimate | null; memoryEstimateWarning?: string; reason: string }
   | { id: string; type: "TENSOR_STATS"; tensorName: string; statistics: TensorStatistics }
   | { id: string; type: "PROGRESS"; completedSteps?: number; totalSteps?: number; phase: string }
   | { id: string; type: "RESULT"; result: DenseExperimentResult; model?: ExperimentModelReference }
+  | { id: string; type: "DENSE_OPTIMIZATION_RESULT"; result: DenseOptimizationResult }
+  | { id: string; type: "GPT2_COMPARISON_RESULT"; result: Gpt2CpuComparison }
   | { id: string; type: "WEIGHT_DIFF_REPORT"; report: WeightDiffReport }
   | { id: string; type: "CONFLICT_RADAR_REPORT"; report: ConflictRadarReport }
   | { id: string; type: "ERROR"; code: string; message: string }
@@ -79,6 +94,7 @@ export function validateBrowserWorkerRequest(value: unknown): value is BrowserWo
       && (request.displayName === undefined || typeof request.displayName === "string")
       && (request.configurationFile === undefined || request.configurationFile instanceof Blob)
       && (request.indexFile === undefined || request.indexFile instanceof Blob)
+      && (request.tokenizerFile === undefined || request.tokenizerFile instanceof Blob)
       && (request.indexFile === undefined || request.configurationFile instanceof Blob)
       && !("additionalFileBytes" in request);
     case "GET_TENSOR_STATS": return typeof request.tensorName === "string" && request.tensorName.length > 0
@@ -89,6 +105,17 @@ export function validateBrowserWorkerRequest(value: unknown): value is BrowserWo
         && Number.isSafeInteger(request.targetIndex)
         && validIntervention(request.intervention);
     case "RUN_INSPECTED_DENSE_MODEL": return validIntervention(request.intervention);
+    case "RUN_INSPECTED_GPT2_MODEL": return typeof request.prompt === "string" && request.prompt.length <= 4_096
+      && Boolean(request.intervention && typeof request.intervention === "object" && !Array.isArray(request.intervention)
+        && Number.isSafeInteger((request.intervention as Record<string, unknown>).layer)
+        && Number((request.intervention as Record<string, unknown>).layer) >= 0
+        && typeof (request.intervention as Record<string, unknown>).scale === "number"
+        && Number.isFinite((request.intervention as Record<string, unknown>).scale)
+        && Number((request.intervention as Record<string, unknown>).scale) >= 0
+        && Number((request.intervention as Record<string, unknown>).scale) <= 2);
+    case "RUN_DENSE_OPTIMIZATION": return Boolean(request.request && typeof request.request === "object" && !Array.isArray(request.request)
+      && (request.request as Record<string, unknown>).schemaVersion === "1.0"
+      && typeof (request.request as Record<string, unknown>).optimizationId === "string");
     case "RUN_WEIGHT_DIFF": return validCheckpointSelection(request.base) && validCheckpointSelection(request.target) && validAnalysisOptions(request.options);
     case "RUN_CONFLICT_RADAR": return validCheckpointSelection(request.base) && validCheckpointSelection(request.modelA) && validCheckpointSelection(request.modelB) && validAnalysisOptions(request.options);
     default: return false;

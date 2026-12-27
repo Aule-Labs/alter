@@ -7,21 +7,26 @@ Alter is a local-first workbench for inspecting model weights and measuring how 
 ## Current capabilities
 
 - Inspect local Safetensors files and Hugging Face model directories; validate tensor metadata and calculate bounded tensor statistics.
+- Run a bounded native CPU GPT-2 autonomous optimizer through the engine, SDK, CLI, and MCP. It searches multiple interventions, evaluates a final proposal on held-out objective/regression sets, and rejects unsuccessful stacks.
+- Export an accepted GPT-2 result to a separate Safetensors checkpoint with versioned history bound to the source and exact request/result bytes. The native CLI can restore the complete original checkpoint into a new directory. Removing one history entry and reevaluating the remaining stack is unsupported.
+- Evaluate bounded GPT-2 sequence NLL/perplexity/exact match and multiple-choice accuracy/ECE/Brier on user-supplied local examples. This evaluator is not integrated into the optimizer.
 - Run one-token target probability, positive-versus-negative logit difference, cross-entropy, or token-level perplexity experiments on local GPT-2-compatible checkpoints. Supported interventions include MLP-channel ablation, attention-head ablation, layer-contribution ablation, activation scaling, and reversible one-element weight masking.
 - Capture explicit GPT-2 residual, attention, and MLP activations; patch reference activations into comparison prompts at explicit token positions; and export versioned patch results.
 - Run bounded component scans and independent JSONL dataset experiments with retained failures, paired aggregates, and deterministic bootstrap summaries. Export and verify portable experiment artifacts.
-- Inspect local Safetensors files in the browser under a combined 3,000,000,000-byte cap. The browser workbench executes the included deterministic fixture or selected local F32 weights that match the documented `alter-dense-safetensors-v1` config; other architectures remain inspection-only.
-- Discover MCP tools and submit bounded local-engine jobs through the MCP bridge.
+- Inspect local Safetensors files in the browser under a combined 3,000,000,000-byte selection cap. The Workbench runs a supported GPT-2 F32 checkpoint on CPU for one prompt and one residual-scale comparison (128-token cap, estimated 1 GiB CPU allocation); it cannot run the native optimizer or export GPT-2 checkpoints. A separate Dense v1 path uses WebGPU with a 512 MiB Alter-owned allocation cap and supports bounded optimization/export.
+- Discover MCP tools and submit bounded local-engine jobs through the MCP bridge, including GPT-2 optimization and accepted checkpoint export.
 - Validate versioned experiment artifacts through `@alter/sdk`.
 
-The native engine is exercised by deterministic GPT-2 tests and bounded CPU runs on an explicitly supplied local GPT-2 checkpoint. Its local weight-file SHA-256 is recorded; the revision string is operator-supplied and was not checked with the Hub. The CLI uses local files and never downloads weights automatically. CUDA inference, browser transformer interventions, GPT-NeoX/Pythia execution, and Llama execution remain unsupported or not exercised. See the [capability evidence matrix](docs/testing/verification-matrix.md) for evidence levels.
+The native GPT-2 path is CPU-only; native CUDA and MPS execution are disabled. Llama has a narrow tiny-fixture CPU path only; pretrained Llama parity and quality improvement are unverified. TensorFlow/Keras, JAX/Flax, ONNX Runtime, MLX, and broader model-family support remain unsupported. The CLI uses local files and never downloads weights automatically. See the [capability evidence matrix](docs/testing/verification-matrix.md) for evidence levels.
 
-The current integrated verification run passed 149 JavaScript tests and 218 native Python tests, with the five-workspace build, lint, Ruff, formatting, and 12-case browser/axe matrix. The complete count and exact commands are maintained in [the canonical test-count record](docs/dev/test-counts.md). Research 001's balanced 96-example scan is complete; Head 10 is the largest-magnitude pooled task mean selected from 12 candidates, without multiple-comparison correction or held-out prompt evidence.
+One pinned GPT-2 optimization passed a held-out correct-answer-marker probability gate on 80 WinoGrande rows (+0.008708; one-sided p=0.000244; lower bound +0.005617) with an 18-row ARC regression set. Separate multiple-choice accuracy did not change (50/80 WinoGrande and 4/18 ARC correct before and after). The +0.001 gate was set after a pilot; this narrow probability result does not establish accuracy, reasoning, factuality, or calibration gains. The local experiment bundle is not yet a clean public reproduction release.
+
+Current integrated verification in this isolated worktree passed 203 JavaScript tests (2 optional E2Es skipped), 340 native tests, five workspace builds, lint, Ruff, and 12 browser route/accessibility cases. The real public-checkpoint MCP optimize/export E2E passed 25 tests with one fixture E2E skipped; native restore and separate evaluation of both exported and restored GPT-2 checkpoints also passed. Research 001's 96-example attention scan remains exploratory and lacks multiple-comparison correction and held-out prompt evidence.
 
 ## Repository and deployment
 
 - The GitHub repository is public: `https://github.com/Aule-Labs/alter`.
-- The redesigned landing page and bundled-fixture workbench are deployed at [rangan.xyz/alter-ai](https://rangan.xyz/alter-ai/), personal-site commit `ab2d75e2526d8c7df44f0416776c2d1690a29e9c`. Both Vercel deployments succeeded; live landing, workbench, documentation, `llms.txt`, and all seven assets returned HTTP 200. The deployed bundle is 323,443 bytes across 11 files.
+- The public site is [rangan.xyz/alter-ai](https://rangan.xyz/alter-ai/). The earlier deployed bundle is from personal-site commit `ab2d75e2526d8c7df44f0416776c2d1690a29e9c`. The copy/layout update in this worktree is local only and has not been deployed.
 - The workbench is at [rangan.xyz/alter-ai/workbench](https://rangan.xyz/alter-ai/workbench).
 - Public browser documentation is indexed at [rangan.xyz/alter-ai/llms.txt](https://rangan.xyz/alter-ai/llms.txt), with the [Dense Safetensors format guide](https://rangan.xyz/alter-ai/dense-safetensors-v1.md).
 - Static hosting serves client files only. Model files stay in the browser or on the machine running the native engine; Vercel does not run model inference.
@@ -31,6 +36,8 @@ The current integrated verification run passed 149 JavaScript tests and 218 nati
 
 ```text
 Local model files ──> browser worker / supported WebGPU graph
+        │
+        ├───────────> browser GPT-2 CPU comparison
         │
         └───────────> Python engine <── Node CLI
                            ▲
@@ -49,7 +56,7 @@ Start with the [documentation map](docs/README.md) or the [five-minute quickstar
 - Node.js 20 or later and npm.
 - Python 3.11 or later for the native engine. Use the same interpreter for dependency installation and CLI execution.
 - PyTorch, Transformers 4.x, and Safetensors for native model execution. The CLI does not install these large dependencies automatically.
-- A WebGPU-capable browser for the browser experiment runner. Local Safetensors inspection does not require WebGPU.
+- A WebGPU-capable browser for Dense v1 execution/optimization. GPT-2 browser comparison is CPU-only; local Safetensors inspection does not require WebGPU.
 
 ## Install from the source repository
 
@@ -96,7 +103,7 @@ See [CLI commands](docs/cli/commands.md) for scan, comparison, JSON, cancellatio
 
 ## Browser workbench
 
-Open the [workbench](https://rangan.xyz/alter-ai/workbench). Select local Safetensors files and an optional `config.json` to inspect tensor metadata and bounded statistics. The selected files are not uploaded. To execute selected weights, provide a config with `model_type: "alter-dense-safetensors-v1"`, 2–8 row-major F32 Dense layers, explicit input and target, and no more than 32 MiB of mapped weights and biases. WebGPU is required for execution; other Safetensors architectures remain inspection-only. See the [public documentation index](https://rangan.xyz/alter-ai/llms.txt) and [Dense format guide](https://rangan.xyz/alter-ai/dense-safetensors-v1.md).
+Open the [workbench](https://rangan.xyz/alter-ai/workbench). Select local Safetensors files and an optional `config.json` to inspect tensor metadata and bounded statistics. Selected files stay in the browser. Compatible local GPT-2 F32 checkpoints can run a one-prompt CPU comparison against one residual-scale change. The full native GPT-2 optimizer/export flow is not available in the Workbench. Dense v1 is a separate WebGPU path for two to eight row-major F32 Dense layers, explicit input/target, and at most 32 MiB of mapped parameters. See the [public documentation index](https://rangan.xyz/alter-ai/llms.txt) and [Dense format guide](https://rangan.xyz/alter-ai/dense-safetensors-v1.md).
 
 See [workbench behavior](docs/browser/workbench.md) and [resource limits](docs/browser/resource-limits.md).
 
@@ -106,7 +113,7 @@ The MCP server is an optional interface for supported operations. When configure
 
 ## SDK
 
-`@alter/sdk` is a minimal TypeScript foundation for typed contracts and artifact validation. It does not implement a transport client or published package. Its artifact validator is covered by the 12 passing shared-contract tests. See [SDK status](docs/sdk/overview.md).
+`@alter/sdk` is a minimal TypeScript foundation for typed request/result contracts and artifact validation. It does not implement a transport client or published package. See [SDK status](docs/sdk/overview.md).
 
 ## Privacy and scientific limits
 

@@ -1,5 +1,43 @@
 # Alter capability status
 
+## Current product status — 2026-12-26
+
+This isolated worktree extends Alter with a bounded GPT-2 CPU optimizer,
+versioned shared/SDK contracts, CLI optimization and checkpoint export, and MCP
+optimization/export. MCP export receipts include validated checkpoint history.
+One pinned pretrained experiment passed its narrow held-out
+correct-answer-marker probability gate on 80 WinoGrande rows, with an ARC
+regression set of 18 rows. An exact rerun produced identical selected
+interventions, metrics, and checkpoint hashes. A separate answer-accuracy
+check found no change: 50/80 WinoGrande and 4/18 ARC answers were correct both
+before and after. The improvement is not evidence of better answer accuracy,
+reasoning, factuality, or calibration.
+
+The Workbench now has an actual local GPT-2 CPU forward/comparison path for one
+residual-scale change. It does not run the native multi-iteration optimizer or
+export GPT-2 checkpoints. The Dense v1 browser optimizer and export remain
+separate, with a 512 MiB Alter-owned WebGPU allocation cap. GPT-2 browser
+execution uses an estimated 1 GiB CPU budget and no GPU.
+
+Landing and Workbench copy and screenshot assets were revised against the
+private AI-OS voice and design guidance, and the small gray disclaimer strips
+were removed. The framework support matrix lists exact tested slices and
+explicitly unsupported TensorFlow/Keras, JAX/Flax, ONNX Runtime, MLX, and other
+families. The user's request for every major framework remains open.
+
+The full Definition of Done is **not complete**. The Workbench cannot invoke
+the native GPT-2 optimizer or export its Transformer checkpoint; individual-
+entry undo remains unsupported. The native CLI can restore the exact original
+checkpoint into a new directory after validating its export history; the
+Workbench and MCP do not expose restore. ROME/MEMIT
+knowledge editing, fine-tuning, quantization, optimizer integration of the
+broader evaluation metrics, and agreed major-framework coverage remain
+unsupported or incomplete. The accepted result uses
+a probability proxy and a threshold selected after a pilot; protocol-locked
+replication remains desirable. The experiment bundle is reproducible in this
+worktree but has not been released from a clean public checkout. No push,
+deployment, or package publication was performed.
+
 ## Latest release — Weight Diff and Conflict Radar — 2026-12-23
 
 The CPU-native CLI and browser Workbench compare selected Safetensors tensor
@@ -68,7 +106,12 @@ to direct checks. The exact static bundle passed local route and browser checks;
 production passed equivalent post-deploy checks. No preview response was
 reported as a successful site route.
 
-This source-oriented snapshot covers the frontend/LLM guide, Tier 0 metadata and native fixture adapters, runtime verdict, selection-aware statistics, and run receipts integrated through source PR #20. The public site is published from the separate TaxCollector23/ranganbalaji repository.
+Historical 2026-12-22 source-oriented snapshot, retained for its release
+record and superseded by the current product status at the top of this file.
+It covers the frontend/LLM guide, Tier 0 metadata and native fixture adapters,
+runtime verdict, selection-aware statistics, and run receipts integrated
+through source PR #20. The public site is published from the separate
+TaxCollector23/ranganbalaji repository.
 
 | Status | Capabilities |
 | --- | --- |

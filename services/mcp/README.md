@@ -64,10 +64,16 @@ The local bridge creates sessions through `POST /bridge/sessions`, registers mod
 - `alter_get_capabilities`, `alter_list_sessions`, `alter_get_session`
 - `alter_get_model_info`, `alter_list_tensors`, `alter_get_tensor_stats`
 - `alter_create_experiment`, `alter_run_experiment`, `alter_scan_components`
+- `alter_optimize_model` queues the CPU optimizer only when the connected model manifest explicitly advertises `autonomous-optimization`.
+- `alter_export_optimized_checkpoint` exports only an accepted optimization from the same live session after checking the registered source checkpoint hash. It accepts a safe destination basename, writes through the authenticated local bridge under `~/.alter/exports/<session-id>/` (or the local-only `ALTER_MCP_EXPORT_ROOT` setting), and returns a typed export receipt with history and a native logit-parity check. Filesystem paths never cross the MCP tool contract.
 - `alter_get_experiment_status`, `alter_get_experiment_result`, `alter_cancel_experiment`
 - `alter_compare_experiments`, `alter_export_experiment`
 
 Experiments use the CPU backend and exactly one intervention. Evaluation metrics are target-token probability, positive-minus-negative logit difference, cross-entropy, and perplexity over the supplied single-token targets. Supported interventions are MLP channel ablation, attention-head ablation, layer contribution ablation, activation scaling, and reversible masking of one selected element in a supported named GPT-2 weight tensor. The mask is restored after the modified forward pass; model files are not changed or exported. Native execution supports GPT-2-compatible causal language models with Safetensors weights. Component scans remain bounded ablation-based importance measurements over supplied examples; they do not prove general capability or circuit function. Tensor statistics are computed by the local engine. No tool returns raw weights.
+
+Autonomous optimization is a separate GPT-2-only operation. It accepts target-token probability, logit difference, or cross-entropy objectives and searches at most eight candidates for at most eight iterations on development examples. The selected stack is evaluated once against a caller-supplied held-out set and requested regression sets. Inference remains CPU-only with `maxGpuBytes` fixed to zero. The operation returns accepted, rejected, or no-candidate evidence plus a runtime intervention configuration; it does not rewrite or export checkpoint weights. Dataset IDs, split labels, and source are caller-attested. The native engine checks each evaluation's SHA-256 against its canonical request bytes, but that digest does not establish that the caller's held-out data is independent.
+
+Checkpoint export requires a completed, accepted optimizer result with retained interventions. The server resolves that result and its original request inside the caller's session, verifies the model ID and source SHA-256 against the registered manifest, then gives the local bridge the exact request and result JSON plus a safe basename. The bridge rejects an existing destination and confines the export beneath its local export root. The native exporter writes a new checkpoint and history sidecar, reloads the output, and reports execution parity; MCP validates the receipt, history chain, source identity, and request/result hashes before returning it. The local sidecar retains the engine's model identifier, while the MCP receipt uses the session's opaque model identifier. Rejected or candidate-free results cannot be exported. MCP sessions and their optimizer evidence are in memory, so this path is unavailable after service restart or session expiry.
 
 ## Limits and behavior
 
@@ -78,6 +84,7 @@ The defaults are deliberately bounded:
 - 256 KiB request bodies, 1 MiB result bodies, and 1 MiB model manifests/artifacts.
 - 15-minute session inactivity expiration; completed results are removed after one hour.
 - 10 GiB maximum model bytes, 8 GiB declared CPU memory budget, 0 GPU bytes, 8 evaluation examples, 32 scan candidates, 96 forward passes, and a 120-second operation deadline.
+- Optimizer requests are additionally capped at 8 candidates, 8 iterations, and 10,000 statistical resamples. The same combined 8-example, 96-forward-pass, and 120-second service limits apply; candidate workloads that exceed the declared forward-pass budget are rejected before queuing.
 - Tensor-statistics requests sample at most 1,000,000 elements.
 
 The bridge passes model, memory, context, example, forward-pass, and deadline limits to the engine CLI. Each bridge runs one engine job at a time, and the service caps running jobs across all sessions. Cancellation and deadlines terminate the child process and wait for its close event before removing temporary files. The service does not impose an operating-system memory limit, so engine memory checks are estimates rather than a hard process memory sandbox.
@@ -96,6 +103,10 @@ npm --workspace services/mcp test
 ```
 
 The automated integration test uses the official TypeScript MCP client over Streamable HTTP with a metadata fixture; it verifies initialization, tool discovery, typed schemas, authentication, ownership, bridge delivery, and result retrieval. A separate manual release check used the official client through the local HTTP service and bridge to run a CPU experiment on a tiny synthetic GPT-2-compatible model, retrieve the result, and export an artifact with matching identity. A pinned pretrained GPT-2 CPU smoke run was separately verified through the CLI, not through MCP. See docs/execution/TEST-RESULTS.md.
+
+The opt-in real bridge test is `ALTER_MCP_RUN_ENGINE_E2E=1 npm --workspace @alter/mcp test`. It initializes a tiny GPT-2 and tokenizer locally with installed Transformers, then exercises MCP HTTP, the local bridge, and the native CLI for a single intervention and an optimizer request. If the optimizer returns an accepted result, it also exercises the checkpoint export through MCP and checks the local output. Otherwise it verifies MCP refuses export. It downloads no model. The fixture verifies integration and identity handling only; it is not pretrained-model evidence or evidence of a statistically supported improvement.
+
+To run the same MCP path with a caller-provided local GPT-2 checkpoint and an OptimizationRequest v1 file, set `ALTER_MCP_RUN_PUBLIC_GPT2_E2E=1`, `ALTER_MCP_E2E_MODEL_PATH`, and `ALTER_MCP_E2E_REQUEST_PATH` before running `npm --workspace @alter/mcp test`. The request is parsed locally, its model and optimization IDs are rebound to the authenticated MCP session, and MCP queues both optimization and checkpoint export. The test fixes the server ceiling at 108 examples and 256 forward passes with GPU memory set to zero; it fails unless the result is accepted with statistical support and the exported checkpoint reloads with logit parity. It writes the checkpoint under a temporary test directory and removes that directory on completion. It does not download weights or data. A successful run is evidence for that exact model and request; it is not a general guarantee of improvement.
 
 ## Reference documentation
 

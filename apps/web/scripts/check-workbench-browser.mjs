@@ -99,8 +99,8 @@ try {
     await page.getByRole("heading", { name: route.heading }).waitFor();
     if (route.name === "Workbench") {
       await page.locator(".rail-resource details > summary").click();
-      for (const name of ["MAX_MODEL_BYTES", "MAX_DENSE_SAFETENSORS_WEIGHT_BYTES", "CONSERVATIVE_GPU_BUDGET_BYTES"]) {
-        await page.getByText(name, { exact: true }).waitFor({ state: "visible" });
+      for (const limit of ["Combined selected files", "3,000,000,000 bytes (3 GB)", "32.0 MiB", "512.0 MiB", "1.00 GiB", "Alter-owned WebGPU buffer allocations"]) {
+        await page.getByText(limit, { exact: false }).waitFor({ state: "visible" });
       }
     }
     await page.emulateMedia({ colorScheme: "light" });
@@ -122,7 +122,7 @@ try {
   }
 
   await page.goto(workbenchUrl, { waitUntil: "networkidle" });
-  const fileInput = page.getByLabel("Select Safetensors model files, optional config.json, and optional model.safetensors.index.json");
+  const fileInput = page.getByLabel("Select Safetensors model files, optional config.json and model.safetensors.index.json, and optional tokenizer.json");
   const visuallyHidden = await fileInput.evaluate((element) => {
     const style = getComputedStyle(element);
     return style.position === "absolute" && style.clipPath === "inset(50%)" && element.getBoundingClientRect().width <= 1;

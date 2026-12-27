@@ -1,35 +1,118 @@
-# Alter frontend redesign handoff
+# Alter project handoff
 
-Updated: 2026-12-21
+Updated: 2026-12-26
 
-This is the copy-ready local handoff for the existing Alter project page in the Rangan Balaji's Space Notion workspace. The final two-page PDF summary is docs/execution/frontend-ui-run-summary.pdf.
+## Current worktree
 
-## Final UI state
+- Repository target: [Aule-Labs/alter](https://github.com/Aule-Labs/alter).
+- Requested public site: [rangan.xyz/alter-ai](https://rangan.xyz/alter-ai/).
+- Working branch: `codex/full-product-2026-12-26`, based on `origin/main` at
+  `5ba335b35e0bbe38734b5d5e1a02c7b633d746a7` in the isolated worktree
+  `/Users/rangan/Desktop/Code/Alter-worktrees/full-product-2026-12-26`.
+- The original dirty checkout at `/Users/rangan/Desktop/Code/Alter` was left
+  untouched. No push, deployment, or package publication was performed.
+- Local preview is available at [Landing](http://localhost:5173/alter-ai/)
+  and [Workbench](http://localhost:5173/alter-ai/workbench). Both routes
+  returned HTTP 200 in the local check on 2026-12-26.
 
-- The landing uses the final approved hero and workflow copy with all kicker labels removed.
-- One tensor-inspection figure remains with desktop and mobile variants. It is labeled as local inspection test data. Fixture screenshot files were removed from the landing bundle; the Workbench fixture action remains separate.
-- Fig. 01 remains, and the Research 001 SVG is visible on mobile.
-- Section-boundary spacing increased by 24px total. Numeric displays use tabular lining figures.
-- Workbench file inputs are accessibly hidden and opened through labeled actions; empty-state labels and values align; the unlabeled plus control is removed; sidebar spacing is regularized.
-- No third-party code or artwork was copied. No backend calculation, shared contract, or model-loading behavior changed in the UI work.
+## What works in this slice
 
-## Verification
+- A bounded GPT-2 CPU optimizer is available through the engine, SDK, CLI,
+  and MCP. It chooses and evaluates multiple interventions, checks held-out
+  objective and regression gates, and rejects candidates that fail.
+- The CLI and MCP can export an accepted GPT-2 result to a new Safetensors
+  checkpoint. Export preserves the source, writes a versioned history sidecar
+  bound to exact request/result bytes, reloads the output, and checks logits
+  against the accepted intervention stack.
+- The native CLI can restore the exact original checkpoint into a new
+  directory after verifying the source, optimized checkpoint, and history
+  chain. It does not remove one history entry or reevaluate the shortened
+  intervention stack. Restore is not exposed in the Workbench or MCP.
+- A standalone `alter model evaluate` command reports sequence negative
+  log-likelihood, perplexity, greedy exact match, and multiple-choice accuracy,
+  ECE, and Brier score for bounded local GPT-2 examples. These metrics are not
+  connected to the autonomous optimizer.
+- The Workbench runs a local GPT-2 CPU baseline and one residual-scale
+  comparison. It accepts compatible F32 checkpoints, caps prompt length at 128
+  tokens, runs two forward passes per comparison, and estimates a peak of
+  `807,431,592` bytes against its 1 GiB CPU allocation budget. It does not use
+  WebGPU for GPT-2.
+- A separate Dense v1 Workbench path runs bounded optimization and Safetensors
+  export through WebGPU with a 512 MiB Alter-owned allocation cap. Device-wide
+  free GPU memory is unknown.
+- Landing and Workbench copy was revised against the private Notion AI-OS,
+  design/anti-slop, UI, and voice guidance. The small gray disclaimer strips
+  were removed, and visible capability statements now match the implemented
+  boundaries.
 
-- Root npm run build passed without TypeScript or Vite warnings. Root npm run lint and git diff --check passed.
-- With /tmp/alter-py-env/bin first on PATH and ALTER_PYTHON=/tmp/alter-py-env/bin/python, the JavaScript suite passed 81/81 (contracts/research 18, CLI 4, WebGPU 40, MCP 19). Native pytest passed 98/98; Ruff passed in the same Python 3.12 environment.
-- The separate site build passed. Site source lint npm run lint --prefix web/landing -- src passed; unscoped site lint exited 0 with warnings from minified generated JavaScript in public/.
-- Local and live route checks returned HTTP 200 for the landing, both direct Workbench routes, llms.txt, the Dense guide, desktop/mobile inspection screenshots, and the Research 001 SVG. The old fixture screenshot paths return 404.
-- The 16-width Chromium/Playwright matrix passed before final landing polish. After site PR #4 deployed the CSS correction, QA checked local and live landing/Workbench routes at 320, 390, 768, and 1440px. At each width, documentWidth equaled the viewport; there were no axe WCAG 2A/2AA/2.1A/2.1AA violations, page/console errors, external requests, or HTTP responses >=400. Hero/workflow copy matched, kicker count was 0, product figure count was 1, screenshots and Research SVG decoded and were visible, and .landing-research-result strong computed fontVariantNumeric as lining-nums tabular-nums.
+## Pretrained result and limits
 
-## Source PRs and production site
+One pinned public GPT-2 run passed the configured held-out correct-answer-marker
+probability gate on 80 WinoGrande examples. Mean probability changed from
+`0.0115215455` to `0.0202296320` (`+0.0087080865`); the one-sided paired
+sign-flip test gave `p = 0.0002440810`, and the one-sided bootstrap lower bound
+was `+0.0056169138`. An 18-row ARC-Challenge regression set improved by
+`0.0023038857` and passed the `0.02` limit. The configured `+0.001` minimum
+lift was selected after a pilot. The same-sample rerun matched selected edits,
+metrics, and checkpoint hashes.
 
-- Alter source PRs [#1](https://github.com/Aule-Labs/alter/pull/1), [#2](https://github.com/Aule-Labs/alter/pull/2), [#3](https://github.com/Aule-Labs/alter/pull/3), and [#4](https://github.com/Aule-Labs/alter/pull/4) remain drafts. PR #3 contains polish commit e647a37 and CSS correction 5e25c23; foundation PR #1 CI passed.
-- Separate site PR [#3](https://github.com/TaxCollector23/ranganbalaji/pull/3) merged at a4c3a31b5c7cf4dc373e748222978f3d398fba21. The [landing](https://rangan.xyz/alter-ai/) and direct [Workbench](https://rangan.xyz/alter-ai/workbench) are live.
-- Site PR [#4](https://github.com/TaxCollector23/ranganbalaji/pull/4) merged at bc8242b and deployed the CSS correction. Live HTTP route/asset checks and the four-width local/live matrix passed, including the selector's lining-nums tabular-nums computed style.
-- Earlier deployment diagnosis used a Vercel CLI session in the wrong project/scope. The temporary protection-bypass secret was revoked and verified to have zero entries; no other Vercel protection setting changed.
+A separate answer-accuracy check showed no change: WinoGrande was 50/80 before
+and after, and ARC was 4/18 before and after. The supported result is limited
+to correct-answer-marker probability on that set; it does not establish better
+answer accuracy, reasoning, factuality, hallucination reduction, calibration,
+or general capability. Protocol-locked replication is still needed.
 
-## Limitations and Notion status
+The experiment protocol, selected examples, results, export summary, hashes,
+and local reproduction instructions are in
+[`docs/research/experiments/2026-12-26-gpt2-public-evaluation/`](../research/experiments/2026-12-26-gpt2-public-evaluation/README.md).
+The bundle has not been replayed from a clean external checkout or published
+as a public reproduction release.
 
-- The tensor screenshot is inspection test data, not pretrained-model evidence. Physical GPU support and pretrained browser inference are unverified. The tracked-HEAD screenshot baseline was reconstructed from a clean worktree, not captured from the original dirty workspace.
-- System Python 3.9 routing caused three CLI/MCP test failures; the supported Python 3.12 environment passed the recorded verification.
-- The user reconnected Notion. The existing Alter page in Rangan Balaji's Space is updated and the previous PDF is attached. The coordinator will replace that attachment with this final PDF after it is ready.
+## Integrated verification
+
+- `env PATH=/tmp/alter-full-product-py-env/bin:$PATH ALTER_PYTHON=/tmp/alter-full-product-py-env/bin/python npm test` — passed 203 JavaScript tests, 0 failures, 2 optional MCP E2Es skipped (57 contract/research, 5 CLI, 114 WebGPU, 3 web copy, 24 MCP).
+- `PYTHONPATH=packages/engine/src:tests/native /tmp/alter-full-product-py-env/bin/python -m pytest -q tests/native` — 340 passed.
+- `npm run build` — shared, SDK, WebGPU, web, and MCP builds passed; the static Workbench route was generated.
+- `npm run lint` — passed without warnings.
+- `/tmp/alter-full-product-py-env/bin/ruff check packages/engine/src tests/native scripts/reproduce-gpt2-public-evaluation.py` — passed after the final restore regression was added.
+- `env ALTER_SKIP_RUNTIME_PROBE=1 npm run test:browser -w @alter/web` — 12 Landing/Workbench route, viewport, and light-scheme cases passed; axe WCAG 2.0/2.1 A/AA passed. Dark mode is not implemented.
+- The public GPT-2 MCP optimize/export E2E passed 25 tests, with one separate fixture E2E skipped. It accepted two interventions, used 256 forward passes, exported/reloaded, and checked parity/history hashes.
+- Reproduction command for that real MCP test (no checkpoint/data download):
+  `env ALTER_MCP_RUN_PUBLIC_GPT2_E2E=1 ALTER_MCP_E2E_MODEL_PATH=/tmp/alter-public-optimization-2026-12-26/gpt2 ALTER_MCP_E2E_REQUEST_PATH=/tmp/alter-public-optimization-2026-12-26/experiment-7-reproduction/request.json ALTER_PYTHON=/tmp/alter-full-product-py-env/bin/python npm test -w @alter/mcp`. Request SHA-256: `c2b35dd258dcdf532d765596d1a17e680057be965426c6d48fbc74b416434d78`; result SHA-256: `f11d2d179e91dd3cae692e0a5d34655ef48f28a1d6d603d5aad0e47861b3db21`.
+- The native restore command passed against the pinned pretrained GPT-2 export and restored the byte-identical original checkpoint. Separate `alter model evaluate` invocations then loaded both the exported checkpoint and restored original (3 CPU forward passes each, finite sequence NLL/perplexity output).
+- Browser parity on the pinned GPT-2 checkpoint: exact tokenizer IDs in three tested prompts; maximum logit errors `0.0003052`, `0.0002441`, and `0.0001907`. Built Chromium 161 completed the Workbench comparison in 941.6 ms at the recorded estimated peak of 807,431,592 bytes under 1 GiB.
+- `node --test tests/contracts/contracts.test.mjs` — 39 passed, including the maintained framework support matrix against its schema and shared/SDK validators.
+- `git diff --check` passed after the final documentation consistency edits.
+
+## Remaining work
+
+- The Workbench cannot run native GPT-2 optimization or export a GPT-2
+  checkpoint without a native interface. A no-terminal path needs a separately
+  designed local companion or packaged app and its own security/browser tests.
+- Undoing one history item and reevaluating the remaining intervention stack is
+  unsupported. The current optimizer searches a new candidate pool instead of
+  evaluating a caller-pinned stack, so it could choose the removed entry again.
+  A safe feature needs a fixed-stack evaluator, a fresh held-out request, and
+  versioned result/history provenance across the engine and shared surfaces.
+- The optimizer does not optimize sequence NLL, accuracy, calibration, Brier,
+  speed, memory, or model size. Fine-tuning, quantization, ROME/MEMIT, and
+  domain-edit methods remain unsupported.
+- TensorFlow/Keras, JAX/Flax, ONNX Runtime, MLX, and broad additional family
+  support are not implemented. Keep the support matrix explicit; do not claim
+  all-major-framework support.
+- A protocol-locked positive replication and a clean external reproduction
+  release remain open. Overall Definition of Done is not complete.
+
+## Next handoff steps
+
+1. Append the current implementation state, accepted-result caveat, restore
+   verification, and remaining acceptance gaps to the Alter project page in
+   Notion.
+2. Keep framework-family expansion separate from this GPT-2 slice. The full
+   Definition of Done remains open because the Workbench lacks the native
+   optimizer/export workflow and one-entry undo is unsupported.
+
+The full product implementation record is in
+[`docs/memos/2026-12-26-alter-full-product-implementation.md`](../memos/2026-12-26-alter-full-product-implementation.md).
+The original requested end state remains in
+[`docs/memos/2026-12-26-alter-full-product-and-website-plan.md`](../memos/2026-12-26-alter-full-product-and-website-plan.md).

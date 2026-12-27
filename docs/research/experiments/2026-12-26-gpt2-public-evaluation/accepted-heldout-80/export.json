@@ -1,0 +1,275 @@
+{
+  "schemaVersion": "1.0",
+  "exportId": "export-07d64a26589d6e72f716871f6c9b95658029c9bc40a333f0f4e749ebd5a956db",
+  "modelId": "local-gpt2-d882ee859c7e1931",
+  "optimizationId": "gpt2-public-evaluation-winogrande-high-power-2026-12-26",
+  "sourceCheckpointSha256": "a4c9b44474bcb1e3684c3381045a93abe1950ff1e72f8826cf14cea65ad58d2c",
+  "outputCheckpoint": {
+    "algorithm": "sha256",
+    "files": [
+      {
+        "file": "config.json",
+        "sizeBytes": 874,
+        "sha256": "7fa2a625dccd0b3397cd12f097dfffb47ae55d854de96c27153b7b8f67040be2"
+      },
+      {
+        "file": "merges.txt",
+        "sizeBytes": 456318,
+        "sha256": "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5"
+      },
+      {
+        "file": "model.safetensors",
+        "sizeBytes": 497774208,
+        "sha256": "5db2ceed7bd32d27269179faed9b105e4d511edc08766906250178ecb7581fa5"
+      },
+      {
+        "file": "special_tokens_map.json",
+        "sizeBytes": 99,
+        "sha256": "6f50ab5a5a509a1c309d6171f339b196a900dc9c99ad0408ff23bb615fdae7ad"
+      },
+      {
+        "file": "tokenizer.json",
+        "sizeBytes": 3557680,
+        "sha256": "1fe93b6152957cf9cfd6d89002467f789ce8b3f3e000b3a2edf27c808ddd0b9e"
+      },
+      {
+        "file": "tokenizer_config.json",
+        "sizeBytes": 475,
+        "sha256": "f1cb5e31899749cf30935ccea01180ab3cfd484bd2bcf3bfdc1aeb9fdf935f6f"
+      },
+      {
+        "file": "vocab.json",
+        "sizeBytes": 798156,
+        "sha256": "3ba3c3109ff33976c4bd966589c11ee14fcaa1f4c9e5e154c2ed7f99d80709e7"
+      }
+    ],
+    "sha256": "b6772ebd92ad4d1e3a4aaf211f93900614613791fab6043d8c9e1a92c4426951"
+  },
+  "executionVerified": true,
+  "maxAbsLogitDifference": 0.0,
+  "absoluteTolerance": 1e-05,
+  "history": {
+    "schemaVersion": "1.0",
+    "historyId": "export-07d64a26589d6e72f716871f6c9b95658029c9bc40a333f0f4e749ebd5a956db:history:v1",
+    "modelId": "local-gpt2-d882ee859c7e1931",
+    "sourceCheckpoint": {
+      "algorithm": "sha256",
+      "files": [
+        {
+          "file": "config.json",
+          "sizeBytes": 665,
+          "sha256": "0daed7749b4f02b8f76240d5444551d7b08712dab4d0adb8239c56ba823bb7b4"
+        },
+        {
+          "file": "merges.txt",
+          "sizeBytes": 456318,
+          "sha256": "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5"
+        },
+        {
+          "file": "model.safetensors",
+          "sizeBytes": 548105171,
+          "sha256": "248dfc3911869ec493c76e65bf2fcf7f615828b0254c12b473182f0f81d3a707"
+        },
+        {
+          "file": "tokenizer.json",
+          "sizeBytes": 1355256,
+          "sha256": "8414cab924d8b9b33013f0d221c5862f365ee9be39c5c2bfae8a5a9e970478a6"
+        },
+        {
+          "file": "tokenizer_config.json",
+          "sizeBytes": 26,
+          "sha256": "5e04eb606e3a1583530a42e36c2a6b6615c86f34fe77e44d9ddeb43ff940931f"
+        },
+        {
+          "file": "vocab.json",
+          "sizeBytes": 1042301,
+          "sha256": "196139668be63f3b5d6574427317ae82f612a97c5d1cdaf36ed2256dbf636783"
+        }
+      ],
+      "sha256": "a4c9b44474bcb1e3684c3381045a93abe1950ff1e72f8826cf14cea65ad58d2c"
+    },
+    "currentCheckpoint": {
+      "algorithm": "sha256",
+      "files": [
+        {
+          "file": "config.json",
+          "sizeBytes": 874,
+          "sha256": "7fa2a625dccd0b3397cd12f097dfffb47ae55d854de96c27153b7b8f67040be2"
+        },
+        {
+          "file": "merges.txt",
+          "sizeBytes": 456318,
+          "sha256": "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5"
+        },
+        {
+          "file": "model.safetensors",
+          "sizeBytes": 497774208,
+          "sha256": "5db2ceed7bd32d27269179faed9b105e4d511edc08766906250178ecb7581fa5"
+        },
+        {
+          "file": "special_tokens_map.json",
+          "sizeBytes": 99,
+          "sha256": "6f50ab5a5a509a1c309d6171f339b196a900dc9c99ad0408ff23bb615fdae7ad"
+        },
+        {
+          "file": "tokenizer.json",
+          "sizeBytes": 3557680,
+          "sha256": "1fe93b6152957cf9cfd6d89002467f789ce8b3f3e000b3a2edf27c808ddd0b9e"
+        },
+        {
+          "file": "tokenizer_config.json",
+          "sizeBytes": 475,
+          "sha256": "f1cb5e31899749cf30935ccea01180ab3cfd484bd2bcf3bfdc1aeb9fdf935f6f"
+        },
+        {
+          "file": "vocab.json",
+          "sizeBytes": 798156,
+          "sha256": "3ba3c3109ff33976c4bd966589c11ee14fcaa1f4c9e5e154c2ed7f99d80709e7"
+        }
+      ],
+      "sha256": "b6772ebd92ad4d1e3a4aaf211f93900614613791fab6043d8c9e1a92c4426951"
+    },
+    "modifications": [
+      {
+        "modificationId": "mod-5b3bf72722583d70573be28188639282c99ca4a3a6a45c33db3b847a1a8cfd4c",
+        "sequence": 1,
+        "parentCheckpointSha256": "a4c9b44474bcb1e3684c3381045a93abe1950ff1e72f8826cf14cea65ad58d2c",
+        "resultCheckpointSha256": "96afc66b9f165661343fcc3d554f0dd16eda57c694dd508b6e107a2ed3a5124f",
+        "method": {
+          "kind": "gpt2-exact-weight-transform",
+          "configuration": {
+            "kind": "attention-head-ablation",
+            "layer": 0,
+            "head": 0
+          }
+        },
+        "evaluation": {
+          "scope": "development",
+          "objective": {
+            "metric": "target-token-probability",
+            "direction": "maximize",
+            "baseline": {
+              "metric": "target-token-probability",
+              "value": 0.009335063281469047,
+              "exampleCount": 5
+            },
+            "modified": {
+              "metric": "target-token-probability",
+              "value": 0.011116277007386089,
+              "exampleCount": 5
+            },
+            "orientedImprovement": 0.001781213725917042,
+            "minimumImprovement": 0.0,
+            "passed": true
+          },
+          "regressionSets": [
+            {
+              "name": "unrelated development regression",
+              "metric": "target-token-probability",
+              "direction": "maximize",
+              "baseline": {
+                "metric": "target-token-probability",
+                "value": 0.0015298559330403805,
+                "exampleCount": 5
+              },
+              "modified": {
+                "metric": "target-token-probability",
+                "value": 0.0050565801444463435,
+                "exampleCount": 5
+              },
+              "orientedWorsening": -0.0035267242114059632,
+              "maxWorsening": 0.02,
+              "passed": true
+            }
+          ]
+        },
+        "decision": {
+          "status": "accepted",
+          "reason": "Selected on development and included in the cumulative stack that passed the final held-out gate; final held-out improvement 0.0087080865 exceeded 0.001, paired p=0.00024408103, lower bound=0.0056169138."
+        },
+        "reproducibility": {
+          "optimizationId": "gpt2-public-evaluation-winogrande-high-power-2026-12-26",
+          "requestSha256": "c2b35dd258dcdf532d765596d1a17e680057be965426c6d48fbc74b416434d78",
+          "resultSha256": "f11d2d179e91dd3cae692e0a5d34655ef48f28a1d6d603d5aad0e47861b3db21"
+        },
+        "reversal": {
+          "strategy": "replay-from-source",
+          "sourceCheckpointSha256": "a4c9b44474bcb1e3684c3381045a93abe1950ff1e72f8826cf14cea65ad58d2c"
+        }
+      },
+      {
+        "modificationId": "mod-203323aac3e974e13f4b00c7e4cc1987c31e279dde681a4259f4f34e18d8b230",
+        "sequence": 2,
+        "parentCheckpointSha256": "96afc66b9f165661343fcc3d554f0dd16eda57c694dd508b6e107a2ed3a5124f",
+        "resultCheckpointSha256": "b6772ebd92ad4d1e3a4aaf211f93900614613791fab6043d8c9e1a92c4426951",
+        "method": {
+          "kind": "gpt2-exact-weight-transform",
+          "configuration": {
+            "kind": "mlp-channel-ablation",
+            "layer": 0,
+            "neuron": 0
+          }
+        },
+        "evaluation": {
+          "scope": "development",
+          "objective": {
+            "metric": "target-token-probability",
+            "direction": "maximize",
+            "baseline": {
+              "metric": "target-token-probability",
+              "value": 0.011116277007386089,
+              "exampleCount": 5
+            },
+            "modified": {
+              "metric": "target-token-probability",
+              "value": 0.011198945855721832,
+              "exampleCount": 5
+            },
+            "orientedImprovement": 8.266884833574295e-05,
+            "minimumImprovement": 0.0,
+            "passed": true
+          },
+          "regressionSets": [
+            {
+              "name": "unrelated development regression",
+              "metric": "target-token-probability",
+              "direction": "maximize",
+              "baseline": {
+                "metric": "target-token-probability",
+                "value": 0.0050565801444463435,
+                "exampleCount": 5
+              },
+              "modified": {
+                "metric": "target-token-probability",
+                "value": 0.00516203154111281,
+                "exampleCount": 5
+              },
+              "orientedWorsening": -0.0001054513966664665,
+              "maxWorsening": 0.02,
+              "passed": true
+            }
+          ]
+        },
+        "decision": {
+          "status": "accepted",
+          "reason": "Selected on development and included in the cumulative stack that passed the final held-out gate; final held-out improvement 0.0087080865 exceeded 0.001, paired p=0.00024408103, lower bound=0.0056169138."
+        },
+        "reproducibility": {
+          "optimizationId": "gpt2-public-evaluation-winogrande-high-power-2026-12-26",
+          "requestSha256": "c2b35dd258dcdf532d765596d1a17e680057be965426c6d48fbc74b416434d78",
+          "resultSha256": "f11d2d179e91dd3cae692e0a5d34655ef48f28a1d6d603d5aad0e47861b3db21"
+        },
+        "reversal": {
+          "strategy": "replay-from-source",
+          "sourceCheckpointSha256": "a4c9b44474bcb1e3684c3381045a93abe1950ff1e72f8826cf14cea65ad58d2c"
+        }
+      }
+    ]
+  },
+  "independentExecution": {
+    "passed": true,
+    "device": "cpu",
+    "finiteLogits": true
+  },
+  "tokenizerFilesReloaded": true
+}

@@ -1,0 +1,851 @@
+{
+  "schemaVersion": "1.0",
+  "matrixId": "alter-supported-slices-2026-12-26",
+  "updatedAt": "2026-12-26T23:53:10Z",
+  "entries": [
+    {
+      "frameworkId": "pytorch",
+      "frameworkVersion": "unreported",
+      "runtimeId": "transformers",
+      "runtimeVersion": "unreported",
+      "familyId": "gpt2",
+      "architecture": "GPT2LMHeadModel",
+      "modelVersion": "ca2fb2126851846203760056ed55b201030ee9d5",
+      "checkpointFormat": "safetensors",
+      "checkpointFormatVersion": null,
+      "weightDTypes": [
+        "F32"
+      ],
+      "backend": "pytorch-cpu",
+      "capabilities": {
+        "checkpoint-validation": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "native-gpt2-cpu-suite-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T20:24:37Z"
+            }
+          ],
+          "limitations": [
+            "Execution requires local Safetensors weights and a compatible local tokenizer."
+          ]
+        },
+        "tensor-inspection": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "experiment",
+              "referenceId": "pretrained-gpt2-cpu-e2e-2026-12-18",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T20:27:47Z"
+            }
+          ],
+          "limitations": [
+            "The manifest fingerprint covers configuration and tensor layout, not every weight byte."
+          ]
+        },
+        "baseline-inference": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "experiment",
+              "referenceId": "pretrained-gpt2-cpu-e2e-2026-12-18",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T20:27:47Z"
+            }
+          ],
+          "limitations": [
+            "Measured outcomes apply to the supplied examples and selected metric."
+          ]
+        },
+        "interventions": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "native-gpt2-cpu-suite-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T20:24:37Z"
+            }
+          ],
+          "limitations": [
+            "Intervention locations and operations are GPT-2-specific."
+          ]
+        },
+        "component-scan": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "experiment",
+              "referenceId": "gpt2-layer0-scan-192-cells",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T20:27:47Z"
+            }
+          ],
+          "limitations": [
+            "The scan ranks supplied ablation candidates; it is not a full circuit-discovery algorithm."
+          ]
+        },
+        "activation-capture-patching": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "experiment",
+              "referenceId": "gpt2-cpu-activation-patch",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T20:27:47Z"
+            }
+          ],
+          "limitations": [
+            "Capture locations and token positions must be specified explicitly."
+          ]
+        },
+        "autonomous-optimization": {
+          "status": "partial",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "gpt2-optimizer-mcp-fixture-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T22:26:34Z"
+            },
+            {
+              "kind": "experiment",
+              "referenceId": "gpt2-public-high-power-rerun-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T23:29:20Z"
+            }
+          ],
+          "limitations": [
+            "The accepted held-out objective is correct-answer-marker probability on 80 WinoGrande rows; a separate multiple-choice check showed no accuracy change.",
+            "The bounded native optimizer and shared SDK/CLI/MCP path work, but the Workbench cannot invoke this optimizer end to end.",
+            "The +0.001 minimum lift was chosen after a pilot; protocol-locked replication remains needed."
+          ]
+        },
+        "optimized-checkpoint-export": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "native-gpt2-checkpoint-export-fixture-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T22:26:34Z"
+            },
+            {
+              "kind": "automated-test",
+              "referenceId": "gpt2-export-cli-routing-test-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T22:50:00Z"
+            },
+            {
+              "kind": "experiment",
+              "referenceId": "gpt2-public-export-independent-reload-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T23:29:20Z"
+            }
+          ],
+          "limitations": [
+            "Native CLI/MCP export writes a separate Safetensors checkpoint and history sidecar. The Workbench does not export GPT-2 checkpoints.",
+            "Exported weights are validated against the accepted cumulative intervention stack; there is no operation to remove one history entry and re-evaluate that stack."
+          ]
+        },
+        "checkpoint-restore": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "The source checkpoint is preserved and history records a replay-from-source recipe, but no user-facing command or Workbench control restores the original or undoes one entry."
+          ]
+        }
+      },
+      "resourceLimits": {
+        "maxModelBytes": 10737418240,
+        "maxCpuBytes": 34359738368,
+        "maxGpuBytes": 0,
+        "maxContextTokens": 1024,
+        "maxBatchSize": 1,
+        "maxCandidateComponents": 32,
+        "maxEvaluationExamples": 128,
+        "maxForwardPasses": 256,
+        "maxOperationMs": 1800000,
+        "maxConcurrentExperiments": 1,
+        "enforcement": "estimated",
+        "gpuMemoryScope": "not-used"
+      },
+      "limitations": [
+        "Native execution is CPU-only.",
+        "The exact Python, PyTorch, and Transformers versions were not captured in the historical pretrained checkpoint run."
+      ]
+    },
+    {
+      "frameworkId": "alter-typescript",
+      "frameworkVersion": "internal-1",
+      "runtimeId": "browser-worker",
+      "runtimeVersion": "gpt2-cpu-v1",
+      "familyId": "gpt2",
+      "architecture": "GPT2LMHeadModel",
+      "modelVersion": "openai-community-gpt2-607a30d783dfa663caf39e06633721c8d4cfcd7e",
+      "checkpointFormat": "safetensors",
+      "checkpointFormatVersion": null,
+      "weightDTypes": [
+        "F32"
+      ],
+      "backend": "browser-cpu",
+      "capabilities": {
+        "checkpoint-validation": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "gpt2-browser-cpu-validation-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T23:29:20Z"
+            }
+          ],
+          "limitations": [
+            "Standard local GPT-2 files and tokenizer are required; the browser does not download them."
+          ]
+        },
+        "tensor-inspection": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "browser-safetensors-inspection-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T23:29:20Z"
+            }
+          ],
+          "limitations": [
+            "Inspection statistics do not explain model behavior."
+          ]
+        },
+        "baseline-inference": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "manual-verification",
+              "referenceId": "gpt2-browser-cpu-chromium-e2e-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T23:29:20Z"
+            },
+            {
+              "kind": "automated-test",
+              "referenceId": "gpt2-browser-cpu-transformers-parity-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T23:29:20Z"
+            }
+          ],
+          "limitations": [
+            "CPU-only, one prompt at a time, at most 128 tokens; the tested output is a single next-token distribution."
+          ]
+        },
+        "interventions": {
+          "status": "partial",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "gpt2-browser-cpu-transformers-parity-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T23:29:20Z"
+            }
+          ],
+          "limitations": [
+            "Only one residual-scale change at one selected layer is exposed; no persistent weight edit is made."
+          ]
+        },
+        "autonomous-optimization": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "The browser Workbench does not run the native multi-iteration GPT-2 optimizer."
+          ]
+        },
+        "optimized-checkpoint-export": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "The browser Workbench does not export a GPT-2 Transformer checkpoint."
+          ]
+        },
+        "checkpoint-restore": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No browser GPT-2 edit history or restore control is implemented."
+          ]
+        }
+      },
+      "resourceLimits": {
+        "maxModelBytes": 3000000000,
+        "maxCpuBytes": 1073741824,
+        "maxGpuBytes": 0,
+        "maxContextTokens": 128,
+        "maxBatchSize": 1,
+        "maxCandidateComponents": 1,
+        "maxEvaluationExamples": 1,
+        "maxForwardPasses": 2,
+        "maxOperationMs": 1800000,
+        "maxConcurrentExperiments": 1,
+        "enforcement": "estimated",
+        "gpuMemoryScope": "not-used"
+      },
+      "limitations": [
+        "The GPT-2 CPU path does not use WebGPU or another GPU backend.",
+        "The estimated peak for the pinned GPT-2 checkpoint is 807431592 bytes under a 1 GiB CPU allocation profile; this is not a measurement of total browser memory.",
+        "Tokenizer and logits were compared with Hugging Face Transformers on a bounded set of local prompts; this does not validate optimization or export."
+      ]
+    },
+    {
+      "frameworkId": "pytorch",
+      "frameworkVersion": "2.16.0",
+      "runtimeId": "transformers",
+      "runtimeVersion": "4.57.6",
+      "familyId": "llama",
+      "architecture": "LlamaForCausalLM",
+      "modelVersion": null,
+      "checkpointFormat": "safetensors",
+      "checkpointFormatVersion": null,
+      "weightDTypes": [
+        "F32"
+      ],
+      "backend": "pytorch-cpu",
+      "capabilities": {
+        "checkpoint-validation": {
+          "status": "partial",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "native-llama-fixture-suite-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T20:24:37Z"
+            }
+          ],
+          "limitations": [
+            "Tests use a locally initialized tiny fixture, not a pretrained checkpoint."
+          ]
+        },
+        "tensor-inspection": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "native-llama-fixture-suite-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T20:24:37Z"
+            }
+          ],
+          "limitations": [
+            "Inspection does not establish pretrained inference compatibility."
+          ]
+        },
+        "baseline-inference": {
+          "status": "partial",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "native-llama-fixture-suite-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T20:24:37Z"
+            }
+          ],
+          "limitations": [
+            "Pretrained checkpoint parity and tokenizer behavior are unverified."
+          ]
+        },
+        "interventions": {
+          "status": "partial",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "native-llama-fixture-suite-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T20:24:37Z"
+            }
+          ],
+          "limitations": [
+            "Only MLP-channel ablation, attention/MLP output scaling or ablation, and reversible one-element weight masking are enabled."
+          ]
+        },
+        "activation-capture-patching": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "Activation capture and patching are not verified for Llama."
+          ]
+        },
+        "component-scan": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "Component scans are not verified for Llama."
+          ]
+        },
+        "autonomous-optimization": {
+          "status": "unsupported",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "gpt2-public-mcp-optimize-export-e2e-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T23:46:00Z"
+            }
+          ],
+          "limitations": [
+            "Candidate selection, held-out improvement testing, and regression screening are not implemented."
+          ]
+        },
+        "optimized-checkpoint-export": {
+          "status": "unsupported",
+          "evidence": [
+            {
+              "kind": "experiment",
+              "referenceId": "gpt2-public-mcp-optimize-export-e2e-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T23:46:00Z"
+            }
+          ],
+          "limitations": [
+            "Experiment artifacts do not contain modified model weights."
+          ]
+        },
+        "checkpoint-restore": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "experiment",
+              "referenceId": "gpt2-pretrained-original-restore-execute-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T23:50:00Z"
+            }
+          ],
+          "limitations": [
+            "The native CLI restores the complete original checkpoint to a new directory after checking both checkpoint contents and the accepted history chain.",
+            "Removing one history entry and reevaluating the remaining intervention stack is unsupported.",
+            "Workbench and MCP do not expose checkpoint restore."
+          ]
+        },
+        "sequence-and-choice-evaluation": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "gpt2-sequence-choice-evaluator-suite-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T23:50:00Z"
+            }
+          ],
+          "limitations": [
+            "The standalone evaluator computes metrics only on user-supplied local examples and is not integrated into autonomous optimization.",
+            "No independent pretrained benchmark claim is based on these evaluator metrics."
+          ]
+        }
+      },
+      "resourceLimits": {
+        "maxModelBytes": 10737418240,
+        "maxCpuBytes": 34359738368,
+        "maxGpuBytes": 0,
+        "maxContextTokens": 1024,
+        "maxBatchSize": 1,
+        "maxCandidateComponents": 32,
+        "maxEvaluationExamples": 128,
+        "maxForwardPasses": 256,
+        "maxOperationMs": 1800000,
+        "maxConcurrentExperiments": 1,
+        "enforcement": "estimated",
+        "gpuMemoryScope": "not-used"
+      },
+      "limitations": [
+        "CPU-only; tiny random-weight fixture evidence only.",
+        "Pretrained checkpoint parity and quality improvement are unverified."
+      ]
+    },
+    {
+      "frameworkId": "alter-dense-v1",
+      "frameworkVersion": "1.0",
+      "runtimeId": "webgpu",
+      "runtimeVersion": "browser-api",
+      "familyId": "dense-v1",
+      "architecture": "feed-forward-dense",
+      "modelVersion": null,
+      "checkpointFormat": "alter-dense-safetensors-v1",
+      "checkpointFormatVersion": "1.0",
+      "weightDTypes": [
+        "F32"
+      ],
+      "backend": "webgpu",
+      "capabilities": {
+        "checkpoint-validation": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "browser-dense-v1-suite-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T20:24:12Z"
+            }
+          ],
+          "limitations": [
+            "Only the explicit Dense v1 config and tensor mapping run."
+          ]
+        },
+        "tensor-inspection": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "browser-dense-v1-suite-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T20:24:12Z"
+            }
+          ],
+          "limitations": [
+            "Tensor statistics do not explain model behavior by themselves."
+          ]
+        },
+        "baseline-inference": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "browser-workbench-12-case-matrix",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T20:24:12Z"
+            }
+          ],
+          "limitations": [
+            "This is Dense graph execution, not Transformer inference."
+          ]
+        },
+        "activation-scaling": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "browser-dense-v1-suite-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T20:24:12Z"
+            }
+          ],
+          "limitations": [
+            "Only the mapped hidden-layer activation-scaling operation is supported."
+          ]
+        },
+        "autonomous-optimization": {
+          "status": "partial",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "browser-dense-optimizer-suite-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T22:26:34Z"
+            }
+          ],
+          "limitations": [
+            "Only explicit Dense v1 models, supplied numerical evaluation rows, and mapped activation-scaling interventions are supported.",
+            "Search uses two fixed candidates and one development example; all development, held-out, and regression rows together are capped at eight, and total execution at 16 forward passes.",
+            "This small browser search does not optimize Transformer checkpoints or establish pretrained-model gains."
+          ]
+        },
+        "optimized-checkpoint-export": {
+          "status": "partial",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "browser-dense-optimizer-suite-2026-12-26",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T22:26:34Z"
+            }
+          ],
+          "limitations": [
+            "Export and reload are verified for Dense v1 Safetensors only; native GPT-2 or other Transformer exports are not available in the workbench."
+          ]
+        }
+      },
+      "resourceLimits": {
+        "maxModelBytes": 3000000000,
+        "maxCpuBytes": 1073741824,
+        "maxGpuBytes": 536870912,
+        "maxContextTokens": 128,
+        "maxBatchSize": 1,
+        "maxCandidateComponents": 2,
+        "maxEvaluationExamples": 8,
+        "maxForwardPasses": 16,
+        "maxOperationMs": 120000,
+        "maxConcurrentExperiments": 1,
+        "enforcement": "estimated",
+        "gpuMemoryScope": "application-accounted"
+      },
+      "limitations": [
+        "The 3,000,000,000-byte value caps selected file bytes, not GPU memory.",
+        "The 512 MiB budget covers Alter-owned WebGPU buffers only; total device GPU memory is unknown.",
+        "Physical-GPU parity and performance are unverified."
+      ]
+    },
+    {
+      "frameworkId": "tensorflow-keras",
+      "frameworkVersion": "not-tested",
+      "runtimeId": null,
+      "runtimeVersion": null,
+      "familyId": "unassessed",
+      "architecture": null,
+      "modelVersion": null,
+      "checkpointFormat": "tensorflow-native",
+      "checkpointFormatVersion": null,
+      "weightDTypes": [
+        "unknown"
+      ],
+      "backend": "none",
+      "capabilities": {
+        "checkpoint-import": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No TensorFlow/Keras import adapter or runtime path is implemented."
+          ]
+        },
+        "inspection": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No TensorFlow/Keras checkpoint inspection adapter is implemented."
+          ]
+        },
+        "baseline-inference": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No TensorFlow/Keras inference adapter is implemented."
+          ]
+        },
+        "interventions": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No TensorFlow/Keras intervention adapter is implemented."
+          ]
+        },
+        "autonomous-optimization": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No optimizer is implemented for TensorFlow/Keras models."
+          ]
+        },
+        "checkpoint-export": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No optimized TensorFlow/Keras checkpoint export is implemented."
+          ]
+        }
+      },
+      "resourceLimits": {
+        "enforcement": "unknown",
+        "gpuMemoryScope": "unknown"
+      },
+      "limitations": [
+        "Framework support has not been implemented or verified in this snapshot."
+      ]
+    },
+    {
+      "frameworkId": "jax-flax",
+      "frameworkVersion": "not-tested",
+      "runtimeId": null,
+      "runtimeVersion": null,
+      "familyId": "unassessed",
+      "architecture": null,
+      "modelVersion": null,
+      "checkpointFormat": "flax-native",
+      "checkpointFormatVersion": null,
+      "weightDTypes": [
+        "unknown"
+      ],
+      "backend": "none",
+      "capabilities": {
+        "checkpoint-import": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No JAX/Flax import adapter or runtime path is implemented."
+          ]
+        },
+        "inspection": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No JAX/Flax checkpoint inspection adapter is implemented."
+          ]
+        },
+        "baseline-inference": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No JAX/Flax inference adapter is implemented."
+          ]
+        },
+        "interventions": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No JAX/Flax intervention adapter is implemented."
+          ]
+        },
+        "autonomous-optimization": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No optimizer is implemented for JAX/Flax models."
+          ]
+        },
+        "checkpoint-export": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No optimized JAX/Flax checkpoint export is implemented."
+          ]
+        }
+      },
+      "resourceLimits": {
+        "enforcement": "unknown",
+        "gpuMemoryScope": "unknown"
+      },
+      "limitations": [
+        "Framework support has not been implemented or verified in this snapshot."
+      ]
+    },
+    {
+      "frameworkId": "onnx-runtime",
+      "frameworkVersion": "not-tested",
+      "runtimeId": null,
+      "runtimeVersion": null,
+      "familyId": "unassessed",
+      "architecture": null,
+      "modelVersion": null,
+      "checkpointFormat": "onnx",
+      "checkpointFormatVersion": null,
+      "weightDTypes": [
+        "unknown"
+      ],
+      "backend": "none",
+      "capabilities": {
+        "checkpoint-import": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No ONNX Runtime import adapter or execution path is implemented."
+          ]
+        },
+        "inspection": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No ONNX graph inspection adapter is implemented."
+          ]
+        },
+        "baseline-inference": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No ONNX Runtime inference adapter is implemented."
+          ]
+        },
+        "interventions": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No ONNX graph intervention adapter is implemented."
+          ]
+        },
+        "autonomous-optimization": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No optimizer is implemented for ONNX models."
+          ]
+        },
+        "checkpoint-export": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No optimized ONNX export is implemented."
+          ]
+        }
+      },
+      "resourceLimits": {
+        "enforcement": "unknown",
+        "gpuMemoryScope": "unknown"
+      },
+      "limitations": [
+        "Framework support has not been implemented or verified in this snapshot."
+      ]
+    },
+    {
+      "frameworkId": "apple-mlx",
+      "frameworkVersion": "not-tested",
+      "runtimeId": null,
+      "runtimeVersion": null,
+      "familyId": "unassessed",
+      "architecture": null,
+      "modelVersion": null,
+      "checkpointFormat": "mlx-native",
+      "checkpointFormatVersion": null,
+      "weightDTypes": [
+        "unknown"
+      ],
+      "backend": "none",
+      "capabilities": {
+        "checkpoint-import": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No MLX import adapter or runtime path is implemented."
+          ]
+        },
+        "inspection": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No MLX checkpoint inspection adapter is implemented."
+          ]
+        },
+        "baseline-inference": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No MLX inference adapter is implemented."
+          ]
+        },
+        "interventions": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No MLX intervention adapter is implemented."
+          ]
+        },
+        "autonomous-optimization": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No optimizer is implemented for MLX models."
+          ]
+        },
+        "checkpoint-export": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": [
+            "No optimized MLX checkpoint export is implemented."
+          ]
+        }
+      },
+      "resourceLimits": {
+        "enforcement": "unknown",
+        "gpuMemoryScope": "unknown"
+      },
+      "limitations": [
+        "Framework support has not been implemented or verified in this snapshot."
+      ]
+    }
+  ]
+}

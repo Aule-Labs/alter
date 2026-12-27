@@ -3,7 +3,11 @@ import {
   type ExperimentArtifact,
   type ExperimentResult,
   type ExperimentSpec,
+  type CheckpointExportRequestV1,
+  type CheckpointExportResultV1,
   type ModelManifest,
+  type OptimizationRequest,
+  type OptimizationResult,
   type ResourceBudget,
 } from "@alter/shared";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -37,6 +41,66 @@ const EvaluationSchema = z.object({
   negativeTokenText: z.string().min(1).max(512).optional(),
   seed: z.number().int().nonnegative().optional(),
 }).strict();
+const OptimizationMetricSchema = z.enum(["target-token-probability", "logit-difference", "cross-entropy"]);
+const OptimizationEvaluationSchema = EvaluationSchema.extend({
+  examples: z.array(EvaluationExampleSchema).min(1).max(108),
+  metric: OptimizationMetricSchema,
+});
+function isAllowedOptimizationDatasetSource(value: string): boolean {
+  if (value === "user-supplied") return true;
+  if (/\s/.test(value)) return false;
+  try {
+    const parsed = new URL(value);
+    if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.hostname || parsed.username || parsed.password || encodeURI(value) !== value) return false;
+    try { decodeURI(value); } catch { return false; }
+    return true;
+  } catch {
+    return false;
+  }
+}
+const OptimizationDatasetSchema = z.object({
+  datasetId: z.string().trim().min(1).max(128),
+  revision: z.string().trim().min(1).max(128),
+  split: z.string().trim().min(1).max(64),
+  source: z.string().trim().min(1).max(512).refine(isAllowedOptimizationDatasetSource, "must be user-supplied or a stable HTTP(S) URI without embedded credentials"),
+  examplesSha256: z.string().regex(/^[0-9a-f]{64}$/),
+}).strict();
+const OptimizationEvaluationSetSchema = z.object({
+  evaluation: OptimizationEvaluationSchema,
+  dataset: OptimizationDatasetSchema,
+}).strict();
+const OptimizationRegressionSetSchema = z.object({
+  name: z.string().trim().min(1).max(96),
+  evaluation: OptimizationEvaluationSetSchema,
+  direction: z.enum(["maximize", "minimize"]),
+  maxWorsening: z.number().finite().nonnegative(),
+}).strict();
+const OptimizationRequestInputSchema = z.object({
+  sessionId: z.string().uuid(),
+  modelId: z.string().min(1),
+  objective: z.object({
+    metric: OptimizationMetricSchema,
+    direction: z.enum(["maximize", "minimize"]),
+    minimumHeldOutImprovement: z.number().finite().nonnegative(),
+  }).strict(),
+  development: OptimizationEvaluationSetSchema,
+  developmentRegressionSets: z.array(OptimizationRegressionSetSchema).max(32),
+  heldOut: OptimizationEvaluationSetSchema,
+  heldOutRegressionSets: z.array(OptimizationRegressionSetSchema).min(1).max(32),
+  searchSpace: z.object({
+    interventionKinds: z.array(z.enum(["mlp-channel-ablation", "attention-head-ablation", "layer-contribution-ablation", "activation-scaling"])).min(1).max(4),
+    layers: z.array(z.number().int().nonnegative()).max(1024).optional(),
+    maxCandidates: z.number().int().positive().max(8),
+    activationScales: z.array(z.number().finite().min(-100).max(100)).min(1).max(16).optional(),
+  }).strict(),
+  maxIterations: z.number().int().positive().max(8),
+  statisticalTest: z.object({
+    alpha: z.number().finite().min(0.0001).max(0.05),
+    seed: z.number().int().nonnegative(),
+    resamples: z.number().int().min(128).max(10_000),
+  }).strict(),
+  resourceBudget: BudgetSchema,
+}).strict();
 
 const InterventionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("mlp-channel-ablation"), layer: z.number().int().nonnegative(), neuron: z.number().int().nonnegative(), tokenPositions: z.array(z.number().int().nonnegative()).optional() }).strict(),
@@ -56,6 +120,16 @@ const TensorDescriptorSchema = z.object({
   component: z.string().optional(),
 }).strict();
 
+const OptimizationCheckpointContentSchema = z.object({
+  algorithm: z.literal("sha256"),
+  files: z.array(z.object({
+    file: z.string().min(1).max(1024).refine((value) => !value.startsWith("/") && !value.includes("\\") && value.split("/").every((part) => part && part !== "." && part !== "..")),
+    sizeBytes: z.number().int().nonnegative().safe(),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  }).strict()).min(1).max(64),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+}).strict();
+
 const ModelManifestSchema = z.object({
   schemaVersion: z.literal(ALTER_SCHEMA_VERSION),
   modelId: z.string().min(1),
@@ -67,6 +141,7 @@ const ModelManifestSchema = z.object({
   totalFileBytes: z.number().int().positive(),
   supportedOperations: z.array(z.string()),
   fingerprint: z.string().optional(),
+  checkpointContent: OptimizationCheckpointContentSchema.optional(),
   tensors: z.array(TensorDescriptorSchema),
   limitations: z.array(z.string()),
   architectureDetails: z.object({
@@ -94,7 +169,7 @@ const SessionDescriptorSchema = z.object({
   sessionId: z.string().uuid(),
   createdAt: z.string().datetime(),
   expiresAt: z.string().datetime(),
-  allowedOperations: z.array(z.enum(["run_experiment", "scan_components", "get_tensor_stats"])),
+  allowedOperations: z.array(z.enum(["run_experiment", "scan_components", "get_tensor_stats", "optimize_model", "export_checkpoint"])),
   connectionMode: z.literal("polling"),
 }).strict();
 
@@ -121,7 +196,7 @@ const TensorPageSchema = z.object({
 const JobStatusSchema = z.object({
   experimentId: z.string().uuid(),
   jobId: z.string().uuid(),
-  operation: z.enum(["run_experiment", "scan_components", "get_tensor_stats"]),
+  operation: z.enum(["run_experiment", "scan_components", "get_tensor_stats", "optimize_model", "export_checkpoint"]),
   status: z.enum(["queued", "running", "completed", "failed", "cancelled", "expired"]),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
@@ -205,6 +280,166 @@ const ScanResultSchema = z.object({
   warnings: z.array(z.string()), limitations: z.array(z.string()), elapsedMs: z.number().finite().nonnegative(),
 }).strict();
 
+const OptimizationSummarySchema = z.object({ metric: OptimizationMetricSchema, value: z.number().finite(), exampleCount: z.number().int().positive() }).strict();
+const OptimizationDevelopmentSchema = z.object({
+  baseline: OptimizationSummarySchema,
+  modified: OptimizationSummarySchema,
+  orientedImprovement: z.number().finite(),
+  exampleCount: z.number().int().positive(),
+}).strict();
+const OptimizationRegressionCheckSchema = z.object({
+  name: z.string().min(1), baseline: OptimizationSummarySchema, modified: OptimizationSummarySchema,
+  orientedWorsening: z.number().finite(), maxWorsening: z.number().finite().nonnegative(), passed: z.boolean(),
+}).strict();
+const OptimizationIterationSchema = z.object({
+  iteration: z.number().int().positive(), candidateId: z.string().min(1), candidate: InterventionSchema,
+  development: OptimizationDevelopmentSchema, developmentRegressionChecks: z.array(OptimizationRegressionCheckSchema),
+  decision: z.enum(["accepted", "rejected"]),
+  rejectionReason: z.object({ code: z.string().min(1), message: z.string().min(1) }).strict().nullable(),
+  selected: z.literal(true),
+}).strict();
+const OptimizationDevelopmentRankingSchema = z.object({
+  iteration: z.number().int().positive(), candidateId: z.string().min(1), candidate: InterventionSchema,
+  development: OptimizationDevelopmentSchema, developmentRegressionChecks: z.array(OptimizationRegressionCheckSchema),
+  rank: z.number().int().positive(), selected: z.boolean(), decisionReasonCode: z.string().min(1),
+}).strict();
+const OptimizationCandidateRejectionSchema = z.object({
+  iteration: z.number().int().positive().max(8), candidateId: z.string().min(1), candidate: InterventionSchema,
+  reason: z.object({ code: z.enum(["INVALID_REQUEST", "INTERNAL_ERROR", "OPERATION_UNSUPPORTED"]), message: z.string().min(1).max(2048) }).strict(),
+}).strict();
+const OptimizationHeldOutStatsSchema = z.object({
+  method: z.string().min(1), alpha: z.number().finite().min(0.0001).max(0.05), seed: z.number().int().nonnegative(),
+  resamples: z.number().int().positive(), sampleCount: z.number().int().nonnegative(), pValue: z.number().finite().min(0).max(1).nullable(),
+  oneSidedLowerConfidenceBound: z.number().finite().nullable(),
+}).strict().superRefine((value, context) => {
+  if (value.sampleCount < 2 && (value.pValue !== null || value.oneSidedLowerConfidenceBound !== null)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "must omit inferential values when fewer than two paired examples are available" });
+  }
+  if (value.sampleCount >= 2 && (value.pValue === null || value.oneSidedLowerConfidenceBound === null)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "must include finite inferential values when at least two paired examples are available" });
+  }
+});
+const OptimizationHeldOutSchema = z.object({
+  baseline: OptimizationSummarySchema, modified: OptimizationSummarySchema, pairedImprovements: z.array(z.number().finite()),
+  orientedImprovement: z.number().finite(), minimumHeldOutImprovement: z.number().finite().nonnegative(),
+  objectivePassed: z.boolean(), statistics: OptimizationHeldOutStatsSchema,
+}).strict();
+const OptimizationHeldOutRegressionSchema = z.object({
+  name: z.string().min(1), baseline: OptimizationSummarySchema, modified: OptimizationSummarySchema,
+  orientedWorsening: z.number().finite(), maxWorsening: z.number().finite().nonnegative(), passed: z.boolean(),
+}).strict();
+const OptimizationStatisticalSupportSchema = z.object({
+  status: z.enum(["supported", "not-supported", "unverified"]), method: z.string().min(1),
+  alpha: z.number().finite().min(0.0001).max(0.05), seed: z.number().int().nonnegative(), resamples: z.number().int().positive(),
+  sampleCount: z.number().int().nonnegative(), pValue: z.number().finite().min(0).max(1).nullable(),
+  oneSidedLowerConfidenceBound: z.number().finite().nullable(), assumptions: z.array(z.string()),
+}).strict().superRefine((value, context) => {
+  if (value.sampleCount < 2 && (value.status !== "unverified" || value.pValue !== null || value.oneSidedLowerConfidenceBound !== null)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "must be unverified with null inferential values when fewer than two paired examples are available" });
+  }
+  if (value.sampleCount >= 2 && (value.pValue === null || value.oneSidedLowerConfidenceBound === null)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "must include finite inferential values when at least two paired examples are available" });
+  }
+});
+const OptimizationProvenanceSetSchema = z.object({ name: z.string().min(1), dataset: OptimizationDatasetSchema }).strict();
+const OptimizationDatasetProvenanceSchema = z.object({
+  development: OptimizationDatasetSchema,
+  developmentRegressionSets: z.array(OptimizationProvenanceSetSchema),
+  heldOut: OptimizationDatasetSchema,
+  heldOutRegressionSets: z.array(OptimizationProvenanceSetSchema),
+}).strict();
+const OptimizationResultSchema = z.object({
+  schemaVersion: z.literal(ALTER_SCHEMA_VERSION),
+  operation: z.literal("autonomous-optimization"),
+  optimizationId: z.string().min(1), modelId: z.string().min(1), sourceCheckpoint: OptimizationCheckpointContentSchema, backend: z.literal("pytorch-cpu"),
+  status: z.enum(["accepted", "rejected", "no-candidate"]),
+  objective: z.object({ metric: OptimizationMetricSchema, direction: z.enum(["maximize", "minimize"]), minimumHeldOutImprovement: z.number().finite().nonnegative() }).strict(),
+  iterations: z.array(OptimizationIterationSchema), developmentRankings: z.array(OptimizationDevelopmentRankingSchema),
+  candidateRejections: z.array(OptimizationCandidateRejectionSchema).max(64),
+  proposedInterventions: z.array(InterventionSchema), acceptedInterventions: z.array(InterventionSchema),
+  datasetProvenance: OptimizationDatasetProvenanceSchema,
+  heldOut: OptimizationHeldOutSchema.nullable(),
+  heldOutRegressionSets: z.array(OptimizationHeldOutRegressionSchema),
+  statisticalSupport: OptimizationStatisticalSupportSchema,
+  checkpointMutation: z.object({ occurred: z.literal(false), originalPreserved: z.literal(true), artifactKind: z.literal("runtime-intervention-config") }).strict(),
+  resourceUsage: z.object({ forwardPasses: z.number().int().nonnegative(), modelLoads: z.number().int().nonnegative(), elapsedMs: z.number().finite().nonnegative() }).strict(),
+  warnings: z.array(z.string()), limitations: z.array(z.string()),
+}).strict().superRefine((value, context) => {
+  if (value.status === "no-candidate" && (value.heldOut !== null || value.heldOutRegressionSets.length > 0)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "a no-candidate result must not contain held-out measurements" });
+  }
+  if (value.status !== "no-candidate" && value.heldOutRegressionSets.length === 0) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "evaluated optimizer results require at least one held-out regression set" });
+  }
+});
+
+const CheckpointHistoryObjectiveSchema = z.object({
+  metric: OptimizationMetricSchema,
+  direction: z.enum(["maximize", "minimize"]),
+  baseline: OptimizationSummarySchema,
+  modified: OptimizationSummarySchema,
+  orientedImprovement: z.number().finite(),
+  minimumImprovement: z.number().finite().nonnegative(),
+  passed: z.boolean(),
+}).strict();
+const CheckpointHistoryRegressionSchema = z.object({
+  name: z.string().min(1),
+  metric: OptimizationMetricSchema,
+  direction: z.enum(["maximize", "minimize"]),
+  baseline: OptimizationSummarySchema,
+  modified: OptimizationSummarySchema,
+  orientedWorsening: z.number().finite(),
+  maxWorsening: z.number().finite().nonnegative(),
+  passed: z.boolean(),
+}).strict();
+const CheckpointModificationSchema = z.object({
+  modificationId: z.string().min(1),
+  sequence: z.number().int().positive(),
+  parentCheckpointSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  resultCheckpointSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  method: z.object({ kind: z.literal("gpt2-exact-weight-transform"), configuration: InterventionSchema }).strict(),
+  evaluation: z.object({
+    scope: z.enum(["development", "held-out"]),
+    objective: CheckpointHistoryObjectiveSchema,
+    regressionSets: z.array(CheckpointHistoryRegressionSchema),
+  }).strict(),
+  decision: z.object({ status: z.enum(["accepted", "rejected"]), reason: z.string().min(1) }).strict(),
+  reproducibility: z.object({ optimizationId: z.string().min(1), requestSha256: z.string().regex(/^[0-9a-f]{64}$/), resultSha256: z.string().regex(/^[0-9a-f]{64}$/) }).strict(),
+  reversal: z.object({ strategy: z.literal("replay-from-source"), sourceCheckpointSha256: z.string().regex(/^[0-9a-f]{64}$/) }).strict(),
+}).strict();
+const CheckpointHistorySchema = z.object({
+  schemaVersion: z.literal(ALTER_SCHEMA_VERSION),
+  historyId: z.string().min(1),
+  modelId: z.string().min(1),
+  sourceCheckpoint: OptimizationCheckpointContentSchema,
+  currentCheckpoint: OptimizationCheckpointContentSchema,
+  modifications: z.array(CheckpointModificationSchema).max(1024),
+}).strict();
+const CheckpointExportResultSchema = z.object({
+  schemaVersion: z.literal(ALTER_SCHEMA_VERSION),
+  exportId: z.string().min(1),
+  modelId: z.string().min(1),
+  optimizationId: z.string().min(1),
+  sourceCheckpointSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  outputCheckpoint: OptimizationCheckpointContentSchema,
+  executionVerified: z.literal(true),
+  maxAbsLogitDifference: z.number().finite().nonnegative(),
+  absoluteTolerance: z.number().finite().nonnegative(),
+  history: CheckpointHistorySchema,
+}).strict().superRefine((value, context) => {
+  if (value.maxAbsLogitDifference > value.absoluteTolerance) context.addIssue({ code: z.ZodIssueCode.custom, message: "exported checkpoint logit difference exceeds the declared tolerance" });
+  if (value.history.modelId !== value.modelId || value.history.sourceCheckpoint.sha256 !== value.sourceCheckpointSha256 || value.history.currentCheckpoint.sha256 !== value.outputCheckpoint.sha256) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "checkpoint history fingerprints must match the export receipt" });
+  }
+});
+const CheckpointExportInputSchema = z.object({
+  sessionId: z.string().uuid(),
+  modelId: z.string().min(1),
+  optimizationId: z.string().uuid(),
+  expectedSourceCheckpointSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  destinationName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/),
+}).strict();
+
 const BackendCapabilitiesSchema = z.object({
   schemaVersion: z.literal(ALTER_SCHEMA_VERSION), backend: z.string().min(1), displayName: z.string().min(1), available: z.boolean(),
   modelFormats: z.array(z.string()), architectures: z.array(z.string()), operations: z.array(z.string()), interventionKinds: z.array(z.string()),
@@ -215,6 +450,8 @@ const OutputExperimentSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("tensor-stats"), stats: TensorStatsSchema }).strict(),
   z.object({ kind: z.literal("experiment"), result: ExperimentResultSchema, artifact: ExperimentArtifactSchema }).strict(),
   z.object({ kind: z.literal("component-scan"), result: ScanResultSchema }).strict(),
+  z.object({ kind: z.literal("optimization"), result: OptimizationResultSchema }).strict(),
+  z.object({ kind: z.literal("checkpoint-export"), result: CheckpointExportResultSchema }).strict(),
 ]);
 
 const SimpleStatusSchema = z.object({ status: z.string(), experimentId: z.string().uuid().optional(), jobId: z.string().uuid().optional(), modelId: z.string().optional(), expiresAt: z.string().datetime().optional() }).strict();
@@ -316,6 +553,28 @@ export function createAlterMcpServer(service: AlterMcpService, principalId: stri
     return service.queueScan(principalId, sessionId, request);
   }));
 
+  server.registerTool("alter_optimize_model", {
+    title: "Optimize a model",
+    description: "Queue the local CPU optimizer for a model that explicitly advertises autonomous-optimization. It searches only development data, then gates the proposed intervention stack once on independent held-out data and requested regression sets. The result is a runtime intervention configuration; checkpoint weights are preserved and are not exported by this operation.",
+    inputSchema: OptimizationRequestInputSchema,
+    outputSchema: JobStatusSchema,
+  }, async ({ sessionId, modelId, ...request }) => runTool(() => statusOutput(service.queueOptimization(principalId, sessionId, {
+    modelId,
+    ...request,
+  } as Omit<OptimizationRequest, "schemaVersion" | "optimizationId">))));
+
+  server.registerTool("alter_export_optimized_checkpoint", {
+    title: "Export an optimized checkpoint",
+    description: "Export an accepted GPT-2 optimization through the connected local bridge. The bridge writes under its app-owned local export directory; this tool accepts only a safe destination basename and never accepts or returns a filesystem path. The result includes checkpoint hashes, reproducibility history, and an independent logit parity check.",
+    inputSchema: CheckpointExportInputSchema,
+    outputSchema: JobStatusSchema,
+  }, async ({ sessionId, modelId, optimizationId, expectedSourceCheckpointSha256, destinationName }) => runTool(() => statusOutput(service.queueCheckpointExport(principalId, sessionId, {
+    modelId,
+    optimizationId,
+    expectedSourceCheckpointSha256,
+    destinationName,
+  }))));
+
   server.registerTool("alter_get_experiment_status", {
     title: "Get experiment status",
     description: "Read the current queued, running, completed, failed, cancelled, or expired status and cancellation state for a job in your session.",
@@ -354,4 +613,4 @@ export function createAlterMcpServer(service: AlterMcpService, principalId: stri
   return server;
 }
 
-export type { ComponentScanResult, ExperimentArtifact, ExperimentResult, ExperimentSpec, ModelManifest, ResourceBudget, TensorStatsResult, McpJobOutput };
+export type { CheckpointExportRequestV1, CheckpointExportResultV1, ComponentScanResult, ExperimentArtifact, ExperimentResult, ExperimentSpec, ModelManifest, OptimizationRequest, OptimizationResult, ResourceBudget, TensorStatsResult, McpJobOutput };

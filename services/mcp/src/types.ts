@@ -1,11 +1,15 @@
 import {
   RUNTIME_LIMITS_V1,
+  type CheckpointExportRequestV1,
+  type CheckpointExportResultV1,
   type EngineError,
   type EvaluationSpec,
   type ExperimentArtifact,
   type ExperimentResult,
   type ExperimentSpec,
   type ModelManifest,
+  type OptimizationRequest,
+  type OptimizationResult,
   type RemoteOperation,
   type ResourceBudget,
   type SessionDescriptor,
@@ -117,7 +121,17 @@ export interface ComponentScanResult {
 export type McpJobOutput =
   | { kind: "tensor-stats"; stats: TensorStatsResult }
   | { kind: "experiment"; result: ExperimentResult; artifact: ExperimentArtifact }
-  | { kind: "component-scan"; result: ComponentScanResult };
+  | { kind: "component-scan"; result: ComponentScanResult }
+  | { kind: "optimization"; result: OptimizationResult }
+  | { kind: "checkpoint-export"; result: CheckpointExportResultV1 };
+
+/** Private bridge-only transfer for checkpoint export. Never returned by MCP tools. */
+export interface CheckpointExportBridgeContext {
+  requestJson: string;
+  resultJson: string;
+  requestSha256: string;
+  resultSha256: string;
+}
 
 export interface TensorStatsResult {
   tensor: string;
@@ -151,7 +165,8 @@ export interface McpJob {
   createdAt: string;
   updatedAt: string;
   expiresAt: string;
-  request: ExperimentSpec | ScanRequest | { modelId: string; tensorName: string; maxElements: number };
+  request: ExperimentSpec | OptimizationRequest | CheckpointExportRequestV1 | ScanRequest | { modelId: string; tensorName: string; maxElements: number };
+  checkpointExportContext?: CheckpointExportBridgeContext;
   cancelRequested: boolean;
   progress?: { completedSteps: number; totalSteps: number; phase?: string };
   output?: McpJobOutput;

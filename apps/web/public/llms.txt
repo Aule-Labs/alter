@@ -25,24 +25,29 @@ static interface; it is not a hosted model inference service.
   the browser Workbench to inspect validated names, shapes, types, and bounded
   statistics. Statistics describe values; they do not explain what a tensor
   makes the model do.
-- **Did an intervention change this GPT-2 result?** Use the native CLI with a
-  local GPT-2-compatible checkpoint, local tokenizer, and Safetensors weights.
+- **Did an intervention change a supported model result?** Use the native CLI
+  with a local GPT-2-compatible checkpoint, tokenizer, and Safetensors weights.
   Choose a prompt, one-token target, metric, and supported intervention, then
   compare the baseline with the modified result. The evidence applies to the
   selected inputs and operation.
-- **Can I try an intervention in the browser?** The browser runs only the
-  bundled deterministic Dense fixture or a matching
-  `alter-dense-safetensors-v1` graph with WebGPU. It compares a baseline with a
-  hidden-layer activation-scaling pass. This is a small Dense experiment, not a
-  pretrained Transformer run.
+- **Can I compare GPT-2 in the browser?** The Workbench runs a compatible F32
+  GPT-2 checkpoint on CPU for one prompt, then compares next-token scores after
+  scaling the final-token residual at one layer. It uses local `config.json`,
+  `tokenizer.json`, and Safetensors files. This is an exploratory comparison,
+  not a held-out optimization or a claim of improvement. GPT-2 optimization and
+  checkpoint export use the native CLI.
+- **Can I try a Dense graph in the browser?** The browser runs the bundled
+  deterministic Dense fixture or a matching `alter-dense-safetensors-v1` graph
+  with WebGPU. It compares a baseline with a hidden-layer activation-scaling
+  pass. This small path has a 512 MiB cap for Alter-owned GPU buffers.
 - **Can Alter run a hosted API model?** No. Alter sends no inference prompts to
   hosted model APIs. Explicit remote metadata inspection can read configuration,
   index, and Safetensors headers, but it does not fetch tensor payloads or run
   the model.
 
-For a file overview, choose model files in the browser Workbench. For a
-behavior question on GPT-2, replace `<local-gpt2-path>` with a local checkpoint
-directory and run:
+For file inspection or a one-prompt GPT-2 comparison, choose the local model
+files in the browser Workbench. For a native GPT-2 behavior experiment, replace
+`<local-gpt2-path>` with a local checkpoint directory and run:
 
 ```sh
 node packages/cli/bin/alter.js experiment run <local-gpt2-path> \
@@ -52,28 +57,30 @@ node packages/cli/bin/alter.js experiment run <local-gpt2-path> \
 ```
 
 The CLI reference lists the supported metrics, interventions, and required
-files. For a browser example, select **Try bundled dense fixture**; WebGPU must
-be available. Keep the model, inputs, backend, budget, and evaluation the same
-for the baseline and modified pass. An observed effect does not show that one
+files. For the browser GPT-2 path, select `model.safetensors`, `config.json`,
+and `tokenizer.json`; it runs on CPU without WebGPU. For a Dense example, select
+**Try bundled dense fixture**; WebGPU must be available. Keep the model, inputs,
+backend, budget, and evaluation the same for the baseline and modified pass. An observed effect does not show that one
 component uniquely implements a broad capability, that no alternate pathways
 exist, or that an ablation fully removes a behavior.
 
 ## Landing page and product UI
 
 The landing page at `/alter-ai/` explains the local-first workflow and its
-support boundaries. Fig. 01 is a schematic matrix illustrating an intervention;
-it is explicitly illustrative and is not measured model data. The product
+support boundaries. Its product image shows local tensor inspection of the
+bundled Dense fixture; it is not a transformer experiment. The product
 screenshot shows browser tensor inspection of a local Dense test fixture. Its
 sampled statistics are inspection output, and that screenshot fixture is not
 presented as an inference result. Research 001 includes a measured SVG and a
 summary of its experiment limits.
 
 The workbench at `/alter-ai/workbench` lets a user choose local Safetensors
-files, inspect tensor names and metadata, request bounded statistics, and, for
-an exact supported Dense format, run a baseline and activation-scaling pass.
-The empty state also offers a deterministic bundled dense fixture so the UI can
-be evaluated without local model weights or a download. The fixture is synthetic
-test data and does not represent a pretrained model.
+files, inspect tensor names and metadata, request bounded statistics, compare a
+supported GPT-2 checkpoint on CPU for one prompt, and run the Dense v1 WebGPU
+path. The GPT-2 comparison uses a single residual-scale intervention; it does
+not run GPT-2 optimization or export a modified GPT-2 checkpoint. The empty
+state also offers a deterministic bundled Dense fixture. The fixture is
+synthetic test data and does not represent a pretrained model.
 
 ## Browser workbench: support and data flow
 
@@ -82,8 +89,10 @@ files stay on the user's device; they are not uploaded to the static site host.
 Static hosting serves application assets only. Optional MCP is a separate
 configured service boundary that can receive bounded requests and results; it
 does not receive the selected model files from the browser. The app does not
-claim browser transformer inference. Valid Safetensors files outside the
-executable subset can still be inspected when their headers pass validation.
+run hosted inference. A supported GPT-2 checkpoint can run locally in the
+browser on CPU; other Transformer families remain inspection-only. Valid
+Safetensors files outside the executable subset can still be inspected when
+their headers pass validation.
 
 Browser inspection reports validated tensor metadata and bounded sampled
 statistics. Statistics are samples when the tensor is larger than the configured
@@ -96,7 +105,7 @@ from estimated cache, activation, hook, and overhead terms; missing dimensions
 or dtypes stay unknown. A metadata report or estimate does not guarantee that
 execution will fit.
 
-Browser execution supports either the deterministic bundled fixture or a user
+Browser Dense execution supports either the deterministic bundled fixture or a user
 supplied `alter-dense-safetensors-v1` model. The supplied model must include a
 matching `config.json`, an evaluation vector and target, and every declared
 layer's mapped weight and bias tensors. Executable weights and biases must be
@@ -106,11 +115,13 @@ activation, and an unactivated final logits layer. Executable parameter tensors
 are limited to 32 MiB. Other model architectures are inspection-only in the
 browser.
 
-The browser runs a baseline pass and a modified pass with a hidden-layer
+The Dense browser path runs a baseline and a modified pass with a hidden-layer
 activation-scaling intervention. It compares the selected output probability
-and reports result details, backend, timing, and limitations. This verifies a
-small mapped computation on the selected weights; it does not verify broad
-language-model behavior or reveal a complete mechanism.
+and reports result details, backend, timing, and limitations. The GPT-2 browser
+path runs a baseline and modified CPU forward pass for one prompt, then reports
+the top five next-token scores. Both comparisons are conditional on the selected
+weights and input; one prompt does not establish a broad capability improvement
+or reveal a complete mechanism.
 
 Browser resource safeguards include:
 
@@ -118,15 +129,17 @@ Browser resource safeguards include:
 - Up to 16 MiB for one Safetensors header and 32 MiB of headers combined.
 - Up to 64 shards and 100,000 tensors combined.
 - Up to 32 MiB of mapped Dense execution parameters.
-- A 1 GiB estimated CPU memory guard and a 512 MiB budget for Alter-owned GPU
-  buffers. These estimates do not include all browser or driver allocations.
-- Up to 8 evaluation examples, 128 tokens of context, 8 scan candidates, and
-  16 forward passes; one experiment at a time and a 120-second deadline.
+- A 1 GiB estimated CPU memory guard for streamed GPT-2 and a 512 MiB budget
+  for Alter-owned WebGPU buffers. These estimates do not include all browser or
+  driver allocations.
+- Up to 128 prompt tokens and two forwards for one GPT-2 comparison. Dense
+  browser experiments use the shared 8-example, 8-candidate, and 16-pass caps.
+  Operations run one at a time with a 120-second deadline.
 
 These are admission and accounting limits, not a guarantee that a device can
-run every file under the file-size cap. WebGPU availability and driver behavior
-vary. If WebGPU is unavailable, the app reports the limitation. It does not
-silently switch to an unverified inference path.
+run every file under the file-size cap. GPT-2 execution uses CPU and does not
+need a WebGPU adapter. Dense v1 requires WebGPU; when it is unavailable, the app
+reports that limitation.
 
 ## Weight Diff and Conflict Radar
 
@@ -201,11 +214,14 @@ perform cloud inference.
 
 The optional Python engine and Node CLI run against model files already on the
 user's computer. Alter does not download model weights automatically and does
-not execute model-supplied code. The explicitly supported native experiment
-path is local Hugging Face GPT-2-compatible causal language models with a usable
-local tokenizer and Safetensors weights. The exercised pretrained path is CPU;
-CUDA parity and performance have not been tested. No other family is enabled
-for native experiments.
+not execute model-supplied code. GPT-2-compatible causal language models with a
+usable local tokenizer and Safetensors weights have the full tested native
+experiment path. Llama has a narrower CPU-only path for MLP-channel ablation,
+attention/MLP output scaling or ablation, and reversible one-element weight
+masking. Llama support was tested with a tiny random-weight fixture; pretrained
+checkpoint parity and quality improvement are unverified. Mistral, Qwen2, and
+GPT-NeoX/Pythia remain inspection and fixture-parity only. Native inference and
+benchmarks are CPU-only; CUDA and MPS requests fail before model loading.
 
 The CLI can inspect models and tensor metadata, compute deterministic sampled
 tensor statistics, run bounded experiments, verify and compare artifacts, scan
@@ -235,12 +251,11 @@ The deterministic family-adapter suite in
 [the verification record](https://github.com/Aule-Labs/alter/blob/main/docs/execution/native-family-adapter-verification.md)
 compares small synthetic Safetensors fixtures with pinned Transformers reference
 models. At source commit `61950945224896f67896d820d9b76c5707de134a`, exact-head
-CI run `51127354079` passed; the local native suite passed 184/184, including
-24 synthetic family-fixture tests. This establishes loader and canonical-hook
-parity only for the tested configurations; it does not
-establish pretrained checkpoint compatibility, tokenizer behavior, metrics,
-interventions, or general support for Llama, Mistral, Qwen2, or
-GPT-NeoX/Pythia. Those families remain unsupported for native experiments.
+CI run `51127354079` passed; that historical run passed 184/184 native tests,
+including 24 synthetic family-fixture tests. That suite establishes loader
+and canonical-hook parity only. Separate tests exercise a limited Llama CPU
+intervention path on a locally initialized fixture. No pretrained Llama
+checkpoint parity or quality improvement is established.
 
 ## Research 001: name preference
 
@@ -297,12 +312,12 @@ native inference, and remote MCP operations remain separate.
   backend, budget, and implementation correctness.
 - Ablation, parameter count, and file size do not establish speed improvement,
   permanent pruning, quantization, fine-tuning, or removal of a broad capability.
-- GPT-NeoX/Pythia, Llama, Mistral, and Qwen2 native experiment execution,
-  browser transformer interventions, CUDA parity, and physical-GPU WebGPU
-  parity or performance are not supported claims.
-- WebGPU device probes report fields exposed by the current browser and adapter.
-  Fixed matmul and tiny prefill benchmark rates are measured for that session;
-  they are not a general computer score or a forecast for a selected model.
+- GPT-2 browser held-out optimization and optimized checkpoint export are not
+  implemented. Other Transformer families do not have a completed browser
+  execution path.
+- Native CUDA and MPS execution are disabled. The browser Dense v1 WebGPU path
+  has a 512 MiB cap for Alter-owned buffers; total free device GPU memory is
+  unknown. Browser file-size limits are separate.
 
 ## Source documentation
 

@@ -1,6 +1,7 @@
 import { AlterBrowserError } from "./errors.js";
-import type { ParsedSafetensorsFile, TensorFileDescriptor } from "./safetensors.js";
-import type { DenseLayer, DenseNetworkModel } from "./webgpu.js";
+import { type ParsedSafetensorsFile, type TensorFileDescriptor } from "./safetensors.js";
+import { MAX_COMBINED_SAFETENSORS_HEADER_BYTES } from "./resource.js";
+import type { DenseIntervention, DenseLayer, DenseNetworkModel } from "./webgpu.js";
 
 export const DENSE_SAFETENSORS_MODEL_TYPE = "alter-dense-safetensors-v1";
 export const MAX_DENSE_SAFETENSORS_LAYERS = 8;
@@ -41,6 +42,14 @@ export interface LoadedDenseSafetensorsModel {
   model: DenseNetworkModel;
   configuration: DenseSafetensorsConfiguration;
   weightBytes: number;
+  executionFingerprintSha256: string;
+}
+
+export interface OptimizedDenseSafetensorsPackage {
+  weights: Blob;
+  configuration: Blob;
+  weightsFileName: string;
+  configurationFileName: string;
   executionFingerprintSha256: string;
 }
 
@@ -283,4 +292,99 @@ export async function loadDenseSafetensorsModel(
     weightBytes: selection.weightBytes,
     executionFingerprintSha256,
   };
+}
+
+/** Create a separate executable checkpoint by folding one hidden activation scale into the next layer. */
+export async function createOptimizedDenseSafetensorsPackage(
+  loaded: LoadedDenseSafetensorsModel,
+  intervention: DenseIntervention,
+  optimizationId: string,
+): Promise<OptimizedDenseSafetensorsPackage> {
+  if (intervention.kind !== "activation_scale" || !Number.isSafeInteger(intervention.layer)
+    || intervention.layer < 0 || intervention.layer >= loaded.model.layers.length - 1
+    || !Number.isFinite(intervention.scale) || Math.abs(intervention.scale) > 10) {
+    invalid("The optimized Dense checkpoint requires a supported hidden-layer activation scale.");
+  }
+  const nextLayerIndex = intervention.layer + 1;
+  const outputLayers: DenseLayer[] = loaded.model.layers.map((layer, index) => {
+    const weights = Float32Array.from(layer.weights);
+    const bias = Float32Array.from(layer.bias);
+    if (index === nextLayerIndex) {
+      for (let weightIndex = 0; weightIndex < weights.length; weightIndex += 1) {
+        const scaled = Math.fround(weights[weightIndex]! * intervention.scale);
+        if (!Number.isFinite(scaled)) invalid("Activation scaling would create a non-finite optimized weight.");
+        weights[weightIndex] = scaled;
+      }
+    }
+    return { inputSize: layer.inputSize, outputSize: layer.outputSize, weights, bias, ...(layer.activation ? { activation: layer.activation } : {}) };
+  });
+  const modelIdBase = `${loaded.configuration.model_id.slice(0, 118)}-optimized`;
+  const configuration: DenseSafetensorsConfiguration = {
+    ...loaded.configuration,
+    model_id: modelIdBase,
+    display_name: `${loaded.configuration.display_name.slice(0, 112)} (optimized)`,
+    layers: loaded.configuration.layers.map((layer) => ({ ...layer })),
+  };
+  const tensorEntries: Array<{ name: string; shape: number[]; bytes: Uint8Array }> = [];
+  for (const [index, layer] of configuration.layers.entries()) {
+    const data = outputLayers[index]!;
+    tensorEntries.push({ name: layer.weight, shape: [layer.output_size, layer.input_size], bytes: f32Bytes(data.weights) });
+    tensorEntries.push({ name: layer.bias, shape: [layer.output_size], bytes: f32Bytes(data.bias) });
+  }
+  let offset = 0;
+  const header: Record<string, { dtype: "F32"; shape: number[]; data_offsets: [number, number] }> = {};
+  for (const tensor of tensorEntries) {
+    const end = offset + tensor.bytes.byteLength;
+    if (!Number.isSafeInteger(end) || end > MAX_DENSE_SAFETENSORS_WEIGHT_BYTES) invalid("The optimized checkpoint exceeds the Dense v1 32 MiB tensor limit.");
+    header[tensor.name] = { dtype: "F32", shape: tensor.shape, data_offsets: [offset, end] };
+    offset = end;
+  }
+  const headerText = JSON.stringify(header);
+  const configBytes = new TextEncoder().encode(JSON.stringify(configuration));
+  const fingerprintInput = new Uint8Array(configBytes.byteLength + offset);
+  fingerprintInput.set(configBytes);
+  let fingerprintOffset = configBytes.byteLength;
+  for (const tensor of tensorEntries) {
+    fingerprintInput.set(tensor.bytes, fingerprintOffset);
+    fingerprintOffset += tensor.bytes.byteLength;
+  }
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) throw new AlterBrowserError("OPERATION_UNSUPPORTED", "Web Crypto SHA-256 is required to bind the exported Dense checkpoint to its source.");
+  const digest = await subtle.digest("SHA-256", fingerprintInput);
+  const executionFingerprintSha256 = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const headerRecord = JSON.parse(headerText) as Record<string, unknown>;
+  headerRecord.__metadata__ = {
+    alter_source_execution_fingerprint_sha256: loaded.executionFingerprintSha256,
+    alter_optimized_execution_fingerprint_sha256: executionFingerprintSha256,
+    alter_optimization_id: optimizationId,
+    alter_intervention: JSON.stringify(intervention),
+  };
+  const headerTextBytes = new TextEncoder().encode(JSON.stringify(headerRecord));
+  const padding = (8 - (headerTextBytes.byteLength % 8)) % 8;
+  const headerBytes = new TextEncoder().encode(new TextDecoder().decode(headerTextBytes) + " ".repeat(padding));
+  if (headerBytes.byteLength > MAX_COMBINED_SAFETENSORS_HEADER_BYTES) invalid("The optimized Safetensors header exceeds the browser header limit.");
+  const prefix = new Uint8Array(8);
+  new DataView(prefix.buffer).setBigUint64(0, BigInt(headerBytes.byteLength), true);
+  const weights = new Blob([toArrayBuffer(prefix), toArrayBuffer(headerBytes), ...tensorEntries.map((tensor) => toArrayBuffer(tensor.bytes))], { type: "application/octet-stream" });
+  if (weights.size > MAX_DENSE_SAFETENSORS_WEIGHT_BYTES + MAX_COMBINED_SAFETENSORS_HEADER_BYTES + 8) invalid("The optimized checkpoint exceeds the local export byte limit.");
+  return {
+    weights,
+    configuration: new Blob([JSON.stringify(configuration, null, 2)], { type: "application/json" }),
+    weightsFileName: `${configuration.model_id}.safetensors`,
+    configurationFileName: "config.json",
+    executionFingerprintSha256,
+  };
+}
+
+function f32Bytes(values: Float32Array | number[]): Uint8Array {
+  const bytes = new Uint8Array(values.length * 4);
+  const view = new DataView(bytes.buffer);
+  for (let index = 0; index < values.length; index += 1) view.setFloat32(index * 4, values[index]!, true);
+  return bytes;
+}
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(copy).set(bytes);
+  return copy;
 }

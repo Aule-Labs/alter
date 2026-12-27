@@ -90,9 +90,9 @@ class NativeBenchmarkResult:
             "cached": self.cached,
             "reason": self.reason,
             "notes": [
-                "Rates describe this fixed benchmark workload on the requested backend.",
+                "The native benchmark runs on CPU only; CUDA, MPS, and device-wide GPU memory are not queried.",
                 "Tiny reference LM tokens per second measure prefill only; they do not predict another model's generation rate.",
-                "No numeric result is a machine grade or cross-device ranking.",
+                "No numeric result is a machine grade or cross-machine ranking.",
             ],
         }
 
@@ -135,17 +135,16 @@ def _value_dict(item: Any) -> Any:
 
 def device_fingerprint(probe: NativeDeviceProbe, backend: str) -> str:
     """Hash stable probe fields; omit changing free and allocated memory."""
+    if backend != "cpu":
+        raise ValueError("Native benchmark fingerprints are CPU-only.")
     data = probe.as_dict()
     selected = data.get("backends", {}).get(backend, {})
-    if backend == "cuda":
-        stable = {"platform": _value_dict(data.get("platform")), "machine": _value_dict(data.get("machine")), "backend": backend,
-                  "name": _value_dict(selected.get("name")), "computeCapability": _value_dict(selected.get("computeCapability")),
-                  "totalBytes": _value_dict(selected.get("totalBytes"))}
-    elif backend == "mps":
-        stable = {"platform": _value_dict(data.get("platform")), "machine": _value_dict(data.get("machine")), "backend": backend,
-                  "recommendedMaxBytes": _value_dict(selected.get("recommendedMaxBytes"))}
-    else:
-        stable = {"platform": _value_dict(data.get("platform")), "machine": _value_dict(data.get("machine")), "backend": backend}
+    stable = {
+        "platform": _value_dict(data.get("platform")),
+        "machine": _value_dict(data.get("machine")),
+        "backend": backend,
+        "cpuAvailable": _value_dict(selected.get("available")),
+    }
     payload = json.dumps(stable, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
@@ -186,10 +185,9 @@ class _TinyReferenceLM:
 
 
 def _sync(torch: Any, backend: str) -> None:
-    if backend == "cuda":
-        torch.cuda.synchronize()
-    elif backend == "mps":
-        torch.mps.synchronize()
+    del torch
+    if backend != "cpu":
+        raise RuntimeError("Native benchmark execution is CPU-only.")
 
 
 def _result(
@@ -210,6 +208,8 @@ def _run_native_benchmark_workload(
 ) -> NativeBenchmarkResult:
     """Run torch work in the child process so the parent can enforce a deadline."""
     started = time.perf_counter()
+    if backend != "cpu":
+        return _result("unavailable", backend, fingerprint, config, (time.perf_counter() - started) * 1000, "Native benchmark execution is CPU-only; CUDA and MPS are disabled.")
     try:
         torch = importlib.import_module("torch")
     except (ImportError, OSError, RuntimeError):
@@ -326,6 +326,8 @@ def run_native_benchmark(
 ) -> NativeBenchmarkResult:
     """Measure a fixed native workload with a killable wall-clock deadline."""
     started = time.perf_counter()
+    if backend != "cpu":
+        return _result("unavailable", backend, None, config, (time.perf_counter() - started) * 1000, "Native benchmark execution is CPU-only; CUDA and MPS are disabled.")
     invalid = config.validate()
     if invalid:
         return _result("unavailable", backend, None, config, (time.perf_counter() - started) * 1000, invalid)

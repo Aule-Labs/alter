@@ -51,6 +51,7 @@ export interface ModelManifest {
   totalFileBytes: number;
   supportedOperations: string[];
   fingerprint?: string;
+  checkpointContent?: OptimizationCheckpointContent;
   tensors: TensorDescriptor[];
   limitations: string[];
   architectureDetails?: ArchitectureDetails;
@@ -70,12 +71,23 @@ export interface ResourceBudget {
   maxConcurrentExperiments: number;
 }
 
-export type InterventionKind =
-  | "mlp-channel-ablation"
-  | "attention-head-ablation"
-  | "layer-contribution-ablation"
-  | "activation-scaling"
-  | "weight-masking";
+export const INTERVENTION_KINDS = [
+  "mlp-channel-ablation",
+  "attention-head-ablation",
+  "layer-contribution-ablation",
+  "activation-scaling",
+  "weight-masking",
+] as const;
+
+export type InterventionKind = (typeof INTERVENTION_KINDS)[number];
+export const OPTIMIZATION_INTERVENTION_KINDS = [
+  "mlp-channel-ablation",
+  "attention-head-ablation",
+  "layer-contribution-ablation",
+  "activation-scaling",
+] as const;
+
+export type OptimizationInterventionKind = (typeof OPTIMIZATION_INTERVENTION_KINDS)[number];
 
 export interface InterventionSpec {
   kind: InterventionKind;
@@ -93,6 +105,8 @@ export interface InterventionSpec {
   maskValue?: number;
 }
 
+export type OptimizationInterventionSpec = Extract<InterventionSpec, { kind: OptimizationInterventionKind }>;
+
 export type EvaluationExample =
   | { inputText: string; targetTokenId: number; targetText?: never }
   | { inputText: string; targetText: string; targetTokenId?: never };
@@ -102,6 +116,8 @@ export type EvaluationMetric =
   | "logit-difference"
   | "cross-entropy"
   | "perplexity";
+
+export type OptimizationMetric = Exclude<EvaluationMetric, "perplexity">;
 
 export interface EvaluationSpec {
   examples: EvaluationExample[];
@@ -120,6 +136,285 @@ export interface ExperimentSpec {
   evaluation: EvaluationSpec;
   interventions: InterventionSpec[];
   resourceBudget: ResourceBudget;
+}
+
+export type OptimizationDirection = "maximize" | "minimize";
+
+export interface OptimizationDatasetDescriptor {
+  datasetId: string;
+  revision: string;
+  split: string;
+  source: string;
+  examplesSha256: string;
+}
+
+export type OptimizationEvaluationSpec = Omit<EvaluationSpec, "metric"> & { metric: OptimizationMetric };
+
+export interface OptimizationEvaluationSet {
+  evaluation: OptimizationEvaluationSpec;
+  dataset: OptimizationDatasetDescriptor;
+}
+
+export interface OptimizationRegressionSetSpec {
+  name: string;
+  evaluation: OptimizationEvaluationSet;
+  direction: OptimizationDirection;
+  maxWorsening: number;
+}
+
+export interface OptimizationSearchSpace {
+  interventionKinds: OptimizationInterventionKind[];
+  layers?: number[];
+  maxCandidates: number;
+  activationScales?: number[];
+}
+
+/** Development and held-out data are separate inputs; model selection uses development only. */
+export interface OptimizationRequest {
+  schemaVersion: SchemaVersion;
+  optimizationId: string;
+  modelId: string;
+  objective: {
+    metric: OptimizationMetric;
+    direction: OptimizationDirection;
+    minimumHeldOutImprovement: number;
+  };
+  development: OptimizationEvaluationSet;
+  developmentRegressionSets: OptimizationRegressionSetSpec[];
+  heldOut: OptimizationEvaluationSet;
+  heldOutRegressionSets: OptimizationRegressionSetSpec[];
+  searchSpace: OptimizationSearchSpace;
+  maxIterations: number;
+  statisticalTest: {
+    alpha: number;
+    seed: number;
+    resamples: number;
+  };
+  resourceBudget: ResourceBudget;
+}
+
+export interface OptimizationEvaluationSummary {
+  metric: OptimizationMetric;
+  value: number;
+  exampleCount: number;
+}
+
+export interface OptimizationDevelopmentEvaluation {
+  baseline: OptimizationEvaluationSummary;
+  modified: OptimizationEvaluationSummary;
+  orientedImprovement: number;
+  exampleCount: number;
+}
+
+export interface OptimizationRegressionCheck {
+  name: string;
+  baseline: OptimizationEvaluationSummary;
+  modified: OptimizationEvaluationSummary;
+  orientedWorsening: number;
+  maxWorsening: number;
+  passed: boolean;
+}
+
+export interface OptimizationIteration {
+  iteration: number;
+  candidateId: string;
+  candidate: OptimizationInterventionSpec;
+  development: OptimizationDevelopmentEvaluation;
+  developmentRegressionChecks: OptimizationRegressionCheck[];
+  decision: "accepted" | "rejected";
+  rejectionReason: { code: string; message: string } | null;
+  selected: true;
+}
+
+export interface OptimizationDevelopmentRanking {
+  iteration: number;
+  candidateId: string;
+  candidate: OptimizationInterventionSpec;
+  development: OptimizationDevelopmentEvaluation;
+  developmentRegressionChecks: OptimizationRegressionCheck[];
+  rank: number;
+  selected: boolean;
+  decisionReasonCode: string;
+}
+
+export interface OptimizationCandidateRejection {
+  iteration: number;
+  candidateId: string;
+  candidate: OptimizationInterventionSpec;
+  reason: { code: "INTERNAL_ERROR" | "OPERATION_UNSUPPORTED"; message: string };
+}
+
+export interface OptimizationHeldOutEvaluation {
+  baseline: OptimizationEvaluationSummary;
+  modified: OptimizationEvaluationSummary;
+  pairedImprovements: number[];
+  orientedImprovement: number;
+  minimumHeldOutImprovement: number;
+  objectivePassed: boolean;
+  statistics: {
+    method: string;
+    alpha: number;
+    seed: number;
+    resamples: number;
+    sampleCount: number;
+    pValue: number | null;
+    oneSidedLowerConfidenceBound: number | null;
+  };
+}
+
+export interface OptimizationHeldOutRegressionSet {
+  name: string;
+  baseline: OptimizationEvaluationSummary;
+  modified: OptimizationEvaluationSummary;
+  orientedWorsening: number;
+  maxWorsening: number;
+  passed: boolean;
+}
+
+export interface OptimizationDatasetProvenance {
+  development: OptimizationDatasetDescriptor;
+  developmentRegressionSets: Array<{ name: string; dataset: OptimizationDatasetDescriptor }>;
+  heldOut: OptimizationDatasetDescriptor;
+  heldOutRegressionSets: Array<{ name: string; dataset: OptimizationDatasetDescriptor }>;
+}
+
+export interface OptimizationStatisticalSupport {
+  status: "supported" | "not-supported" | "unverified";
+  method: string;
+  alpha: number;
+  seed: number;
+  resamples: number;
+  sampleCount: number;
+  pValue: number | null;
+  oneSidedLowerConfidenceBound: number | null;
+  assumptions: string[];
+}
+
+export interface OptimizationCheckpointContent {
+  algorithm: "sha256";
+  files: Array<{ file: string; sizeBytes: number; sha256: string }>;
+  sha256: string;
+}
+
+export interface OptimizationResult {
+  schemaVersion: SchemaVersion;
+  operation: "autonomous-optimization";
+  optimizationId: string;
+  modelId: string;
+  sourceCheckpoint: OptimizationCheckpointContent;
+  backend: "pytorch-cpu";
+  status: "accepted" | "rejected" | "no-candidate";
+  objective: {
+    metric: OptimizationMetric;
+    direction: OptimizationDirection;
+    minimumHeldOutImprovement: number;
+  };
+  iterations: OptimizationIteration[];
+  developmentRankings: OptimizationDevelopmentRanking[];
+  candidateRejections: OptimizationCandidateRejection[];
+  proposedInterventions: OptimizationInterventionSpec[];
+  acceptedInterventions: OptimizationInterventionSpec[];
+  datasetProvenance: OptimizationDatasetProvenance;
+  heldOut: OptimizationHeldOutEvaluation | null;
+  heldOutRegressionSets: OptimizationHeldOutRegressionSet[];
+  statisticalSupport: OptimizationStatisticalSupport;
+  checkpointMutation: {
+    occurred: false;
+    originalPreserved: true;
+    artifactKind: "runtime-intervention-config";
+  };
+  resourceUsage: {
+    forwardPasses: number;
+    modelLoads: number;
+    elapsedMs: number;
+  };
+  warnings: string[];
+  limitations: string[];
+}
+
+/** A bounded native checkpoint export request. Only a basename crosses the public contract. */
+export interface CheckpointExportRequestV1 {
+  schemaVersion: SchemaVersion;
+  exportId: string;
+  modelId: string;
+  optimizationId: string;
+  expectedSourceCheckpointSha256: string;
+  destinationName: string;
+}
+
+export interface CheckpointHistoryObjectiveV1 {
+  metric: OptimizationMetric;
+  direction: OptimizationDirection;
+  baseline: OptimizationEvaluationSummary;
+  modified: OptimizationEvaluationSummary;
+  orientedImprovement: number;
+  minimumImprovement: number;
+  passed: boolean;
+}
+
+export interface CheckpointHistoryRegressionV1 {
+  name: string;
+  metric: OptimizationMetric;
+  direction: OptimizationDirection;
+  baseline: OptimizationEvaluationSummary;
+  modified: OptimizationEvaluationSummary;
+  orientedWorsening: number;
+  maxWorsening: number;
+  passed: boolean;
+}
+
+export interface CheckpointModificationRecordV1 {
+  modificationId: string;
+  sequence: number;
+  parentCheckpointSha256: string;
+  resultCheckpointSha256: string;
+  method: {
+    kind: "gpt2-exact-weight-transform";
+    configuration: OptimizationInterventionSpec;
+  };
+  evaluation: {
+    scope: "development" | "held-out";
+    objective: CheckpointHistoryObjectiveV1;
+    regressionSets: CheckpointHistoryRegressionV1[];
+  };
+  decision: {
+    status: "accepted" | "rejected";
+    reason: string;
+  };
+  reproducibility: {
+    optimizationId: string;
+    /** SHA-256 of the exact OptimizationRequest JSON input bytes. */
+    requestSha256: string;
+    /** SHA-256 of the exact OptimizationResult JSON input bytes. */
+    resultSha256: string;
+  };
+  reversal: {
+    strategy: "replay-from-source";
+    sourceCheckpointSha256: string;
+  };
+}
+
+export interface CheckpointHistoryV1 {
+  schemaVersion: SchemaVersion;
+  historyId: string;
+  modelId: string;
+  sourceCheckpoint: OptimizationCheckpointContent;
+  currentCheckpoint: OptimizationCheckpointContent;
+  modifications: CheckpointModificationRecordV1[];
+}
+
+/** Successful export receipt; failed or unverified exports do not use this shape. */
+export interface CheckpointExportResultV1 {
+  schemaVersion: SchemaVersion;
+  exportId: string;
+  modelId: string;
+  optimizationId: string;
+  sourceCheckpointSha256: string;
+  outputCheckpoint: OptimizationCheckpointContent;
+  executionVerified: true;
+  maxAbsLogitDifference: number;
+  absoluteTolerance: number;
+  history: CheckpointHistoryV1;
 }
 
 export type ExperimentStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "expired";
@@ -312,6 +607,83 @@ export interface BackendCapabilities {
   limitations: string[];
 }
 
+/** Common framework/model capabilities used by FrameworkSupportMatrix entries. */
+export const FRAMEWORK_CAPABILITY_IDS = [
+  "checkpoint-import",
+  "checkpoint-validation",
+  "component-inspection",
+  "baseline-evaluation",
+  "weight-editing",
+  "activation-steering",
+  "pruning",
+  "selective-finetuning",
+  "quantization",
+  "autonomous-optimization",
+  "regression-evaluation",
+  "comparison",
+  "export",
+  "restore",
+  "browser-execution",
+  "cli-execution",
+  "mcp-execution",
+  "sdk-access",
+] as const;
+
+/** Extensible so a matrix can record capabilities before the common list grows. */
+export type FrameworkCapabilityId = (typeof FRAMEWORK_CAPABILITY_IDS)[number] | (string & {});
+export type FrameworkSupportStatus = "supported" | "partial" | "unsupported" | "unverified";
+export type FrameworkEvidenceKind = "automated-test" | "manual-verification" | "experiment" | "build";
+export type FrameworkEvidenceOutcome = "passed" | "failed" | "not-run";
+export type ResourceLimitEnforcement = "enforced" | "estimated" | "unknown";
+export type GpuMemoryScope = "not-used" | "application-accounted" | "device-wide" | "unknown";
+
+/** Evidence uses opaque, path-free IDs; it never contains checkpoints or weights. */
+export interface FrameworkVerificationEvidence {
+  kind: FrameworkEvidenceKind;
+  referenceId: string;
+  outcome: FrameworkEvidenceOutcome;
+  checkedAt: string;
+}
+
+export interface FrameworkCapabilitySupport {
+  status: FrameworkSupportStatus;
+  evidence: FrameworkVerificationEvidence[];
+  limitations: string[];
+}
+
+/** Resource values are omitted when unknown; GPU scope distinguishes app accounting from device-wide memory. */
+export type FrameworkSupportResourceLimits = Partial<ResourceBudget> & {
+  enforcement: ResourceLimitEnforcement;
+  gpuMemoryScope: GpuMemoryScope;
+};
+
+/** One executable or inspection capability slice for a framework/model/backend combination. */
+export interface FrameworkSupportEntry {
+  frameworkId: string;
+  frameworkVersion: string;
+  runtimeId: string | null;
+  runtimeVersion: string | null;
+  familyId: string;
+  architecture: string | null;
+  modelVersion: string | null;
+  checkpointFormat: string;
+  checkpointFormatVersion: string | null;
+  weightDTypes: string[];
+  backend: BackendId;
+  /** Capability IDs are object keys, so duplicates cannot appear in JSON. */
+  capabilities: Partial<Record<FrameworkCapabilityId, FrameworkCapabilitySupport>>;
+  resourceLimits: FrameworkSupportResourceLimits;
+  limitations: string[];
+}
+
+/** Additive v1 contract for explicit support claims across frameworks and model families. */
+export interface FrameworkSupportMatrix {
+  schemaVersion: SchemaVersion;
+  matrixId: string;
+  updatedAt: string;
+  entries: FrameworkSupportEntry[];
+}
+
 /** A process-local engine session. Paths and credentials are intentionally excluded. */
 export interface ModelSession {
   schemaVersion: SchemaVersion;
@@ -350,7 +722,7 @@ export interface EngineError {
   details?: Record<string, string | number | boolean | null>;
 }
 
-export type RemoteOperation = "run_experiment" | "scan_components" | "get_tensor_stats";
+export type RemoteOperation = "run_experiment" | "scan_components" | "get_tensor_stats" | "optimize_model" | "export_checkpoint";
 export type RemoteJobStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "expired";
 
 export interface RemoteJob {
@@ -362,9 +734,9 @@ export interface RemoteJob {
   createdAt: string;
   updatedAt: string;
   expiresAt: string;
-  request: ExperimentSpec | ComponentScanRequest | TensorStatsRequest;
+  request: ExperimentSpec | OptimizationRequest | CheckpointExportRequestV1 | ComponentScanRequest | TensorStatsRequest;
   progress?: ExperimentProgress;
-  result?: ExperimentResult;
+  result?: ExperimentResult | OptimizationResult | CheckpointExportResultV1;
   error?: EngineError;
 }
 

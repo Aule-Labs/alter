@@ -194,6 +194,8 @@ describe("browser worker protocol validation", () => {
     expect(validateBrowserWorkerRequest({ id: "legacy", type: "INSPECT_MODEL", files: [new Blob(["weights"])], configurationFile: new Blob(["{}"]), additionalFileBytes: 0 })).toBe(false);
     expect(validateBrowserWorkerRequest({ id: "a", type: "GET_TENSOR_STATS", tensorName: "weight", maxElements: 32_768 })).toBe(true);
     expect(validateBrowserWorkerRequest({ id: "b", type: "GET_TENSOR_STATS", tensorName: "weight", maxElements: 1_000_000 })).toBe(false);
+    expect(validateBrowserWorkerRequest({ id: "opt", type: "RUN_DENSE_OPTIMIZATION", request: { schemaVersion: "1.0", optimizationId: "opt" } })).toBe(true);
+    expect(validateBrowserWorkerRequest({ id: "opt-bad", type: "RUN_DENSE_OPTIMIZATION", request: null })).toBe(false);
   });
 
   it("returns source-tagged WebGPU limits and a clear benchmark failure when device creation is unavailable", async () => {
@@ -420,6 +422,31 @@ describe("browser worker protocol validation", () => {
     expect(responses).toContainEqual({ id: "queued-dense", type: "CANCELLED" });
     expect(responses.some((item) => item.id === "queued-dense" && item.type === "RESULT")).toBe(false);
     expect(runDenseExperiment).toHaveBeenCalledOnce();
+  });
+
+  it("routes an optimization request through the selected uploaded Dense model and returns real worker result shape", async () => {
+    const files = makeDenseSafetensorsFiles("uploaded-optimizer-model");
+    const runDenseExperiment = vi.fn(async (model: DenseNetworkModel, _input: readonly number[], _targetIndex: number, intervention: DenseIntervention) => makeResult(model.modelId, intervention));
+    const { dispatch, responses } = createWorkerHarness({ createEngine: vi.fn(async () => makeEngine(runDenseExperiment)) });
+    await dispatch({ id: "opt-model", type: "INSPECT_MODEL", files: [files.weights], configurationFile: files.configurationFile });
+
+    await dispatch({
+      id: "dense-opt",
+      type: "RUN_DENSE_OPTIMIZATION",
+      request: {
+        schemaVersion: "1.0",
+        optimizationId: "dense-opt",
+        objective: { metric: "target-probability", direction: "maximize", minimumHeldOutImprovement: 0.01, alpha: 0.05, bootstrapResamples: 128 },
+        development: { datasetId: "fixture", revision: "1", split: "dev", examples: [{ input: [1, 0], targetIndex: 0 }] },
+        heldOut: { datasetId: "fixture", revision: "1", split: "held-out", examples: [1, 2, 3, 4, 5].map((value) => ({ input: [0, value], targetIndex: 0 })) },
+        heldOutRegressionSets: [{ name: "regression", datasetId: "fixture", revision: "1", split: "held-out-regression", maxWorsening: 0.05, examples: [{ input: [1, 1], targetIndex: 1 }] }],
+      },
+    });
+
+    const response = responses.find((item) => item.id === "dense-opt" && item.type === "DENSE_OPTIMIZATION_RESULT");
+    expect(response).toMatchObject({ type: "DENSE_OPTIMIZATION_RESULT", result: { modelId: "uploaded-optimizer-model", status: "no-candidate", checkpointMutation: { occurred: false, originalPreserved: true } } });
+    expect(runDenseExperiment).toHaveBeenCalledTimes(2);
+    expect(runDenseExperiment.mock.calls.map((call) => call[1])).toEqual([[1, 0], [1, 0]]);
   });
 
   it("suppresses tensor statistics that finish after model unload", async () => {

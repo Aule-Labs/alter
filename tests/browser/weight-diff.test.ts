@@ -252,7 +252,7 @@ describe("browser Weight Diff and Conflict Radar", () => {
       expect(html).toContain("Noise floor τ");
       expect(html).toContain("Remote byte cap (MiB)");
       expect(html).toContain("Try bundled synthetic fixture");
-      expect(html).toContain("Browser comparisons do not compute attention head slices");
+      expect(html).toContain("Browser comparisons accept up to 3 GB of combined files and do not compute attention-head slices");
     } finally {
       if (previousStorage) Object.defineProperty(globalThis, "localStorage", previousStorage);
       else Reflect.deleteProperty(globalThis, "localStorage");

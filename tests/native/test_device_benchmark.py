@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import time
 
+import pytest
 from alter_engine import benchmark
 from alter_engine.benchmark import (
     BenchmarkCache,
@@ -57,11 +58,26 @@ def test_native_benchmark_measures_fixed_workload_and_caches_by_probe() -> None:
     assert third.cached is False
 
 
-def test_native_benchmark_does_not_fall_back_from_unavailable_backend() -> None:
-    result = run_native_benchmark(_cpu_probe(cuda=False), backend="cuda", config=BenchmarkConfig(max_duration_ms=100))
+@pytest.mark.parametrize("backend", ["cuda", "mps"])
+def test_native_benchmark_rejects_gpu_backends_before_reading_device_probe(backend: str) -> None:
+    class UnreadableProbe:
+        def as_dict(self) -> dict[str, object]:
+            raise AssertionError("GPU benchmark rejection must happen before reading a device probe.")
+
+    result = run_native_benchmark(UnreadableProbe(), backend=backend, config=BenchmarkConfig(max_duration_ms=100))  # type: ignore[arg-type]
     assert result.status == "unavailable"
     assert result.matmul_gflops is None
-    assert "not reported available" in (result.reason or "")
+    assert "CPU-only" in (result.reason or "")
+
+
+@pytest.mark.parametrize("backend", ["cuda", "mps"])
+def test_benchmark_worker_rejects_gpu_backends_before_importing_torch(backend: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(benchmark.importlib, "import_module", lambda _name: pytest.fail("GPU benchmark must not initialize PyTorch."))
+
+    result = benchmark._run_native_benchmark_workload(backend, BenchmarkConfig(), "fixture")
+
+    assert result.status == "unavailable"
+    assert "CPU-only" in (result.reason or "")
 
 
 def test_bounded_worker_kills_deliberately_blocking_operation() -> None:

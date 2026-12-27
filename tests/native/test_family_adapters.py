@@ -71,7 +71,8 @@ def test_adapter_registry_separates_fixture_parity_from_pretrained_and_intervent
     assert all(row["evidenceLevel"] == "deterministic-transformers-fixture" for row in rows.values())
     assert all(row["pretrainedCheckpointParityVerified"] is False for row in rows.values())
     assert rows["gpt2"]["interventionsVerified"] is True
-    assert all(rows[family]["interventionsVerified"] is False for family in rows if family != "gpt2")
+    assert rows["llama"]["interventionsVerified"] is True
+    assert all(rows[family]["interventionsVerified"] is False for family in rows if family not in {"gpt2", "llama"})
 
 
 def _hook_sample(name: str, value: object) -> list[float]:
@@ -218,6 +219,30 @@ def test_family_loader_enforces_local_model_size_limit(tmp_path: Path) -> None:
     with pytest.raises(EngineError) as over_limit:
         GPT2_ADAPTER.load_local(model_path, max_model_bytes=1)
     assert over_limit.value.code == "MODEL_TOO_LARGE"
+
+
+@pytest.mark.parametrize("device_name", ["cuda", "cuda:0", "mps", "mlx"])
+def test_family_loader_rejects_accelerators_before_model_path_or_runtime_probe(device_name: str) -> None:
+    with pytest.raises(EngineError) as error:
+        GPT2_ADAPTER.load_local("not-loaded", device=device_name)
+
+    assert error.value.code == "BACKEND_UNAVAILABLE"
+    assert "CPU-only" in error.value.message
+
+
+@pytest.mark.parametrize("device_name", ["cuda", "mps"])
+def test_adapter_memory_preflight_rejects_gpu_without_measuring_any_memory(
+    device_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import alter_engine.family_adapters as adapters
+
+    monkeypatch.setattr(adapters, "_available_host_bytes", lambda: pytest.fail("GPU request must be rejected before memory probes."))
+    with pytest.raises(EngineError) as error:
+        adapters._check_adapter_memory(1, device_name, object())
+
+    assert error.value.code == "BACKEND_UNAVAILABLE"
+    assert "CPU-only" in error.value.message
 
 
 def test_family_loader_rejects_oversized_config_before_transformers_allocates(

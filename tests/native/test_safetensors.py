@@ -63,7 +63,48 @@ def test_inspect_reports_real_safetensors_metadata_and_contract_fields(tmp_path:
     assert manifest["totalFileBytes"] >= (model / "model.safetensors").stat().st_size
     assert manifest["fingerprint"].startswith("manifest-sha256:")
     assert "component-importance-scan" in manifest["supportedOperations"]
-    assert any("not a full weight-file content hash" in item for item in manifest["limitations"])
+    assert "autonomous-optimization" in manifest["supportedOperations"]
+    assert "checkpoint-export" in manifest["supportedOperations"]
+    assert any("checkpointContent separately records streamed hashes" in item for item in manifest["limitations"])
+
+
+def test_inspect_uses_gpt2_default_mlp_width_when_n_inner_is_null(tmp_path: Path) -> None:
+    model = create_gpt2_model(tmp_path / "gpt2-default-inner")
+    config_path = model / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["n_inner"] = None
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    manifest = inspect_model(model)
+
+    assert manifest["architectureDetails"]["mlpSize"] == 4 * manifest["architectureDetails"]["hiddenSize"]
+    assert len(manifest["checkpointContent"]["sha256"]) == 64
+
+
+def test_manifest_advertises_autonomous_optimization_only_for_verified_gpt2(tmp_path: Path) -> None:
+    gpt2 = inspect_model(create_gpt2_model(tmp_path / "gpt2"))
+    llama_path = tmp_path / "llama"
+    llama_path.mkdir()
+    (llama_path / "config.json").write_text(json.dumps({
+        "model_type": "llama",
+        "num_hidden_layers": 1,
+        "num_attention_heads": 2,
+        "num_key_value_heads": 2,
+        "hidden_size": 4,
+        "intermediate_size": 8,
+        "vocab_size": 16,
+        "max_position_embeddings": 32,
+    }), encoding="utf-8")
+    write_safetensors(llama_path / "model.safetensors", [
+        ("model.layers.0.mlp.gate_proj.weight", "F32", [4, 8], f32(*range(32))),
+    ])
+    llama = inspect_model(llama_path)
+
+    assert "autonomous-optimization" in gpt2["supportedOperations"]
+    assert "checkpoint-export" in gpt2["supportedOperations"]
+    assert "autonomous-optimization" not in llama["supportedOperations"]
+    assert "checkpoint-export" not in llama["supportedOperations"]
+    assert "next-token-evaluation" in llama["supportedOperations"]
 
 
 def test_inspect_preserves_safe_hugging_face_repo_id(tmp_path: Path) -> None:

@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "1.0",
+  "operation": "autonomous-optimization",
+  "optimizationId": "contract-optimizer-request",
+  "modelId": "fixture-model",
+  "sourceCheckpoint": { "algorithm": "sha256", "files": [{ "file": "model.safetensors", "sizeBytes": 8, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }], "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+  "backend": "pytorch-cpu",
+  "status": "no-candidate",
+  "objective": {
+    "metric": "target-token-probability",
+    "direction": "maximize",
+    "minimumHeldOutImprovement": 0.01
+  },
+  "iterations": [],
+  "developmentRankings": [],
+  "candidateRejections": [],
+  "proposedInterventions": [],
+  "acceptedInterventions": [],
+  "datasetProvenance": {
+    "development": {
+      "datasetId": "fixture-arithmetic",
+      "revision": "v1",
+      "split": "development",
+      "source": "user-supplied",
+      "examplesSha256": "6b1850f7b32c745c55cdaf5e25cd6bcee2f86d608e10829d127badf0920fe28c"
+    },
+    "developmentRegressionSets": [
+      {
+        "name": "letter-fluency-development",
+        "dataset": {
+          "datasetId": "fixture-letter-fluency",
+          "revision": "v1",
+          "split": "development-regression",
+          "source": "user-supplied",
+          "examplesSha256": "25e311ca5e5c39c631f1cf1bd784bed6451a8649d5b79c6eaf796ccee531b930"
+        }
+      }
+    ],
+    "heldOut": {
+      "datasetId": "fixture-arithmetic",
+      "revision": "v1",
+      "split": "held-out",
+      "source": "user-supplied",
+      "examplesSha256": "992ddf98fe78cfc61387b0508306c809829fe8861b65c1ffd3aa9f09c18aedda"
+    },
+    "heldOutRegressionSets": [
+      {
+        "name": "factuality-held-out",
+        "dataset": {
+          "datasetId": "fixture-factuality",
+          "revision": "v1",
+          "split": "held-out-regression",
+          "source": "user-supplied",
+          "examplesSha256": "b4c590427703f144577397fbe8c48fe806802214374aa1b3937d932c5fb793b4"
+        }
+      }
+    ]
+  },
+  "heldOut": null,
+  "heldOutRegressionSets": [],
+  "statisticalSupport": {
+    "status": "unverified",
+    "method": "paired-bootstrap-one-sided",
+    "alpha": 0.05,
+    "seed": 17,
+    "resamples": 1000,
+    "sampleCount": 0,
+    "pValue": null,
+    "oneSidedLowerConfidenceBound": null,
+    "assumptions": [
+      "Synthetic contract evidence only."
+    ]
+  },
+  "checkpointMutation": {
+    "occurred": false,
+    "originalPreserved": true,
+    "artifactKind": "runtime-intervention-config"
+  },
+  "resourceUsage": {
+    "forwardPasses": 8,
+    "modelLoads": 1,
+    "elapsedMs": 123.5
+  },
+  "warnings": [],
+  "limitations": [
+    "Synthetic contract fixture only; not a model result."
+  ]
+}

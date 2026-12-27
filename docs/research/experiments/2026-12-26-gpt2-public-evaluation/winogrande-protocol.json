@@ -1,0 +1,133 @@
+{
+  "model": {
+    "repo": "openai-community/gpt2",
+    "revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+    "weightsFile": "model.safetensors",
+    "weightsSha256": "248dfc3911869ec493c76e65bf2fcf7f615828b0254c12b473182f0f81d3a707"
+  },
+  "datasets": {
+    "winogrande": {
+      "version": "1.1",
+      "archiveSha256": "3619ab104d8be2977b25c90ff420cb42d491707dcc75362a1e5d22bc082b7318",
+      "license": "CC-BY",
+      "train_xlSelectedIds": [
+        "3AC6MFV69MWTOFEU5U7ZMWYPGA4ZHL-1",
+        "3QREJ3J433VLRRZRCG7NZBFAZ5SLKF-1",
+        "324N5FAHSX9ONWBLQK9TMKDCVLIKVQ-2",
+        "3H781YYV6TG6O4FMP3YBN7CME4ZETF-2",
+        "3JMQI2OLFZ331LW2WC1F8QO9KV8DNH-1",
+        "3IVKZBIBJ07HTET9Q41RY5DD42RSH0-1"
+      ],
+      "devSelectedIds": [
+        "307L9TDWJ06KDITCNL73NFQ5MKWN3M-2",
+        "362E9TQF2J4TTTU9LK1V11JX4UFGIN-1",
+        "3VZYA8PITOW5CCP2G0HYZ244ZHM050-2",
+        "3PKVGQTFIJY68JIS5DHAMTRSW9HYRA-1",
+        "3A3KKYU7P3FWS9BT16R5NZOUMH7WM4-1",
+        "32204AGAABAE39KIV47A9RUAGS3GHC-2",
+        "3ULIZ0H1VA35J1AKCJLYD7NE9T351S-2",
+        "31D0ZWOD0CDHC70QVUKFZB8ZMD8A0H-2",
+        "3IKMEYR0LY9UKUCQM81ICD49MRFK2N-2",
+        "3QX22DUVOOFJDKBOBWM91X5GFB4VMY-2",
+        "3FSEU3P2NTEXBI66RIPGEXYWVBGRRX-1",
+        "3511RHPADVC7EVCM20GK0N1OUZVLRL-2",
+        "38O9DZ0A641NLFR1K47H2UZRLMI263-1",
+        "3511RHPADVC7EVCM20GK0N1OUZVRLR-1",
+        "3CVBMEMMXBEVAG9H213G3EHHHJ57H9-2",
+        "391FPZIE4CKX8RLDF9WRD6V1PWQHUD-1",
+        "3R0WOCG21M7GWBGBTDD1MLG3X8PDU0-1",
+        "3UUIU9GZC7JLMAL0Y0H8BBUIREOT5Y-2",
+        "3TLFH2L6YB2TND2DGHFAD4R66LGT2D-1",
+        "38VTL6WC4AB297LNO8S7RUYOBSPY5J-1",
+        "3YO4AH2FPDIU5Y800S51XDZV0X4Q07-2",
+        "3XEDXEGFX52NOK9C7LX4TPBVRTMK0Y-2",
+        "3WYZV0QBFJBFYICMKMXIB2R7JPZBXN-1",
+        "3H6W48L9F63H717DDKVXW16XKSSWPY-2",
+        "3RWB1RTQDL16H0BVFHFRIL3B2N28PC-1",
+        "3EPG8DX9LM4NUISTHJ8O61TL26I5PA-1",
+        "3AFT28WXLHGHL6B793E36ASZVEBIOD-2",
+        "39RRBHZ0AWFY6G9EAJO31XPYOPFZVB-1",
+        "3ZXV7Q5FJD2W2QCEIQZR8DLRSM2FCK-2",
+        "3EN4YVUOUCQLG1AY8EAZ9QAKW4SJXP-1"
+      ]
+    },
+    "arcChallenge": {
+      "repo": "allenai/ai2_arc",
+      "revision": "210d026faf9955653af8916fad021475a3f00453",
+      "license": "CC-BY-SA-4.0",
+      "trainParquetSha256": "e488c1587ffdcfc8443f916c53488a95cd471c5790e0746c6bfe4cecf20962cb",
+      "validationParquetSha256": "395a5c88d1580d69855fbaee9450270578df1ad5af6259771cd0a42c20e99f05",
+      "trainSelectedIds": [
+        "MCAS_2006_9_38-v1",
+        "Mercury_7142853",
+        "Mercury_SC_408742",
+        "Mercury_SC_408743",
+        "Mercury_7013213",
+        "Mercury_7165953"
+      ],
+      "validationSelectedIds": [
+        "Mercury_7234483",
+        "Mercury_7164850",
+        "MCAS_2009_8_5",
+        "Mercury_7207410",
+        "Mercury_7015435",
+        "Mercury_7037573",
+        "Mercury_7205135",
+        "Mercury_SC_412337",
+        "Mercury_SC_407314",
+        "MCAS_2012_8_23636"
+      ]
+    }
+  },
+  "selection": {
+    "algorithm": "sort by SHA-256 of seed, dataset partition, and public row ID; take the first n",
+    "seed": "alter-public-gpt2-evaluation-v1"
+  },
+  "promptTemplate": "WinoGrande: Sentence: {sentence}\\nA: {option1}\\nB: {option2}\\nAnswer: ; ARC: Question: {question}\\n{labeled choices}\\nAnswer:",
+  "metric": "Mean next-token probability assigned to the correct answer marker; this is not multiple-choice accuracy.",
+  "answerMarkerTokenIds": {
+    "A": [
+      317
+    ],
+    "B": [
+      347
+    ],
+    "C": [
+      327
+    ],
+    "D": [
+      360
+    ]
+  },
+  "predeclaredGate": {
+    "objectiveAbsoluteProbabilityLift": 0.01,
+    "arcRegressionMaximumWorsening": 0.02,
+    "alpha": 0.05,
+    "seed": 17,
+    "resamples": 4096,
+    "candidateKinds": [
+      "mlp-channel-ablation",
+      "attention-head-ablation",
+      "layer-contribution-ablation",
+      "activation-scaling"
+    ],
+    "candidateActivationScale": 1.5,
+    "candidateLayers": [
+      0,
+      11
+    ]
+  },
+  "resources": {
+    "backend": "CPU",
+    "gpuBytes": 0,
+    "forwardPassCap": 256,
+    "maxIterations": 2,
+    "maxCandidates": 4
+  },
+  "runtime": {
+    "python": "3.12.16",
+    "torch": "2.16.0",
+    "transformers": "4.57.6",
+    "pyarrow": "27.0.0"
+  }
+}

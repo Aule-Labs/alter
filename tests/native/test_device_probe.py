@@ -10,23 +10,16 @@ import pytest
 from alter_engine import device
 
 
-def test_probe_records_sources_for_ram_cuda_and_mps(monkeypatch) -> None:
-    fake_torch = SimpleNamespace(
-        cuda=SimpleNamespace(
-            is_available=lambda: True,
-            mem_get_info=lambda: (5_000, 10_000),
-            get_device_properties=lambda index: SimpleNamespace(name="test CUDA", major=9, minor=0),
-        ),
-        backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True)),
-        mps=SimpleNamespace(recommended_max_memory=lambda: 20_000, current_allocated_memory=lambda: 2_000),
-    )
+def test_probe_records_cpu_ram_and_leaves_gpu_fields_unknown_without_importing_torch(monkeypatch) -> None:
     fake_psutil = SimpleNamespace(virtual_memory=lambda: SimpleNamespace(total=64_000, available=32_000))
+    imported = []
 
     def fake_import(name: str):
-        if name == "torch":
-            return fake_torch
+        imported.append(name)
         if name == "psutil":
             return fake_psutil
+        if name == "torch":
+            raise AssertionError("GPU runtime must not be imported by the native device probe.")
         raise ImportError(name)
 
     monkeypatch.setattr(device.importlib, "import_module", fake_import)
@@ -37,11 +30,17 @@ def test_probe_records_sources_for_ram_cuda_and_mps(monkeypatch) -> None:
     assert payload["backends"]["cpu"]["available"] == {"value": True, "source": "measured"}
     assert payload["backends"]["cpu"]["ramTotalBytes"] == {"value": 64_000, "source": "reported"}
     assert payload["backends"]["cpu"]["ramAvailableBytes"] == {"value": 32_000, "source": "measured"}
-    assert payload["backends"]["cuda"]["freeBytes"] == {"value": 5_000, "source": "measured"}
-    assert payload["backends"]["cuda"]["totalBytes"] == {"value": 10_000, "source": "reported"}
-    assert payload["backends"]["cuda"]["computeCapability"] == {"value": "9.0", "source": "reported"}
-    assert payload["backends"]["mps"]["recommendedMaxBytes"] == {"value": 20_000, "source": "reported"}
-    assert payload["backends"]["mps"]["allocatedBytes"] == {"value": 2_000, "source": "measured"}
+    assert payload["backends"]["cuda"]["available"]["source"] == "unknown"
+    assert payload["backends"]["cuda"]["freeBytes"] == {
+        "value": None,
+        "source": "unknown",
+        "detail": "Device-wide free GPU memory is unknown because no CUDA memory query was made.",
+    }
+    assert payload["backends"]["cuda"]["totalBytes"]["source"] == "unknown"
+    assert payload["backends"]["mps"]["recommendedMaxBytes"]["source"] == "unknown"
+    assert payload["backends"]["mps"]["allocatedBytes"]["source"] == "unknown"
+    assert imported == ["psutil"]
+    assert "Device-wide free GPU memory is unknown." in payload["notes"]
     assert result.timed_out is False
 
 

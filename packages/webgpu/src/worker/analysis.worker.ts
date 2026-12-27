@@ -9,9 +9,12 @@ import { inspectModelMetadata } from "../metadata-reader.js";
 import {
   describeDenseSafetensorsModel,
   DENSE_SAFETENSORS_MODEL_TYPE,
+  loadDenseSafetensorsModel,
   type DenseSafetensorsFile,
   type DenseSafetensorsSelection,
 } from "../dense-safetensors.js";
+import { optimizeDenseSafetensorsModel } from "../dense-optimizer.js";
+import { describeGpt2CpuModel, runGpt2CpuComparison, type Gpt2CpuSelection } from "../gpt2-cpu.js";
 import { executeInspectedDenseModel } from "./dense-execution.js";
 import { validateBrowserWorkerRequest, type BrowserWorkerRequest, type BrowserWorkerResponse } from "./protocol.js";
 import { runBrowserConflictRadar, runBrowserWeightDiff } from "../weight-diff-browser.js";
@@ -79,6 +82,8 @@ export function installBrowserAnalysisWorker(
   let inspectedFiles: Array<{ blob: Blob; parsed: ParsedSafetensorsFile }> = [];
   let denseSelection: DenseSafetensorsSelection | null = null;
   let denseExecutionReason = `Add a config.json with model_type "${DENSE_SAFETENSORS_MODEL_TYPE}" to enable supported local execution.`;
+  let gpt2Selection: Gpt2CpuSelection | null = null;
+  let gpt2ExecutionReason = "Select a GPT-2 model with config.json and tokenizer.json to enable bounded CPU execution.";
   let modelGeneration = 0;
   let experimentQueue = Promise.resolve();
   const activeExperiments = new Map<string, AbortController>();
@@ -194,6 +199,8 @@ export function installBrowserAnalysisWorker(
     inspectedFiles = [];
     denseSelection = null;
     denseExecutionReason = `Add a config.json with model_type "${DENSE_SAFETENSORS_MODEL_TYPE}" to enable supported local execution.`;
+    gpt2Selection = null;
+    gpt2ExecutionReason = "Select a GPT-2 model with config.json and tokenizer.json to enable bounded CPU execution.";
   }
 
   function beginModelInspection(): number {
@@ -202,6 +209,8 @@ export function installBrowserAnalysisWorker(
     inspectedFiles = [];
     denseSelection = null;
     denseExecutionReason = "The selected model is being inspected.";
+    gpt2Selection = null;
+    gpt2ExecutionReason = "The selected model is being inspected.";
     return modelGeneration;
   }
 
@@ -289,7 +298,7 @@ export function installBrowserAnalysisWorker(
             }
             weightFileBytes += file.size;
           }
-          const metadataFileBytes = (request.configurationFile?.size ?? 0) + (request.indexFile?.size ?? 0);
+          const metadataFileBytes = (request.configurationFile?.size ?? 0) + (request.indexFile?.size ?? 0) + (request.tokenizerFile?.size ?? 0);
           if (!Number.isSafeInteger(metadataFileBytes) || metadataFileBytes < 0 || weightFileBytes > Number.MAX_SAFE_INTEGER - metadataFileBytes) {
             throw new AlterBrowserError("MODEL_TOO_LARGE", "Combined selected file size exceeds safe integer arithmetic.");
           }
@@ -317,6 +326,7 @@ export function installBrowserAnalysisWorker(
             }
             const memory = estimateReportMemory(modelReport, aggregateReportTensors(modelReport));
             denseSelection = null;
+            gpt2Selection = null;
             inspectedFiles = [];
             denseExecutionReason = `This selection exceeds the ${MAX_MODEL_BYTES}-byte browser execution limit. Metadata-only inspection read the config and Safetensors headers; payloads were not loaded.`;
             send({
@@ -374,6 +384,7 @@ export function installBrowserAnalysisWorker(
           }
           inspectedFiles = onlyWeights.map((blob, index) => ({ blob, parsed: result.parsedFiles[index]! }));
           denseSelection = null;
+          gpt2Selection = null;
           try {
             const denseFiles: DenseSafetensorsFile[] = inspectedFiles.map(({ blob, parsed }) => ({ blob, parsed }));
             denseSelection = describeDenseSafetensorsModel(denseFiles, result.configuration);
@@ -385,6 +396,26 @@ export function installBrowserAnalysisWorker(
             denseExecutionReason = "";
           } catch (error) {
             denseExecutionReason = error instanceof Error ? error.message : "This Safetensors model is inspection-only in the browser.";
+          }
+          if (result.configuration?.model_type === "gpt2") {
+            if (!request.tokenizerFile) {
+              gpt2ExecutionReason = "Select this GPT-2 checkpoint together with its tokenizer.json to run the model on CPU.";
+            } else {
+              try {
+                gpt2Selection = await describeGpt2CpuModel(
+                  inspectedFiles.map(({ blob, parsed }) => ({ file: blob, parsed })),
+                  result.configuration,
+                  request.tokenizerFile,
+                  (request.configurationFile?.size ?? 0) + (request.indexFile?.size ?? 0),
+                  conservativeBrowserProfile,
+                );
+                gpt2ExecutionReason = "";
+              } catch (error) {
+                gpt2ExecutionReason = error instanceof Error ? error.message : "This GPT-2 checkpoint is inspection-only in the browser.";
+              }
+            }
+          } else {
+            gpt2ExecutionReason = "Browser CPU execution supports GPT-2 checkpoints only.";
           }
           send({
             id: request.id,
@@ -402,6 +433,16 @@ export function installBrowserAnalysisWorker(
                 weightBytes: denseSelection.weightBytes,
               } }
               : { available: false, reason: denseExecutionReason },
+            gpt2Execution: gpt2Selection
+              ? { available: true, info: {
+                configuration: gpt2Selection.configuration,
+                cpuMemoryBudgetBytes: conservativeBrowserProfile.maxCpuBytes,
+                estimatedPeakBytes: gpt2Selection.estimatedPeakBytes,
+                maximumPromptTokens: Math.min(conservativeBrowserProfile.maxContextTokens, gpt2Selection.configuration.contextLength),
+                requiredWeightBytes: gpt2Selection.requiredWeightBytes,
+                backend: "cpu-streamed-f32",
+              } }
+              : { available: false, reason: gpt2ExecutionReason },
             ...(modelReport ? { modelReport } : {}),
             ...(memoryEstimate !== undefined ? { memoryEstimate } : {}),
             ...(metadataWarning ? { metadataWarning } : {}),
@@ -463,6 +504,42 @@ export function installBrowserAnalysisWorker(
               },
             );
             return { id: request.id, type: "RESULT", ...execution };
+          });
+          return;
+        }
+        case "RUN_INSPECTED_GPT2_MODEL": {
+          if (!gpt2Selection || inspectedFiles.length === 0) {
+            throw new AlterBrowserError("MODEL_ARCHITECTURE_UNSUPPORTED", gpt2ExecutionReason || "Select a compatible GPT-2 checkpoint with config.json and tokenizer.json.");
+          }
+          const selection = gpt2Selection;
+          await runExclusive(request.id, async (signal) => {
+            const result = await runGpt2CpuComparison(selection, request.prompt, request.intervention, {
+              signal,
+              onProgress(completedSteps, totalSteps, phase) {
+                send({ id: request.id, type: "PROGRESS", completedSteps, totalSteps, phase });
+              },
+            });
+            return { id: request.id, type: "GPT2_COMPARISON_RESULT", result };
+          });
+          return;
+        }
+        case "RUN_DENSE_OPTIMIZATION": {
+          if (!denseSelection || inspectedFiles.length === 0) {
+            throw new AlterBrowserError("MODEL_ARCHITECTURE_UNSUPPORTED", denseExecutionReason || "Select a supported F32 Alter Dense Safetensors model before optimization.");
+          }
+          const selection = denseSelection;
+          const denseFiles: DenseSafetensorsFile[] = inspectedFiles.map(({ blob, parsed }) => ({ blob, parsed }));
+          await runExclusive(request.id, async (signal, generation) => {
+            const loaded = await loadDenseSafetensorsModel(denseFiles, selection, signal, (completed, total) => {
+              send({ id: request.id, type: "PROGRESS", completedSteps: completed, totalSteps: total, phase: "Loading the selected Dense v1 weights" });
+            });
+            const result = await optimizeDenseSafetensorsModel(loaded, request.request, await getEngine(signal, generation), {
+              signal,
+              onProgress(completedSteps, totalSteps, phase) {
+                send({ id: request.id, type: "PROGRESS", completedSteps, totalSteps, phase });
+              },
+            });
+            return { id: request.id, type: "DENSE_OPTIMIZATION_RESULT", result };
           });
           return;
         }

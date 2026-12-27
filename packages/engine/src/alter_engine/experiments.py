@@ -11,7 +11,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .adapters import capabilities_for_architecture
 from .errors import EngineError
+from .family_adapters import detect_adapter
 from .interpretability import ActivationCaptureSession, ActivationPatchSession
 from .safetensors import inspect_model
 
@@ -68,38 +70,20 @@ def _model_runtime(model: Any) -> dict[str, Any]:
 
 
 def _check_device_memory(device_name: str, estimated_bytes: int, budget: dict[str, int], torch: Any) -> None:
-    """Check CUDA or MPS capacity before moving model weights to an accelerator."""
+    """Keep the compatibility helper CPU-only without querying accelerator APIs."""
 
-    if device_name == "cpu":
-        return
-    if device_name == "cuda":
-        if not torch.cuda.is_available():
-            raise _fail("BACKEND_UNAVAILABLE", "CUDA was requested, but PyTorch cannot use a CUDA device.")
-        available_bytes, _ = torch.cuda.mem_get_info()
-    elif device_name == "mps":
-        if not getattr(torch.backends, "mps", None) or not torch.backends.mps.is_available():
-            raise _fail("BACKEND_UNAVAILABLE", "MPS was requested, but PyTorch cannot use an Apple Metal device.")
-        recommended = getattr(torch.mps, "recommended_max_memory", None)
-        allocated = getattr(torch.mps, "current_allocated_memory", None)
-        if not callable(recommended) or not callable(allocated):
-            raise _fail("BACKEND_UNAVAILABLE", "This PyTorch MPS backend does not expose the memory limits required for bounded loading.")
-        recommended_bytes = int(recommended())
-        available_bytes = max(0, recommended_bytes - int(allocated()))
-    elif device_name == "mlx":
+    del estimated_bytes, budget, torch
+    _require_cpu_device(device_name)
+
+
+def _require_cpu_device(device_name: str) -> None:
+    """Reject all accelerator requests before loading a model or probing hardware."""
+
+    if device_name != "cpu":
         raise _fail(
             "BACKEND_UNAVAILABLE",
-            "MLX execution is unsupported by the PyTorch native runner; it requires a separate MLX model backend.",
-        )
-    else:
-        raise _fail("INVALID_REQUEST", "device must be `cpu`, `cuda`, or `mps`.")
-
-    if budget["maxGpuBytes"] <= 0 or estimated_bytes > budget["maxGpuBytes"] or estimated_bytes > available_bytes:
-        raise _fail(
-            "MEMORY_BUDGET_EXCEEDED",
-            "Estimated model memory exceeds the accelerator budget or available device memory.",
-            estimatedGpuBytes=estimated_bytes,
-            maxGpuBytes=budget["maxGpuBytes"],
-            availableGpuBytes=available_bytes,
+            "Native inference and experiments are CPU-only; CUDA, MPS, and MLX are disabled.",
+            device=device_name,
         )
 
 
@@ -113,17 +97,22 @@ def _select_positions(tensor: Any, positions: list[int] | None, seq_length: int,
     return tensor[:, positions, ...]
 
 
-def _install_intervention(model: Any, spec: dict[str, Any], torch: Any) -> list[Any]:
+def _install_intervention(model: Any, spec: dict[str, Any], torch: Any, family_adapter: Any | None = None) -> list[Any]:
     kind = spec.get("kind")
+    model_type = getattr(getattr(model, "config", None), "model_type", "gpt2")
+    family_adapter = family_adapter or detect_adapter({"modelType": model_type})
+    if family_adapter is None or kind not in getattr(family_adapter, "supported_interventions", ()):
+        raise _fail(
+            "OPERATION_UNSUPPORTED",
+            "The requested intervention is not verified for this model family.",
+            architecture=model_type,
+            kind=kind,
+        )
     if kind == "weight-masking":
         return [_install_weight_mask(model, spec, torch)]
     layer = spec.get("layer")
     if type(layer) is not int or layer < 0:
         raise _fail("INVALID_REQUEST", "A non-negative layer index is required for this intervention.")
-    blocks = getattr(getattr(model, "transformer", None), "h", None)
-    if blocks is None or layer >= len(blocks):
-        raise _fail("INVALID_REQUEST", "Intervention layer is outside the GPT-2 model.", layer=layer)
-    block = blocks[layer]
     token_positions = spec.get("tokenPositions")
     if token_positions is not None and (
         not isinstance(token_positions, list)
@@ -142,7 +131,7 @@ def _install_intervention(model: Any, spec: dict[str, Any], torch: Any) -> list[
 
     if kind == "mlp-channel-ablation":
         neuron = spec.get("neuron")
-        module = getattr(getattr(block, "mlp", None), "c_fc", None)
+        module = family_adapter.intervention_module(model, layer, "mlp_channel")
         if module is None or type(neuron) is not int or neuron < 0:
             raise _fail("INVALID_REQUEST", "mlp-channel-ablation requires a valid MLP neuron index.")
 
@@ -160,8 +149,10 @@ def _install_intervention(model: Any, spec: dict[str, Any], torch: Any) -> list[
         hooks.append(module.register_forward_hook(zero_channel))
 
     elif kind == "attention-head-ablation":
+        if family_adapter.family_id != "gpt2":
+            raise _fail("OPERATION_UNSUPPORTED", "Attention-head ablation is only verified for GPT-2's fused q/k/v projection.", familyId=family_adapter.family_id)
         head = spec.get("head")
-        module = getattr(getattr(block, "attn", None), "c_attn", None)
+        module = getattr(family_adapter.intervention_module(model, layer, "attention"), "c_attn", None)
         config = getattr(model, "config", None)
         hidden_size = getattr(config, "n_embd", None)
         head_count = getattr(config, "n_head", None)
@@ -191,9 +182,10 @@ def _install_intervention(model: Any, spec: dict[str, Any], torch: Any) -> list[
         component = spec.get("component")
         if component not in ("attn", "mlp"):
             raise _fail("INVALID_REQUEST", "component must be `attn` or `mlp` for this intervention.")
-        module = getattr(block, component, None)
+        target = "attention" if component == "attn" else "mlp"
+        module = family_adapter.intervention_module(model, layer, target)
         if module is None:
-            raise _fail("OPERATION_UNSUPPORTED", "The selected GPT-2 component is unavailable.", component=component)
+            raise _fail("OPERATION_UNSUPPORTED", "The selected family component is unavailable.", component=component, familyId=family_adapter.family_id)
         scale = 0.0
         if kind == "activation-scaling":
             scale = spec.get("scale")
@@ -341,7 +333,7 @@ def _tokenize_example(tokenizer: Any, text: str, budget: dict[str, int], model: 
         raise _fail("INVALID_REQUEST", "Each inputText must tokenize to at least one input token.")
     if input_ids.shape[1] > budget["maxContextTokens"]:
         raise _fail("MEMORY_BUDGET_EXCEEDED", "Input exceeds the configured context token limit.", actualTokens=int(input_ids.shape[1]), maxContextTokens=budget["maxContextTokens"])
-    model_max = getattr(model.config, "n_positions", None)
+    model_max = getattr(model.config, "n_positions", getattr(model.config, "max_position_embeddings", None))
     if isinstance(model_max, int) and input_ids.shape[1] > model_max:
         raise _fail("INVALID_REQUEST", "Input exceeds the model context length.", actualTokens=int(input_ids.shape[1]), modelContextLength=model_max)
     return encoded
@@ -437,17 +429,21 @@ def run_experiment(
     progress: Callable[[int, int], None] | None = None,
     include_runtime_metadata: bool = False,
 ) -> dict[str, Any]:
-    """Run a local GPT-2 next-token probability experiment with one intervention."""
+    """Run a bounded local next-token experiment for an explicitly supported family."""
     started = time.monotonic()
     if not isinstance(spec, dict):
         raise _fail("INVALID_REQUEST", "Experiment specification must be an object.")
+    _require_cpu_device(device_name)
     budget = _budget(spec)
     model_path = model_path or spec.get("modelPath")
     if not isinstance(model_path, str) or not model_path:
         raise _fail("INVALID_REQUEST", "modelPath is required by the native engine.")
     manifest = inspect_model(model_path, max_model_bytes=budget["maxModelBytes"])
-    if manifest.get("architecture") != "gpt2":
-        raise _fail("MODEL_ARCHITECTURE_UNSUPPORTED", "Native execution currently supports GPT-2 compatible models only.", architecture=manifest["architecture"])
+    model_type = manifest.get("architectureDetails", {}).get("modelType", manifest.get("architecture"))
+    capabilities = capabilities_for_architecture(model_type)
+    family_adapter = detect_adapter({"modelType": model_type})
+    if not capabilities.baseline_inference or family_adapter is None:
+        raise _fail("MODEL_ARCHITECTURE_UNSUPPORTED", "Native inference is not verified for this model architecture.", architecture=manifest["architecture"])
     estimated_cpu = manifest["totalFileBytes"] * 3
     if estimated_cpu > budget["maxCpuBytes"]:
         raise _fail("MEMORY_BUDGET_EXCEEDED", "Estimated native model memory exceeds maxCpuBytes.", estimatedCpuBytes=estimated_cpu, maxCpuBytes=budget["maxCpuBytes"])
@@ -472,9 +468,20 @@ def run_experiment(
         raise _fail("INVALID_REQUEST", "A native experiment requires exactly one intervention for interpretable comparison.")
     if not isinstance(interventions[0], dict):
         raise _fail("INVALID_REQUEST", "The single intervention must be an object.")
+    intervention = interventions[0]
+    intervention_kind = intervention.get("kind")
+    if intervention_kind not in capabilities.interventions:
+        raise _fail(
+            "OPERATION_UNSUPPORTED",
+            "The requested intervention is not verified for this model architecture.",
+            architecture=manifest["architecture"],
+            kind=intervention_kind,
+        )
     captures = spec.get("captures", [])
     if not isinstance(captures, list) or len(captures) > min(16, budget["maxCandidateComponents"]):
         raise _fail("INVALID_REQUEST", "captures must be a list of at most 16 selected locations.")
+    if captures and not capabilities.activation_capture:
+        raise _fail("OPERATION_UNSUPPORTED", "Activation capture is not verified for this model architecture.", architecture=manifest["architecture"])
     for capture in captures:
         if not isinstance(capture, dict) or type(capture.get("layer")) is not int or capture.get("layer", -1) < 0 or capture.get("component") not in ("attn", "mlp"):
             raise _fail("INVALID_REQUEST", "Each capture requires a non-negative layer and attn or mlp component.")
@@ -483,7 +490,7 @@ def run_experiment(
     _check_cancel(cancel_event)
     try:
         import torch
-        from transformers import AutoModelForCausalLM, AutoTokenizer
+        from transformers import AutoTokenizer
     except ImportError as exc:
         raise _fail("BACKEND_UNAVAILABLE", "Native execution needs the `alter-engine[native]` dependencies (PyTorch, Transformers, and Safetensors).") from exc
 
@@ -493,23 +500,22 @@ def run_experiment(
     model_dir = str(Path(model_path).expanduser())
     try:
         tokenizer = AutoTokenizer.from_pretrained(model_dir, local_files_only=True, trust_remote_code=False)
-        model = AutoModelForCausalLM.from_pretrained(
+        model = family_adapter.load_local(
             model_dir,
-            local_files_only=True,
-            trust_remote_code=False,
-            use_safetensors=True,
-            attn_implementation="eager",
+            device=device_name,
+            max_model_bytes=budget["maxModelBytes"],
         )
     except Exception as exc:
-        raise _fail("MODEL_INVALID", "Could not load this local GPT-2 model and tokenizer with remote code disabled.", reason=str(exc)) from exc
+        if isinstance(exc, EngineError):
+            raise
+        raise _fail("MODEL_INVALID", "Could not load this local model and tokenizer with remote code disabled.", familyId=family_adapter.family_id, reason=str(exc)) from exc
     model.to(device)
     model.eval()
-    if getattr(model.config, "model_type", None) != "gpt2":
-        raise _fail("MODEL_ARCHITECTURE_UNSUPPORTED", "Loaded model is not GPT-2 compatible.")
+    if getattr(model.config, "model_type", None) not in family_adapter.model_types:
+        raise _fail("MODEL_ARCHITECTURE_UNSUPPORTED", "Loaded model does not match the selected family adapter.", familyId=family_adapter.family_id)
     check_limits = _make_limit_check(started, budget, cancel_event)
     check_limits()
 
-    intervention = interventions[0]
     baseline_rows: list[dict[str, Any]] = []
     modified_rows: list[dict[str, Any]] = []
     prepared: list[tuple[dict[str, Any], int, dict[str, Any]]] = []
@@ -551,7 +557,7 @@ def run_experiment(
     intervention_handles = []
     modified_capture_handles = []
     try:
-        intervention_handles = _install_intervention(model, intervention, torch)
+        intervention_handles = _install_intervention(model, intervention, torch, family_adapter)
         modified_capture_handles = _install_captures(model, captures, modified_capture_store, torch) if captures else []
         for index, (example, target_id, encoded) in enumerate(prepared):
             check_limits()
@@ -602,9 +608,11 @@ def run_experiment(
     }
     limitations = [
         "The measured metric describes behavior only for the supplied evaluation examples; it does not establish a broad capability or a complete mechanism.",
-        "The native backend currently executes local GPT-2 compatible models only and does not execute model-supplied code.",
+        "The native backend executes only explicitly registered local Transformers families and does not execute model-supplied code.",
         "maxOperationMs is checked between native operations; it cannot interrupt a Transformers model or tokenizer load already in progress.",
     ]
+    if capabilities.architecture == "llama":
+        limitations.append("The Llama path is verified with deterministic tiny local Transformers fixtures only; pretrained-checkpoint parity and model-quality improvements are unverified.")
     if metric == "perplexity":
         limitations.append("Perplexity is exp(mean next-token negative log-likelihood) over the supplied one-token target examples; this is not full-sequence or corpus perplexity.")
     result = {
@@ -653,6 +661,7 @@ def run_activation_patch(
     started = time.monotonic()
     if not isinstance(spec, dict):
         raise _fail("INVALID_REQUEST", "Activation patch specification must be an object.")
+    _require_cpu_device(device_name)
     budget = _budget(spec)
     check_limits = _make_limit_check(started, budget, cancel_event)
     check_limits()
@@ -806,6 +815,20 @@ def _make_limit_check(started: float, budget: dict[str, int], cancel_event: thre
     return check
 
 
+def run_autonomous_optimization(
+    request: dict[str, Any],
+    *,
+    model_path: str,
+    device_name: str = "cpu",
+    cancel_event: threading.Event | None = None,
+    progress: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """Run the bounded GPT-2 development search and single held-out gate."""
+    from .optimizer import run_autonomous_optimization as optimize
+
+    return optimize(request, model_path=model_path, device_name=device_name, cancel_event=cancel_event, progress=progress)
+
+
 def create_artifact(
     spec: dict[str, Any],
     result: dict[str, Any],
@@ -853,7 +876,16 @@ def scan_components(
     started = time.monotonic()
     if not isinstance(request, dict):
         raise _fail("INVALID_REQUEST", "Component scan request must be an object.")
+    _require_cpu_device(device_name)
     budget = _budget(request)
+    model_path = model_path or request.get("modelPath")
+    if not isinstance(model_path, str) or not model_path:
+        raise _fail("INVALID_REQUEST", "modelPath is required by the native engine.")
+    manifest = inspect_model(model_path, max_model_bytes=budget["maxModelBytes"])
+    model_type = manifest.get("architectureDetails", {}).get("modelType", manifest.get("architecture"))
+    capabilities = capabilities_for_architecture(model_type)
+    if not capabilities.component_scan:
+        raise _fail("OPERATION_UNSUPPORTED", "Component importance scans are not verified for this model architecture.", architecture=manifest["architecture"])
     candidates = request.get("candidates")
     evaluation = request.get("evaluation")
     if not isinstance(candidates, list) or not candidates:
@@ -958,6 +990,7 @@ def run_dataset_experiment(
     started = time.monotonic()
     if not isinstance(request, dict):
         raise _fail("INVALID_REQUEST", "Dataset experiment request must be an object.")
+    _require_cpu_device(device_name)
     budget = _budget(request)
     check_limits = _make_limit_check(started, budget, cancel_event)
     check_limits()

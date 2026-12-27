@@ -1,8 +1,8 @@
-"""Best-effort native runtime facts with explicit provenance.
+"""Best-effort CPU and RAM facts with explicit provenance.
 
-This module reports what the operating system and available runtimes expose.
-It does not infer a model-fit verdict or treat a recommended memory limit as
-free memory.
+Native GPU execution is disabled. CUDA and MPS hardware availability and
+device-wide free GPU memory are deliberately left unknown without querying a
+GPU runtime.
 """
 
 from __future__ import annotations
@@ -85,7 +85,8 @@ class NativeDeviceProbe:
             "timedOut": self.timed_out,
             "notes": [
                 "Values are local runtime reports. Available memory can change after the probe.",
-                "MPS recommendedMaxBytes is a recommended working-set ceiling, not free memory.",
+                "Native GPU execution is disabled; CUDA and MPS availability and memory are not queried.",
+                "Device-wide free GPU memory is unknown.",
                 "This probe does not establish model compatibility or guarantee that a model will fit.",
             ],
         }
@@ -186,91 +187,15 @@ def _probe_once() -> NativeDeviceProbe:
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError):
         pass
 
-    unavailable_torch = "PyTorch is unavailable, so this backend could not be queried."
-    cuda_available: SourcedValue = _unknown(unavailable_torch)
-    cuda_free: SourcedValue = _unknown(unavailable_torch)
-    cuda_total: SourcedValue = _unknown(unavailable_torch)
-    cuda_name: SourcedValue = _unknown(unavailable_torch)
-    cuda_capability: SourcedValue = _unknown(unavailable_torch)
-    mps_available: SourcedValue = _unknown(unavailable_torch)
-    mps_recommended: SourcedValue = _unknown(unavailable_torch)
-    mps_allocated: SourcedValue = _unknown(unavailable_torch)
-    try:
-        torch = importlib.import_module("torch")
-    except (ImportError, OSError, RuntimeError):
-        torch = None
-
-    if torch is not None:
-        try:
-            cuda = getattr(torch, "cuda", None)
-            if cuda is None or not callable(getattr(cuda, "is_available", None)):
-                cuda_available = _unknown("PyTorch does not expose the CUDA availability API.")
-            else:
-                has_cuda = bool(cuda.is_available())
-                cuda_available = _known(has_cuda, "reported")
-                if has_cuda:
-                    try:
-                        free_bytes, total_bytes = cuda.mem_get_info()
-                        if isinstance(free_bytes, int) and free_bytes >= 0:
-                            cuda_free = _known(free_bytes, "measured")
-                        if isinstance(total_bytes, int) and total_bytes > 0:
-                            cuda_total = _known(total_bytes, "reported")
-                    except (AttributeError, OSError, RuntimeError, TypeError):
-                        cuda_free = _unknown("PyTorch reported CUDA, but free memory could not be queried.")
-                        cuda_total = _unknown("PyTorch reported CUDA, but total memory could not be queried.")
-                    try:
-                        properties = cuda.get_device_properties(0)
-                        name = getattr(properties, "name", None)
-                        if isinstance(name, str) and name:
-                            cuda_name = _known(name, "reported")
-                        major = getattr(properties, "major", None)
-                        minor = getattr(properties, "minor", None)
-                        if isinstance(major, int) and isinstance(minor, int):
-                            cuda_capability = _known(f"{major}.{minor}", "reported")
-                    except (AttributeError, OSError, RuntimeError, TypeError):
-                        pass
-                else:
-                    detail = "CUDA is not available through this PyTorch runtime."
-                    cuda_free = _unknown(detail)
-                    cuda_total = _unknown(detail)
-                    cuda_name = _unknown(detail)
-                    cuda_capability = _unknown(detail)
-        except (AttributeError, OSError, RuntimeError, TypeError):
-            cuda_available = _unknown("PyTorch failed while querying CUDA.")
-
-        try:
-            mps_backend = getattr(getattr(torch, "backends", None), "mps", None)
-            if mps_backend is None or not callable(getattr(mps_backend, "is_available", None)):
-                mps_available = _unknown("PyTorch does not expose the MPS availability API.")
-            else:
-                has_mps = bool(mps_backend.is_available())
-                mps_available = _known(has_mps, "reported")
-                if has_mps:
-                    mps_api = getattr(torch, "mps", None)
-                    recommended = getattr(mps_api, "recommended_max_memory", None)
-                    if callable(recommended):
-                        try:
-                            amount = recommended()
-                            if isinstance(amount, int) and amount > 0:
-                                mps_recommended = _known(amount, "reported")
-                        except (OSError, RuntimeError, TypeError):
-                            mps_recommended = _unknown("MPS did not return its recommended working-set limit.")
-                    else:
-                        mps_recommended = _unknown("This PyTorch build does not expose the MPS working-set limit.")
-                    allocated = getattr(mps_api, "current_allocated_memory", None)
-                    if callable(allocated):
-                        try:
-                            amount = allocated()
-                            if isinstance(amount, int) and amount >= 0:
-                                mps_allocated = _known(amount, "measured")
-                        except (OSError, RuntimeError, TypeError):
-                            mps_allocated = _unknown("MPS allocated memory could not be queried.")
-                else:
-                    detail = "MPS is not available through this PyTorch runtime."
-                    mps_recommended = _unknown(detail)
-                    mps_allocated = _unknown(detail)
-        except (AttributeError, OSError, RuntimeError, TypeError):
-            mps_available = _unknown("PyTorch failed while querying MPS.")
+    native_gpu_disabled = "Native GPU execution is disabled; availability and memory were not queried."
+    cuda_available = _unknown(native_gpu_disabled)
+    cuda_free = _unknown("Device-wide free GPU memory is unknown because no CUDA memory query was made.")
+    cuda_total = _unknown(native_gpu_disabled)
+    cuda_name = _unknown(native_gpu_disabled)
+    cuda_capability = _unknown(native_gpu_disabled)
+    mps_available = _unknown(native_gpu_disabled)
+    mps_recommended = _unknown(native_gpu_disabled)
+    mps_allocated = _unknown(native_gpu_disabled)
 
     return NativeDeviceProbe(
         platform_name=platform_name,
@@ -294,9 +219,10 @@ def _probe_once() -> NativeDeviceProbe:
 def probe_native_device(timeout_ms: int = DEFAULT_PROBE_TIMEOUT_MS) -> NativeDeviceProbe:
     """Return local runtime facts and stop timed-out work in a child process.
 
-    The hard deadline includes subprocess startup and PyTorch import. A timed-out
-    process receives terminate, followed by kill if needed, with a fixed cleanup
-    budget. Values stay unknown if the child does not return before its deadline.
+    The hard deadline includes subprocess startup and CPU/RAM runtime queries. A
+    timed-out process receives terminate, followed by kill if needed, with a
+    fixed cleanup budget. GPU fields always remain unknown because native GPU
+    execution is disabled and no CUDA/MPS runtime is queried.
     """
     started = time.perf_counter()
     if not isinstance(timeout_ms, int) or isinstance(timeout_ms, bool) or timeout_ms <= 0:

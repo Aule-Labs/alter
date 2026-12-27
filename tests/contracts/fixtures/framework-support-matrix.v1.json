@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "1.0",
+  "matrixId": "contract-test-only",
+  "updatedAt": "2026-12-26T19:00:00Z",
+  "entries": [
+    {
+      "frameworkId": "fixture-framework",
+      "frameworkVersion": "1.0.0",
+      "runtimeId": "fixture-runtime",
+      "runtimeVersion": "1.0.0",
+      "familyId": "fixture-family",
+      "architecture": "fixture-architecture",
+      "modelVersion": "1.0.0",
+      "checkpointFormat": "fixture-format",
+      "checkpointFormatVersion": null,
+      "weightDTypes": ["F32"],
+      "backend": "test-cpu",
+      "capabilities": {
+        "checkpoint-validation": {
+          "status": "supported",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "matrix-fixture-validation",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T19:00:00Z"
+            }
+          ],
+          "limitations": []
+        },
+        "weight-editing": {
+          "status": "partial",
+          "evidence": [
+            {
+              "kind": "automated-test",
+              "referenceId": "matrix-fixture-partial",
+              "outcome": "passed",
+              "checkedAt": "2026-12-26T19:00:00Z"
+            }
+          ],
+          "limitations": ["Fixture-only partial support example."]
+        },
+        "browser-execution": {
+          "status": "unsupported",
+          "evidence": [],
+          "limitations": ["Fixture-only unsupported capability example."]
+        },
+        "autonomous-optimization": {
+          "status": "unverified",
+          "evidence": [],
+          "limitations": ["Fixture does not represent product verification."]
+        }
+      },
+      "resourceLimits": {
+        "maxModelBytes": 1000000,
+        "maxCpuBytes": 2000000,
+        "maxGpuBytes": 0,
+        "maxContextTokens": 128,
+        "maxBatchSize": 1,
+        "maxCandidateComponents": 1,
+        "maxEvaluationExamples": 1,
+        "maxForwardPasses": 2,
+        "maxOperationMs": 1000,
+        "maxConcurrentExperiments": 1,
+        "enforcement": "enforced",
+        "gpuMemoryScope": "not-used"
+      },
+      "limitations": ["Schema fixture only; this is not a product support claim."]
+    }
+  ]
+}

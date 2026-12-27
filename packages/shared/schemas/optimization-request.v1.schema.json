@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alter.aulelabs.dev/schemas/optimization-request.v1.schema.json",
+  "title": "Alter OptimizationRequest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "optimizationId", "modelId", "objective", "development", "developmentRegressionSets", "heldOut", "heldOutRegressionSets", "searchSpace", "maxIterations", "statisticalTest", "resourceBudget"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "optimizationId": { "$ref": "#/$defs/nonEmptyText" },
+    "modelId": { "$ref": "#/$defs/nonEmptyText" },
+    "objective": { "$ref": "#/$defs/objective" },
+    "development": { "$ref": "#/$defs/evaluationSet" },
+    "developmentRegressionSets": { "type": "array", "items": { "$ref": "#/$defs/regressionSet" } },
+    "heldOut": { "$ref": "#/$defs/evaluationSet" },
+    "heldOutRegressionSets": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/regressionSet" } },
+    "searchSpace": { "$ref": "#/$defs/searchSpace" },
+    "maxIterations": { "type": "integer", "minimum": 1, "maximum": 8 },
+    "statisticalTest": { "$ref": "#/$defs/statisticalTest" },
+    "resourceBudget": { "$ref": "#/$defs/resourceBudget" }
+  },
+  "allOf": [
+    {
+      "oneOf": [
+        { "$ref": "#/$defs/sameTargetTokenProbabilityMetric" },
+        { "$ref": "#/$defs/sameLogitDifferenceMetric" },
+        { "$ref": "#/$defs/sameCrossEntropyMetric" }
+      ]
+    }
+  ],
+  "$defs": {
+    "nonEmptyText": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "positiveSafeInteger": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "nonNegativeSafeInteger": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "direction": { "enum": ["maximize", "minimize"] },
+    "objective": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "direction", "minimumHeldOutImprovement"],
+      "properties": {
+        "metric": { "enum": ["target-token-probability", "logit-difference", "cross-entropy"] },
+        "direction": { "$ref": "#/$defs/direction" },
+        "minimumHeldOutImprovement": { "type": "number", "minimum": 0 }
+      }
+    },
+    "dataset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["datasetId", "revision", "split", "source", "examplesSha256"],
+      "properties": {
+        "datasetId": { "allOf": [{ "$ref": "#/$defs/nonEmptyText" }, { "maxLength": 128 }] },
+        "revision": { "allOf": [{ "$ref": "#/$defs/nonEmptyText" }, { "maxLength": 128 }] },
+        "split": { "allOf": [{ "$ref": "#/$defs/nonEmptyText" }, { "maxLength": 64 }] },
+        "source": {
+          "oneOf": [
+            { "const": "user-supplied" },
+            { "type": "string", "minLength": 1, "maxLength": 512, "pattern": "^https?://\\S+$", "format": "uri" }
+          ]
+        },
+        "examplesSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Lowercase SHA-256 of the complete EvaluationSpec serialized as RFC 8785 JCS UTF-8 bytes. Schema validation checks digest shape; the native engine recomputes it before model load. The source label is caller-attested and does not prove dataset independence."
+        }
+      }
+    },
+    "evaluation": {
+      "allOf": [
+        { "$ref": "https://alter.aulelabs.dev/schemas/experiment-spec.v1.schema.json#/$defs/evaluation" },
+        {
+          "type": "object",
+          "properties": {
+            "metric": { "enum": ["target-token-probability", "logit-difference", "cross-entropy"] },
+            "negativeTokenId": { "maximum": 9007199254740991 },
+            "negativeTokenText": { "pattern": "\\S" },
+            "seed": { "maximum": 9007199254740991 },
+            "examples": {
+              "items": {
+                "properties": {
+                  "targetTokenId": { "maximum": 9007199254740991 },
+                  "targetText": { "pattern": "\\S" }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "evaluationSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["evaluation", "dataset"],
+      "properties": {
+        "evaluation": { "$ref": "#/$defs/evaluation" },
+        "dataset": { "$ref": "#/$defs/dataset" }
+      }
+    },
+    "regressionSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "evaluation", "direction", "maxWorsening"],
+      "properties": {
+        "name": { "$ref": "#/$defs/nonEmptyText" },
+        "evaluation": { "$ref": "#/$defs/evaluationSet" },
+        "direction": { "$ref": "#/$defs/direction" },
+        "maxWorsening": { "type": "number", "minimum": 0 }
+      }
+    },
+    "searchSpace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["interventionKinds", "maxCandidates"],
+      "properties": {
+        "interventionKinds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["mlp-channel-ablation", "attention-head-ablation", "layer-contribution-ablation", "activation-scaling"] }
+        },
+        "layers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1024,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/nonNegativeSafeInteger" }
+        },
+        "maxCandidates": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "activationScales": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "type": "number", "minimum": -100, "maximum": 100 }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "required": ["activationScales"] },
+          "then": { "properties": { "interventionKinds": { "contains": { "const": "activation-scaling" } } } }
+        }
+      ]
+    },
+    "statisticalTest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alpha", "seed", "resamples"],
+      "properties": {
+        "alpha": { "type": "number", "minimum": 0.0001, "maximum": 0.05 },
+        "seed": { "$ref": "#/$defs/nonNegativeSafeInteger" },
+        "resamples": { "type": "integer", "minimum": 128, "maximum": 10000 }
+      }
+    },
+    "resourceBudget": {
+      "allOf": [
+        { "$ref": "https://alter.aulelabs.dev/schemas/experiment-spec.v1.schema.json#/$defs/resourceBudget" },
+        {
+          "type": "object",
+          "properties": {
+            "maxModelBytes": { "maximum": 9007199254740991 },
+            "maxCpuBytes": { "maximum": 9007199254740991 },
+            "maxGpuBytes": { "const": 0 },
+            "maxContextTokens": { "maximum": 9007199254740991 },
+            "maxBatchSize": { "maximum": 9007199254740991 },
+            "maxCandidateComponents": { "maximum": 9007199254740991 },
+            "maxEvaluationExamples": { "maximum": 9007199254740991 },
+            "maxForwardPasses": { "maximum": 9007199254740991 },
+            "maxOperationMs": { "maximum": 9007199254740991 },
+            "maxConcurrentExperiments": { "maximum": 9007199254740991 }
+          }
+        }
+      ]
+    },
+    "intervention": {
+      "allOf": [
+        { "$ref": "https://alter.aulelabs.dev/schemas/experiment-spec.v1.schema.json#/$defs/intervention" },
+        {
+          "properties": {
+            "layer": { "maximum": 9007199254740991 },
+            "head": { "maximum": 9007199254740991 },
+            "neuron": { "maximum": 9007199254740991 },
+            "flatIndex": { "maximum": 9007199254740991 },
+            "tokenPositions": { "items": { "maximum": 9007199254740991 } },
+            "tensorName": { "pattern": "\\S" }
+          }
+        }
+      ]
+    },
+    "sameTargetTokenProbabilityMetric": {
+      "properties": {
+        "objective": { "properties": { "metric": { "const": "target-token-probability" } } },
+        "development": {
+          "properties": {
+            "evaluation": { "properties": { "metric": { "const": "target-token-probability" } } }
+          }
+        },
+        "heldOut": {
+          "properties": {
+            "evaluation": { "properties": { "metric": { "const": "target-token-probability" } } }
+          }
+        }
+      }
+    },
+    "sameLogitDifferenceMetric": {
+      "properties": {
+        "objective": { "properties": { "metric": { "const": "logit-difference" } } },
+        "development": {
+          "properties": {
+            "evaluation": { "properties": { "metric": { "const": "logit-difference" } } }
+          }
+        },
+        "heldOut": {
+          "properties": {
+            "evaluation": { "properties": { "metric": { "const": "logit-difference" } } }
+          }
+        }
+      }
+    },
+    "sameCrossEntropyMetric": {
+      "properties": {
+        "objective": { "properties": { "metric": { "const": "cross-entropy" } } },
+        "development": {
+          "properties": {
+            "evaluation": { "properties": { "metric": { "const": "cross-entropy" } } }
+          }
+        },
+        "heldOut": {
+          "properties": {
+            "evaluation": { "properties": { "metric": { "const": "cross-entropy" } } }
+          }
+        }
+      }
+    }
+  }
+}

@@ -5,7 +5,7 @@ import type { MemoryEstimate } from "@alter/shared";
 import { MemoryEstimateAssumptions, Workbench } from "../../apps/web/src/pages/Workbench.js";
 
 describe("Workbench runtime report", () => {
-  it("shows accessible probe guidance and keeps fixed guard names discoverable", () => {
+  it("shows clear browser boundaries and user-facing safety limits", () => {
     const oldStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
     Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
@@ -14,12 +14,18 @@ describe("Workbench runtime report", () => {
     try {
       const html = renderToStaticMarkup(createElement(Workbench));
       expect(html).toContain("Browser runtime report");
-      expect(html).toContain("No device probe has run.");
-      expect(html).toContain("Current safety limits");
-      expect(html).toContain("MAX_MODEL_BYTES");
-      expect(html).toContain("MAX_DENSE_SAFETENSORS_WEIGHT_BYTES");
-      expect(html).toContain("CONSERVATIVE_GPU_BUDGET_BYTES");
+      expect(html).toContain("No WebGPU probe has run.");
+      expect(html).toContain("Safety limits");
+      expect(html).toContain("3,000,000,000 bytes (3 GB)");
+      expect(html).toMatch(/32(?:\.0)? MiB/);
+      expect(html).toMatch(/512(?:\.0)? MiB/);
+      expect(html).toContain("1.00 GiB");
+      expect(html).toContain("Alter-owned WebGPU buffer allocations");
+      expect(html).not.toContain("MAX_MODEL_BYTES");
+      expect(html).not.toContain("CONSERVATIVE_GPU_BUDGET_BYTES");
       expect(html).toContain("WebGPU does not reveal total free GPU memory.");
+      expect(html).not.toContain('class="limitation-line"');
+      expect(html).not.toContain('class="estimate-line"');
       const capabilitiesStart = html.indexOf('aria-label="Browser capabilities"');
       expect(capabilitiesStart).toBeGreaterThanOrEqual(0);
       const capabilitiesEnd = html.indexOf("</section>", capabilitiesStart);
@@ -29,11 +35,13 @@ describe("Workbench runtime report", () => {
       expect(capabilities).toContain("Run in this browser");
       expect(capabilities).toContain("Dense v1");
       expect(capabilities).toContain("WebGPU");
-      expect(capabilities).toContain("32 MiB");
-      expect(capabilities).toContain("Run local GPT-2 experiments");
+      expect(capabilities).toContain("standard GPT-2 checkpoint on CPU");
+      expect(capabilities).toContain("residual-scale change");
+      expect(capabilities).toContain("Optimize and export");
+      expect(capabilities).toContain("does not optimize GPT-2 weights");
       expect(capabilities).toContain("native CLI");
-      expect(capabilities).toContain("Not supported here");
-      expect(capabilities).toContain("API");
+      expect(capabilities).toContain("Other architectures");
+      expect(capabilities).toContain("hosted inference APIs");
       expect(capabilities).toContain("Transformer");
       expect(html).toContain("aria-label=\"Optional browser experiment\"");
       expect(html).toContain("aria-labelledby=\"runtime-panel-title\"");

@@ -1,0 +1,48 @@
+{
+  "attempted": true,
+  "method": "argmax over answer labels present in each prompt; correct-token probabilities are descriptive",
+  "datasets": {
+    "winogrande-heldout": {
+      "source": {
+        "exampleCount": 80,
+        "correctCount": 50,
+        "accuracy": 0.625,
+        "meanCorrectAnswerMarkerProbability": 0.011521532028564253
+      },
+      "optimized": {
+        "exampleCount": 80,
+        "correctCount": 50,
+        "accuracy": 0.625,
+        "meanCorrectAnswerMarkerProbability": 0.020229702088909108
+      },
+      "accuracyDifference": 0.0,
+      "pairedImprovements": 0,
+      "pairedRegressions": 0,
+      "mcnemarExactOneSidedP": 1.0
+    },
+    "arc-heldout-regression": {
+      "source": {
+        "exampleCount": 18,
+        "correctCount": 4,
+        "accuracy": 0.2222222222222222,
+        "meanCorrectAnswerMarkerProbability": 0.008267701802348407
+      },
+      "optimized": {
+        "exampleCount": 18,
+        "correctCount": 4,
+        "accuracy": 0.2222222222222222,
+        "meanCorrectAnswerMarkerProbability": 0.010571470143380187
+      },
+      "accuracyDifference": 0.0,
+      "pairedImprovements": 0,
+      "pairedRegressions": 0,
+      "mcnemarExactOneSidedP": 1.0
+    }
+  },
+  "resources": {
+    "backend": "CPU",
+    "forwardPasses": 196,
+    "modelLoads": 2
+  },
+  "interpretation": "This is a secondary held-out answer-accuracy check, not part of the optimizer acceptance gate."
+}

@@ -1,8 +1,8 @@
-"""Native local family loaders and canonical hook parity checks.
+"""Native local family loaders, canonical hook parity, and intervention paths.
 
-Fixture parity validates the local loader and canonical hook extraction. It
-does not enable interventions or claim pretrained-checkpoint verification;
-those remain separately gated in the native capability report.
+Fixture parity and experiment support are separate gates. A family advertises
+interventions only when a real local experiment test exercises the declared
+module path; fixture parity alone never claims pretrained-checkpoint support.
 """
 
 from __future__ import annotations
@@ -39,6 +39,16 @@ class HookBinding:
     layer_scoped: bool = False
     tuple_index: int | None = None
     output_field: str | None = None
+
+
+@dataclass(frozen=True)
+class InterventionPaths:
+    """Explicit native module paths used by supported family interventions."""
+
+    block_collection: str
+    attention: str
+    mlp: str
+    mlp_channel: str
 
 
 @dataclass(frozen=True)
@@ -293,6 +303,13 @@ def _available_host_bytes() -> int | None:
 
 
 def _check_adapter_memory(estimated_bytes: int, device_name: str, torch: Any) -> None:
+    del torch
+    if device_name != "cpu":
+        raise _fail(
+            "BACKEND_UNAVAILABLE",
+            "Native model loading is CPU-only; CUDA, MPS, and MLX are disabled.",
+            device=device_name,
+        )
     measured_host_available = _available_host_bytes()
     if measured_host_available is None:
         raise _fail(
@@ -309,32 +326,6 @@ def _check_adapter_memory(estimated_bytes: int, device_name: str, torch: Any) ->
             "Estimated model construction memory exceeds the available host-memory budget.",
             estimatedBytes=estimated_bytes,
             availableCpuBytes=host_available,
-        )
-    if device_name == "cpu":
-        return
-    if device_name == "mlx":
-        raise _fail("BACKEND_UNAVAILABLE", "MLX execution requires a separate model-loading backend.")
-    if device_name == "cuda" or device_name.startswith("cuda:"):
-        if not torch.cuda.is_available():
-            raise _fail("BACKEND_UNAVAILABLE", "CUDA was requested, but PyTorch cannot use a CUDA device.")
-        available, _ = torch.cuda.mem_get_info(device=torch.device(device_name))
-    elif device_name == "mps":
-        mps = getattr(torch, "mps", None)
-        backend = getattr(getattr(torch, "backends", None), "mps", None)
-        recommended = getattr(mps, "recommended_max_memory", None)
-        allocated = getattr(mps, "current_allocated_memory", None)
-        if backend is None or not backend.is_available() or not callable(recommended) or not callable(allocated):
-            raise _fail("BACKEND_UNAVAILABLE", "MPS was requested, but PyTorch cannot report its bounded device memory.")
-        available = max(0, int(recommended()) - int(allocated()))
-    else:
-        raise _fail("INVALID_REQUEST", "device must be `cpu`, `cuda`, `mps`, or `mlx`.")
-    if estimated_bytes > available:
-        raise _fail(
-            "MEMORY_BUDGET_EXCEEDED",
-            "Estimated model construction memory exceeds the available accelerator memory.",
-            estimatedBytes=estimated_bytes,
-            availableDeviceBytes=int(available),
-            device=device_name,
         )
 
 
@@ -438,12 +429,39 @@ class TransformersFamilyAdapter:
     hook_bindings: tuple[HookBinding, ...] = GPT2_HOOK_BINDINGS
     accepted_family_ids: tuple[str, ...] = ("gpt2",)
     status: str = "parity-fixture-verified"
+    intervention_paths: InterventionPaths | None = None
+    supported_interventions: tuple[str, ...] = ()
 
     @property
     def hooks(self) -> dict[str, HookBinding]:
         """Return the canonical-name-to-family-binding table."""
 
         return {binding.name: binding for binding in self.hook_bindings}
+
+    def intervention_module(self, model: Any, layer: int, target: str) -> Any:
+        """Resolve one explicitly configured intervention target for this family."""
+
+        paths = self.intervention_paths
+        if paths is None:
+            raise _fail(
+                "OPERATION_UNSUPPORTED",
+                "This family has no verified native intervention paths.",
+                familyId=self.family_id,
+            )
+        if type(layer) is not int or layer < 0:
+            raise _fail("INVALID_REQUEST", "A non-negative layer index is required for this intervention.")
+        path = getattr(paths, target, None)
+        if not isinstance(path, str) or not path:
+            raise _fail("OPERATION_UNSUPPORTED", "The requested intervention target is not available for this family.", familyId=self.family_id, target=target)
+        try:
+            blocks = _resolve_module(model, paths.block_collection)
+            if layer >= len(blocks):
+                raise _fail("INVALID_REQUEST", "Intervention layer is outside the model.", layer=layer, layerCount=len(blocks))
+            return _resolve_module(blocks[layer], path)
+        except EngineError:
+            raise
+        except Exception as exc:
+            raise _fail("OPERATION_UNSUPPORTED", "The model does not expose the configured family intervention path.", familyId=self.family_id, target=target, reason=str(exc)) from exc
 
     def detect(self, spec: ModelSpec | dict[str, Any]) -> bool:
         family_id, model_type = _normal_family(spec)
@@ -457,6 +475,12 @@ class TransformersFamilyAdapter:
         device: str = "cpu",
         max_model_bytes: int = 10 * 1024**3,
     ) -> Any:
+        if device != "cpu":
+            raise _fail(
+                "BACKEND_UNAVAILABLE",
+                "Native model loading is CPU-only; CUDA, MPS, and MLX are disabled.",
+                device=device,
+            )
         raw_path = str(model_path)
         if raw_path.strip().lower().startswith(("http://", "https://")):
             raise _fail("INVALID_REQUEST", "Family adapters accept local model paths only.")
@@ -499,8 +523,8 @@ class TransformersFamilyAdapter:
     def load(self, weights: str | Path, *, device: str = "cpu", max_model_bytes: int = 10 * 1024**3) -> Any:
         """Load a bounded local Safetensors model without model-supplied code.
 
-        Metadata dimensions and tensor headers are checked against host/device
-        budgets before Transformers constructs the model. Passing this gate does
+        Metadata dimensions and tensor headers are checked against the host
+        budget before Transformers constructs the model. Passing this gate does
         not elevate fixture parity to pretrained checkpoint support.
         """
 
@@ -573,12 +597,38 @@ class TransformersFamilyAdapter:
         return self.verify_pair(reference, candidate, input_ids, top_k=top_k, absolute_tolerance=absolute_tolerance)
 
 
-GPT2_ADAPTER = TransformersFamilyAdapter()
+GPT2_ADAPTER = TransformersFamilyAdapter(
+    intervention_paths=InterventionPaths(
+        block_collection="transformer.h",
+        attention="attn",
+        mlp="mlp",
+        mlp_channel="mlp.c_fc",
+    ),
+    supported_interventions=(
+        "mlp-channel-ablation",
+        "attention-head-ablation",
+        "layer-contribution-ablation",
+        "activation-scaling",
+        "weight-masking",
+    ),
+)
 LLAMA_ADAPTER = TransformersFamilyAdapter(
     family_id="llama",
     model_types=("llama",),
     hook_bindings=LLAMA_STYLE_HOOK_BINDINGS,
     accepted_family_ids=("llama",),
+    intervention_paths=InterventionPaths(
+        block_collection="model.layers",
+        attention="self_attn",
+        mlp="mlp",
+        mlp_channel="mlp.up_proj",
+    ),
+    supported_interventions=(
+        "mlp-channel-ablation",
+        "layer-contribution-ablation",
+        "activation-scaling",
+        "weight-masking",
+    ),
 )
 MISTRAL_ADAPTER = TransformersFamilyAdapter(
     family_id="mistral",
@@ -617,7 +667,7 @@ def detect_adapter(spec: ModelSpec | dict[str, Any]) -> FamilyAdapter | None:
 
 
 def adapter_status_report() -> list[dict[str, Any]]:
-    """Return fixture-parity status without implying experiment support."""
+    """Return fixture and explicitly tested intervention status per family."""
 
     def hook_names(adapter: FamilyAdapter) -> list[str]:
         names = tuple(binding.name for binding in adapter.hook_bindings)
@@ -633,7 +683,7 @@ def adapter_status_report() -> list[dict[str, Any]]:
             "canonicalHooks": hook_names(adapter),
             "evidenceLevel": "deterministic-transformers-fixture",
             "pretrainedCheckpointParityVerified": False,
-            "interventionsVerified": adapter.family_id == "gpt2",
+            "interventionsVerified": bool(adapter.supported_interventions),
         }
         for adapter in REGISTERED_ADAPTERS
     ]

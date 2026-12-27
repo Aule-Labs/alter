@@ -131,6 +131,61 @@ mean/median effects, dispersion, and an optional deterministic bootstrap
 interval. Aggregate values use completed rows only and state that limitation;
 failed rows are never silently discarded.
 
+## Bounded autonomous optimization
+
+```sh
+node packages/cli/bin/alter.js experiment optimize <model-path> \
+  --request optimization-request.json --output optimization-result.json \
+  --export-checkpoint optimized-gpt2 --json
+```
+
+The request selects a paired objective metric and a deterministic, bounded
+search space. Development examples and named development regression sets guide
+candidate selection. Separate held-out objective and regression sets are
+reserved for one final evaluation of the cumulative proposal. Every evaluation
+set includes a dataset id, revision, split, source label, and the SHA-256 of
+its complete `EvaluationSpec` under RFC 8785/JCS serialization. The engine
+recomputes the digest and rejects exact semantic row overlap across development
+and held-out sets. Dataset independence beyond that check is caller-attested.
+
+The optimizer accepts target-token probability, logit difference, or
+cross-entropy. It rejects perplexity for this paired statistical gate. Search
+is limited to eight candidates and eight iterations. A proposal is accepted
+only when the held-out improvement exceeds its threshold, all held-out
+regression limits pass, and both the paired sign-flip test and one-sided paired
+bootstrap lower bound clear the threshold. Fewer than two held-out pairs leaves
+the statistical result unverified and the proposal rejected. Random fixtures
+test this procedure but do not establish pretrained-model improvement.
+
+The JSON result contains measurements and a runtime intervention
+configuration. With `--export-checkpoint`, an accepted result is materialized
+as a new GPT-2-compatible Safetensors directory with local tokenizer files;
+the exporter reloads it and checks logits against the runtime intervention
+stack. It refuses an existing destination and never rewrites the source.
+Rejected results are still written to `--output`, and the requested checkpoint
+export then fails without creating the destination. The exporter accepts only
+interventions with verified exact global weight mappings. MCP exposes native
+export as `alter_export_optimized_checkpoint` through its local bridge. The
+SDK validates the versioned request, result, and history contracts; it does not
+write checkpoint files. The browser Workbench cannot export a native GPT-2
+checkpoint. Native optimization and export are CPU-only; no GPU memory is used
+(`maxGpuBytes` must be zero). See [the engine optimizer boundary](../architecture/engine.md#autonomous-optimizer--bounded-gpt-2-slice).
+
+## Restore the exact original checkpoint
+
+```sh
+node packages/cli/bin/alter.js experiment restore-original <original-model> \
+  --exported <optimized-model> --destination <restored-model> --json
+```
+
+This native CLI command verifies the supplied original against the source
+history, verifies the optimized checkpoint and accepted history chain, then
+writes a new directory containing the exact original checkpoint files. It
+refuses an existing destination and leaves both inputs unchanged. It restores
+the whole source checkpoint; removing one intervention and reevaluating the
+remaining stack is not supported. The Workbench and MCP do not currently expose
+this restore command.
+
 ## Verify and compare artifacts
 
 ```sh
@@ -145,14 +200,17 @@ Comparison requires artifacts for the same model identifier. It compares recorde
 `experiment run`, `experiment dataset`, and `experiment scan` support:
 
 ```text
---device cpu|cuda
+--device cpu
 --max-model-bytes <bytes>
 --max-memory <bytes>
---max-gpu-memory <bytes>
 --max-context <tokens>
 --max-examples <count>
 --max-forward-passes <count>
 --timeout <seconds>
 ```
+
+Native execution is CPU-only. CUDA, MPS, and MLX device requests fail before
+model allocation. There is no native GPU-memory budget flag. Browser WebGPU
+has a separate 512 MiB Alter-owned buffer cap for the Dense v1 path.
 
 Scan also supports `--max-components`. Engine defaults and enforcement details are described in [engine resource boundaries](../architecture/engine.md#resource-boundaries).

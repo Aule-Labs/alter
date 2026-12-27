@@ -11,11 +11,11 @@ at the CLI; `alter model inspect <path>` remains the execution-manifest path.
 
 ## Supported checkpoint path
 
-The native execution path accepts local Hugging Face GPT-2-compatible causal language model directories with a usable local tokenizer and Safetensors weights. The loader uses local files only and does not enable model-supplied code. Unknown architectures, unsupported layouts, missing tokenizers, and ambiguous target-token mappings fail explicitly.
+The native execution path accepts local Hugging Face GPT-2-compatible causal language model directories with a usable local tokenizer and Safetensors weights. GPT-2 has the full tested intervention path described below. Llama has a separate, limited CPU-only path for MLP-channel ablation, attention/MLP output ablation or scaling, and reversible one-element weight masking. That path was exercised with a tiny locally initialized Transformers fixture only; pretrained Llama parity and quality improvement are unverified. Unknown architectures, unsupported layouts, missing tokenizers, and ambiguous target-token mappings fail explicitly.
 
 `alter-engine-runner` provides the local JSON-lines native interface on stdin/stdout. Its versioned protocol accepts local model paths and returns package versions, requested/actual device, loaded parameter dtype, per-file SHA-256 digests, and the manifest fingerprint. It opens no network listener and Transformers loading stays `local_files_only=True` with `trust_remote_code=False`.
 
-`alter_engine.family_adapters` maps GPT-2, Llama, Mistral, Qwen2, and GPT-NeoX/Pythia module names to the canonical hook vocabulary and can compare a local load with a Transformers reference. The Llama, Mistral, Qwen2, and GPT-NeoX/Pythia entries currently pass deterministic tiny-fixture hook/logit parity only. They are not enabled for native experiment metrics or interventions, and no pretrained-checkpoint results are available for them. The GPT-2 experiment boundary above remains the only one enabled for interventions.
+`alter_engine.family_adapters` maps GPT-2, Llama, Mistral, Qwen2, and GPT-NeoX/Pythia module names to the canonical hook vocabulary and can compare a local load with a Transformers reference. The Llama, Mistral, Qwen2, and GPT-NeoX/Pythia adapter parity records are deterministic tiny-fixture evidence. Only GPT-2 and the explicitly limited Llama path are enabled for native experiments. No pretrained Llama checkpoint result is available. Mistral, Qwen2, and GPT-NeoX/Pythia remain inspection and fixture-parity only.
 
 Mixtral and Qwen2 MoE remain inspection-only; their routing and mixture-of-experts module layouts do not yet have an adapter fixture.
 
@@ -36,11 +36,12 @@ byte cap. Browser and native metadata shard/tensor limits remain separate at
 Family adapter loading reads config and Safetensors headers before model
 construction. It estimates resident bytes from validated architecture
 dimensions and tensor metadata, reserves room for two float32-equivalent
-parameter copies, and checks available host memory and the selected CUDA or
-MPS memory report before `from_pretrained`. The estimate is a conservative
-admission check, not a measured peak-memory guarantee. Hook verification checks
-projected float32 capture bytes before copying hook values to CPU and keeps a
-second check after conversion.
+parameter copies, and checks available host memory before `from_pretrained`.
+Native model execution is CPU-only: CUDA and MPS are rejected before model
+allocation, and the native device probe does not query accelerator capacity.
+The estimate is a conservative admission check, not a measured peak-memory
+guarantee. Hook verification checks projected float32 capture bytes before
+copying hook values to CPU and keeps a second check after conversion.
 
 ## Experiment flow
 
@@ -48,7 +49,7 @@ second check after conversion.
 2. Load the model and tokenizer with remote code disabled.
 3. Tokenize each input and resolve exactly one target token.
 4. Run the baseline forward pass and measure target-token probability.
-5. Install a temporary intervention hook on the selected GPT-2 component.
+5. Install a temporary intervention hook on a component explicitly supported for the selected GPT-2 or Llama family.
 6. Run the same evaluation examples and collect modified measurements.
 7. Remove hooks, compare metrics, and optionally summarize selected activations.
 8. Emit a versioned experiment artifact with the model identity, evaluation, interventions, resource budget, measurements, warnings, and limitations.
@@ -61,9 +62,10 @@ The engine implements:
 
 - MLP-channel ablation: zero one intermediate MLP channel.
 - Attention-head ablation: zero the selected head's value projection in GPT-2's supported fused QKV layout.
-- Layer contribution ablation: remove the selected attention or MLP module output.
-- Activation scaling: multiply the selected attention or MLP module output by a bounded factor.
-- Weight masking: temporarily replace one flattened value in a supported named GPT-2 weight tensor for the modified pass, then restore it in memory. This does not write model files.
+- Layer contribution ablation: remove the selected attention or MLP module output for GPT-2 or Llama.
+- Activation scaling: multiply the selected attention or MLP module output by a bounded factor for GPT-2 or Llama.
+- Weight masking: temporarily replace one flattened value in a supported named GPT-2 or Llama weight tensor for the modified pass, then restore it in memory. This does not write model files.
+- Llama MLP-channel ablation: zero one intermediate channel in the Llama MLP up-projection output.
 
 An importance scan evaluates a bounded candidate list one candidate at a time, measures the difference on the supplied examples, and ranks candidates by absolute effect. It is an ablation ranking, not ACDC or another full automated circuit-discovery method.
 
@@ -81,6 +83,70 @@ failures, and reports completed/failed counts, mean/median paired effects,
 dispersion, and an optional deterministic bootstrap interval. Aggregate values
 use completed rows only and are explicitly labeled exploratory.
 
+## Autonomous optimizer — bounded GPT-2 slice
+
+`experiment optimize <model-path> --request <json-file> --json` runs the
+current native optimizer. It generates a deterministic pool of at most eight
+GPT-2 candidates from four intervention kinds: MLP-channel ablation,
+attention-head ablation, layer-contribution ablation, and activation scaling.
+The caller supplies one directly paired objective metric and sets of named
+regression metrics. Target-token probability, logit difference, and
+cross-entropy are supported; perplexity is rejected for optimization because
+the current engine defines it as `exp(mean cross-entropy)`, not a mean of
+paired per-example perplexities.
+
+Candidate selection and iterative stacking use development data only. The
+engine reloads the original checkpoint for each candidate, applies the
+current proposal in memory, cleans temporary hooks/masks after each evaluation,
+and checks development regression limits. It evaluates the final cumulative
+proposal once on held-out objective and regression sets. It rejects the whole
+proposal if the threshold, any regression limit, the paired sign-flip test, or
+the one-sided paired bootstrap lower bound fails. The held-out split is never
+used to rank or retry candidates. A one-pair held-out run is reported as
+statistically unverified and cannot be accepted.
+
+Every evaluation set carries dataset id, revision, split, source, and a
+lowercase SHA-256 over the complete RFC 8785/JCS canonical `EvaluationSpec`.
+The engine verifies this hash before loading model weights and rejects exact
+semantic row overlap between development and held-out sets. Dataset source and
+split independence remain caller-attested; a digest and row-disjointness do
+not prove independent provenance. Result JSON contains numeric evidence and
+dataset descriptors but never evaluation prompts.
+
+Optimizer limits are stricter than the general experiment defaults: at most
+eight candidates and eight iterations; 128–10,000 statistical resamples;
+alpha from 0.0001 through 0.4999; and zero GPU bytes. Aggregate evaluation
+examples and total forward passes must fit the request resource budget. Search
+progress is written to stderr so stdout remains a single JSON result envelope.
+The optimizer result contains an intervention configuration, not changed
+checkpoint weights. GPT-2 manifests advertise this operation; other family
+names do not gain it by inference.
+
+`export_optimized_checkpoint` is a local Python API. It checks the source
+checkpoint content hash, accepts only interventions it can represent exactly,
+writes Safetensors and tokenizer files to a new directory, reloads the output,
+and compares logits with the accepted intervention stack. The CLI exposes
+`experiment optimize --export-checkpoint` and `experiment export-checkpoint`;
+MCP exposes `alter_export_optimized_checkpoint` through its local bridge. The
+SDK validates the versioned request, result, and history contracts; it does
+not write checkpoint files. The browser Workbench does not export native GPT-2
+checkpoints. One accepted pinned pretrained result was exported and
+independently reloaded with a maximum logit difference of `0.0` at tolerance
+`1e-5`. The source is preserved. The CLI can restore the exact original source
+into a new directory after checking the exported checkpoint and history. It
+does not remove an individual history entry or reevaluate a shortened stack;
+those actions are not implemented in the Workbench or MCP either.
+
+The GPT-2 optimizer is mechanically tested on deterministic, locally
+initialized fixtures. Those tests cover candidate iterations, the one-time
+held-out gate, rejection, fresh-load rollback, hook cleanup, and export parity.
+One pinned public GPT-2 run also passed a narrow held-out correct-answer-marker
+probability gate; exact same-sample replication matched its selected
+interventions and export hashes. A separate answer-accuracy check found no
+change. This objective is not task accuracy or a general capability measure.
+See the [public evaluation bundle](../research/experiments/2026-12-26-gpt2-public-evaluation/README.md)
+and [ADR 0006](../decisions/ADR-0006-bounded-gpt2-optimizer.md).
+
 ## Resource boundaries
 
 Defaults from `DEFAULT_BUDGET` apply to the standalone native engine/CLI:
@@ -89,7 +155,7 @@ Defaults from `DEFAULT_BUDGET` apply to the standalone native engine/CLI:
 | --- | ---: |
 | Model files | 10 GiB combined |
 | Estimated CPU model memory | 32 GiB |
-| CUDA model memory | 0 bytes (CUDA execution requires an explicit positive budget) |
+| Native GPU memory | Not used; CUDA and MPS execution are rejected |
 | Context | 1,024 tokens |
 | Batch size | 1 |
 | Evaluation examples | 128 |
@@ -102,9 +168,9 @@ The JSON-lines runner clamps its operation to the shared 120-second maximum,
 including identity hashing and metadata preflight. It can honor a shorter
 request budget. It does not change the separate 30-minute CLI default.
 
-The CPU estimate is three times the total model-file size; CUDA checks reported free memory and MPS checks PyTorch's recommended process memory minus current MPS allocation. `maxGpuBytes` must be positive for either accelerator. These estimates are admission controls, not measurements of the process's actual peak resident memory. The engine does not promise that all allocations are captured by the estimate. A tiny local GPT-2 fixture completed on MPS on the current development host; CUDA was not tested by this work.
+The CPU estimate is three times the total model-file size. It is an admission control, not a measurement of process peak memory, and the engine does not promise that every allocation is captured by the estimate. Native CPU-only execution does not use the browser WebGPU allocation budget. Browser execution has its own 512 MiB Alter-owned buffer cap and cannot report total device free memory; see [ADR 0004](../decisions/ADR-0004-cpu-native-bounded-webgpu.md).
 
-MLX is unsupported by the current native runner. It uses PyTorch Transformers model classes, while MLX inference requires a separate model-loading and execution backend. A request for the `mlx` device fails with `BACKEND_UNAVAILABLE`.
+MLX, CUDA, and MPS native execution are unsupported. The PyTorch Transformers runner is deliberately CPU-only; requests for GPU devices fail with `BACKEND_UNAVAILABLE` before model loading.
 
 The local runner and adapter evidence boundary are recorded in [ADR 0001](../decisions/0001-local-native-runner-and-family-parity.md).
 
@@ -123,6 +189,14 @@ With TRANSFORMERS_OFFLINE=1 and HF_HUB_OFFLINE=1, a CPU run used one example and
 This is one bounded compatibility smoke test on this checkpoint, not a quality or capability benchmark. It does not verify CUDA execution, browser execution, or all GPT-2 variants.
 
 A second offline CPU run on the same pinned checkpoint used reversible weight masking on `transformer.h.0.mlp.c_fc.weight` (flat index 0, replacement value 0) and logit difference for `Paris` versus `London`. The baseline was 2.7228546142578125, the modified value was 2.7230606079101562, and the delta was +0.00020599365234375; artifact `e85133ed-242f-417d-81fb-af510ba7ff97.alter` passed verification. The model file SHA-256 was unchanged before and after. This single CLI run verifies that operation on this checkpoint; it is not a broad performance or model-quality benchmark.
+
+The limited Llama path was tested with a deterministic one-layer local
+Transformers fixture. On one target-token probability example, the baseline
+was `0.23645253479480743` and the modified result was `0.2364620715379715`
+(delta `+9.5367431640625e-06`) after MLP output scaling to zero. The temporary
+hook was removed after the run. This verifies the intervention code path on a
+randomly initialized fixture only; it is not evidence of pretrained parity or
+model-quality improvement.
 
 ## Current verification status
 

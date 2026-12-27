@@ -1,15 +1,21 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   ALTER_SCHEMA_VERSION,
   isEngineErrorCode,
+  validateCheckpointExportRequestV1,
+  validateCheckpointExportResultV1,
   validateExperimentArtifact,
   validateExperimentResult,
   validateEvaluationSpec,
   validateModelManifest,
   validateExperimentSpec,
+  validateOptimizationRequest,
+  validateOptimizationResult,
   type EngineError,
+  type CheckpointExportRequestV1,
   type ExperimentSpec,
+  type OptimizationRequest,
   type BackendCapabilities,
   type ModelManifest,
   type RemoteOperation,
@@ -31,6 +37,7 @@ import {
   type McpJobOutput,
   type McpLimits,
   type ModelRecord,
+  type CheckpointExportBridgeContext,
   type PublicJobStatus,
   type ScanRequest,
   type SessionSummary,
@@ -70,7 +77,10 @@ export class AlterMcpError extends Error {
   }
 }
 
-interface ModelState extends ModelRecord {}
+interface ModelState extends ModelRecord {
+  /** Native engine ID is private to the authenticated local bridge. */
+  engineModelId: string;
+}
 
 interface ExperimentDraft {
   experimentId: string;
@@ -117,9 +127,23 @@ const BUDGET_KEYS = [
   "maxCandidateComponents", "maxEvaluationExamples", "maxForwardPasses", "maxOperationMs",
   "maxConcurrentExperiments",
 ] as const satisfies readonly (keyof McpLimits["resourceBudget"])[];
+const OPTIMIZER_MAX_CANDIDATES = 8;
+const OPTIMIZER_MAX_ITERATIONS = 8;
+const OPTIMIZER_MAX_RESAMPLES = 10_000;
 
 function safeModelId(modelId: string): boolean {
   return /^mdl_[A-Za-z0-9_-]{16,64}$/.test(modelId);
+}
+
+function safeNativeModelId(value: string): boolean {
+  if (!value || value.length > 193 || value.startsWith("/") || value.startsWith("\\") || value.startsWith("~") || /[\\\r\n\0]/.test(value) || /^[A-Za-z]:/.test(value)) return false;
+  const parts = value.split("/");
+  return parts.length <= 2 && parts.every((part) => part.length > 0 && part.length <= 96
+    && /^[A-Za-z0-9._-]+$/.test(part)
+    && !new Set([".", ".."]).has(part)
+    && !part.startsWith(".") && !part.startsWith("-")
+    && !part.endsWith(".") && !part.endsWith("-")
+    && !part.includes("..") && !part.includes("--"));
 }
 
 function closeEnough(actual: number, expected: number): boolean {
@@ -141,6 +165,16 @@ function notFound(): AlterMcpError {
 
 function safeJsonSize(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value), "utf8");
+}
+
+function sha256Text(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function safeExportName(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(value)
+    && !value.endsWith(".")
+    && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i.test(value);
 }
 
 function validateTensorStats(input: unknown): TensorStatsResult | undefined {
@@ -212,6 +246,16 @@ function validateJobOutput(operation: RemoteOperation, input: unknown): McpJobOu
   if (operation === "scan_components") {
     const result = validateScanResult(value.result);
     return result ? { kind: "component-scan", result } : undefined;
+  }
+  if (operation === "optimize_model") {
+    if (value.kind !== "optimization") return undefined;
+    const result = validateOptimizationResult(value.result);
+    return result.valid && result.value ? { kind: "optimization", result: result.value } : undefined;
+  }
+  if (operation === "export_checkpoint") {
+    if (value.kind !== "checkpoint-export") return undefined;
+    const result = validateCheckpointExportResultV1(value.result);
+    return result.valid && result.value ? { kind: "checkpoint-export", result: result.value } : undefined;
   }
   return undefined;
 }
@@ -344,6 +388,191 @@ function scanOutputMatchesRequest(request: ScanRequest, output: Extract<McpJobOu
     if (request.evaluation.metric === "target-token-probability" && metrics.meanProbabilityDelta !== undefined
       && !closeEnough(metrics.meanProbabilityDelta, delta)) return false;
     return true;
+  });
+}
+
+function optimizationOutputMatchesRequest(
+  optimizationId: string,
+  request: OptimizationRequest,
+  output: Extract<McpJobOutput, { kind: "optimization" }>,
+  manifest: ModelManifest | undefined,
+): boolean {
+  const { result } = output;
+  const expectedProvenance = {
+    development: request.development.dataset,
+    developmentRegressionSets: request.developmentRegressionSets.map((set) => ({ name: set.name, dataset: set.evaluation.dataset })),
+    heldOut: request.heldOut.dataset,
+    heldOutRegressionSets: request.heldOutRegressionSets.map((set) => ({ name: set.name, dataset: set.evaluation.dataset })),
+  };
+  const evaluationSummaryMatches = (summary: { metric: string; exampleCount: number }, evaluation: OptimizationRequest["development"]["evaluation"]): boolean =>
+    summary.metric === evaluation.metric && summary.exampleCount === evaluation.examples.length;
+  const regressionChecksMatch = (
+    checks: Array<{ name: string; maxWorsening: number; baseline: { metric: string; exampleCount: number }; modified: { metric: string; exampleCount: number } }>,
+    requested: OptimizationRequest["developmentRegressionSets"],
+  ): boolean => checks.length === requested.length && checks.every((check, index) => {
+    const spec = requested[index];
+    return check.name === spec.name
+      && check.maxWorsening === spec.maxWorsening
+      && evaluationSummaryMatches(check.baseline, spec.evaluation.evaluation)
+      && evaluationSummaryMatches(check.modified, spec.evaluation.evaluation);
+  });
+  const developmentMatches = (
+    development: { baseline: { metric: string; exampleCount: number }; modified: { metric: string; exampleCount: number } },
+    regressionChecks: Parameters<typeof regressionChecksMatch>[0],
+    evaluation: OptimizationRequest["development"],
+    regressionSets: OptimizationRequest["developmentRegressionSets"],
+  ): boolean => evaluationSummaryMatches(development.baseline, evaluation.evaluation)
+    && evaluationSummaryMatches(development.modified, evaluation.evaluation)
+    && regressionChecksMatch(regressionChecks, regressionSets);
+  const heldOutRegressionsMatch = result.heldOutRegressionSets.length === request.heldOutRegressionSets.length
+    && result.heldOutRegressionSets.every((check, index) => {
+      const spec = request.heldOutRegressionSets[index];
+      return check.name === spec.name
+        && check.maxWorsening === spec.maxWorsening
+        && evaluationSummaryMatches(check.baseline, spec.evaluation.evaluation)
+        && evaluationSummaryMatches(check.modified, spec.evaluation.evaluation);
+    });
+  const maximumRankings = request.searchSpace.maxCandidates * request.maxIterations;
+  if (
+    !manifest
+    || manifest.modelId !== request.modelId
+    || result.optimizationId !== optimizationId
+    || result.modelId !== request.modelId
+    || result.backend !== "pytorch-cpu"
+    || !manifest.checkpointContent
+    || !isDeepStrictEqual(result.sourceCheckpoint, manifest.checkpointContent)
+    || !isDeepStrictEqual(result.objective, request.objective)
+    || !isDeepStrictEqual(result.datasetProvenance, expectedProvenance)
+    || result.iterations.length > request.maxIterations
+    || result.developmentRankings.length > maximumRankings
+    || result.iterations.some((iteration) => iteration.iteration > request.maxIterations)
+    || result.developmentRankings.some((ranking) => ranking.iteration > request.maxIterations)
+    || result.proposedInterventions.length > request.maxIterations
+    || result.acceptedInterventions.length > result.proposedInterventions.length
+    || (result.status !== "no-candidate" && !heldOutRegressionsMatch)
+    || result.resourceUsage.forwardPasses > request.resourceBudget.maxForwardPasses
+    || result.resourceUsage.elapsedMs > request.resourceBudget.maxOperationMs
+    || result.resourceUsage.modelLoads > request.searchSpace.maxCandidates * request.maxIterations + 1
+  ) return false;
+
+  const requestedKinds = new Set<string>(request.searchSpace.interventionKinds);
+  const requestedLayers = request.searchSpace.layers === undefined ? undefined : new Set(request.searchSpace.layers);
+  const candidateMatchesSearch = (candidate: { kind: string; layer?: number; scale?: number }): boolean =>
+    requestedKinds.has(candidate.kind)
+    && (requestedLayers === undefined || (candidate.layer !== undefined && requestedLayers.has(candidate.layer)))
+    && (candidate.kind !== "activation-scaling" || request.searchSpace.activationScales === undefined || (candidate.scale !== undefined && request.searchSpace.activationScales.includes(candidate.scale)));
+  if (
+    [...result.proposedInterventions, ...result.acceptedInterventions].some((candidate) => !candidateMatchesSearch(candidate))
+    || result.developmentRankings.some((ranking) => !candidateMatchesSearch(ranking.candidate)
+      || !developmentMatches(ranking.development, ranking.developmentRegressionChecks, request.development, request.developmentRegressionSets))
+    || result.iterations.some((iteration) => !candidateMatchesSearch(iteration.candidate)
+      || !developmentMatches(iteration.development, iteration.developmentRegressionChecks, request.development, request.developmentRegressionSets))
+  ) return false;
+
+  if (result.status === "no-candidate") {
+    return result.iterations.length === 0
+      && result.proposedInterventions.length === 0
+      && result.acceptedInterventions.length === 0
+      && result.heldOut === null
+      && result.heldOutRegressionSets.length === 0
+      && result.statisticalSupport.status === "unverified"
+      && result.statisticalSupport.sampleCount === 0
+      && result.statisticalSupport.pValue === null
+      && result.statisticalSupport.oneSidedLowerConfidenceBound === null;
+  }
+  if (!result.heldOut || !evaluationSummaryMatches(result.heldOut.baseline, request.heldOut.evaluation)
+    || !evaluationSummaryMatches(result.heldOut.modified, request.heldOut.evaluation)
+    || result.heldOut.minimumHeldOutImprovement !== request.objective.minimumHeldOutImprovement
+    || result.heldOut.statistics.sampleCount !== result.heldOut.pairedImprovements.length
+    || result.heldOut.statistics.method !== result.statisticalSupport.method
+    || result.heldOut.statistics.alpha !== result.statisticalSupport.alpha
+    || result.heldOut.statistics.seed !== result.statisticalSupport.seed
+    || result.heldOut.statistics.resamples !== result.statisticalSupport.resamples
+    || result.heldOut.statistics.sampleCount !== result.statisticalSupport.sampleCount
+    || result.heldOut.statistics.pValue !== result.statisticalSupport.pValue
+    || result.heldOut.statistics.oneSidedLowerConfidenceBound !== result.statisticalSupport.oneSidedLowerConfidenceBound) return false;
+  if (result.statisticalSupport.alpha !== request.statisticalTest.alpha
+    || result.statisticalSupport.seed !== request.statisticalTest.seed
+    || result.statisticalSupport.resamples !== request.statisticalTest.resamples) return false;
+  if (result.status === "accepted") {
+    return result.proposedInterventions.length > 0
+      && isDeepStrictEqual(result.acceptedInterventions, result.proposedInterventions)
+      && result.heldOut !== null
+      && result.heldOut.objectivePassed
+      && result.heldOutRegressionSets.every((set) => set.passed)
+      && result.statisticalSupport.status === "supported";
+  }
+  return result.proposedInterventions.length > 0
+    && result.acceptedInterventions.length === 0
+    && result.heldOut !== null
+    && !(result.heldOut.objectivePassed
+      && result.heldOutRegressionSets.every((set) => set.passed)
+      && result.statisticalSupport.status === "supported");
+}
+
+function checkpointExportOutputMatchesRequest(
+  request: CheckpointExportRequestV1,
+  output: Extract<McpJobOutput, { kind: "checkpoint-export" }>,
+  optimization: Extract<McpJobOutput, { kind: "optimization" }> | undefined,
+  optimizationRequest: OptimizationRequest | undefined,
+  bridgeContext: CheckpointExportBridgeContext,
+  manifest: ModelManifest | undefined,
+): boolean {
+  if (!optimization || !optimizationRequest || !manifest?.checkpointContent) return false;
+  const source = optimization.result;
+  const result = output.result;
+  const history = result.history;
+  const acceptedRecords = history.modifications.filter((record) => record.decision.status === "accepted");
+  if (
+    source.status !== "accepted"
+    || source.acceptedInterventions.length === 0
+    || optimizationRequest.modelId !== request.modelId
+    || request.modelId !== source.modelId
+    || request.optimizationId !== source.optimizationId
+    || request.expectedSourceCheckpointSha256 !== source.sourceCheckpoint.sha256
+    || request.expectedSourceCheckpointSha256 !== manifest.checkpointContent.sha256
+    || result.exportId !== request.exportId
+    || result.modelId !== request.modelId
+    || result.optimizationId !== request.optimizationId
+    || result.sourceCheckpointSha256 !== request.expectedSourceCheckpointSha256
+    || !isDeepStrictEqual(history.sourceCheckpoint, source.sourceCheckpoint)
+    || !isDeepStrictEqual(history.sourceCheckpoint, manifest.checkpointContent)
+    || !isDeepStrictEqual(history.currentCheckpoint, result.outputCheckpoint)
+    || result.maxAbsLogitDifference > result.absoluteTolerance
+    || acceptedRecords.length !== source.acceptedInterventions.length
+    || !isDeepStrictEqual(acceptedRecords.map((record) => record.method.configuration), source.acceptedInterventions)
+    || history.modifications.some((record) =>
+      record.reproducibility.optimizationId !== request.optimizationId
+      || record.reproducibility.requestSha256 !== bridgeContext.requestSha256
+      || record.reproducibility.resultSha256 !== bridgeContext.resultSha256
+      || record.reversal.sourceCheckpointSha256 !== request.expectedSourceCheckpointSha256)
+  ) return false;
+
+  const heldOut = source.heldOut;
+  const finalAccepted = acceptedRecords.at(-1);
+  if (!heldOut || !finalAccepted || finalAccepted.evaluation.scope !== "held-out") return false;
+  const objective = finalAccepted.evaluation.objective;
+  if (
+    objective.metric !== source.objective.metric
+    || objective.direction !== source.objective.direction
+    || !isDeepStrictEqual(objective.baseline, heldOut.baseline)
+    || !isDeepStrictEqual(objective.modified, heldOut.modified)
+    || objective.orientedImprovement !== heldOut.orientedImprovement
+    || objective.minimumImprovement !== heldOut.minimumHeldOutImprovement
+    || objective.passed !== heldOut.objectivePassed
+    || finalAccepted.evaluation.regressionSets.length !== source.heldOutRegressionSets.length
+  ) return false;
+  return finalAccepted.evaluation.regressionSets.every((check, index) => {
+    const expected = source.heldOutRegressionSets[index];
+    const requested = optimizationRequest.heldOutRegressionSets[index];
+    return check.name === expected.name
+      && check.metric === requested.evaluation.evaluation.metric
+      && check.direction === requested.direction
+      && isDeepStrictEqual(check.baseline, expected.baseline)
+      && isDeepStrictEqual(check.modified, expected.modified)
+      && check.orientedWorsening === expected.orientedWorsening
+      && check.maxWorsening === expected.maxWorsening
+      && check.passed === expected.passed;
   });
 }
 
@@ -480,7 +709,13 @@ export class AlterMcpService {
   }
 
   nextBridgeJob(token: string | undefined, sessionId: string): McpJob | undefined {
-    return this.nextJob(this.authenticateBridge(token, sessionId));
+    const session = this.authenticateBridge(token, sessionId);
+    const job = this.nextJob(session);
+    if (!job || job.operation !== "export_checkpoint") return job;
+    return {
+      ...job,
+      checkpointExportContext: this.#checkpointExportContext(session, job.request as CheckpointExportRequestV1),
+    };
   }
 
   getBridgeJobForToken(token: string | undefined, sessionId: string, jobId: string): McpJob {
@@ -517,7 +752,15 @@ export class AlterMcpService {
 
   registerModel(session: SessionState, input: unknown): ModelManifest {
     if (safeJsonSize(input) > this.#limits.maxResultBytes) throw new AlterMcpError("MEMORY_BUDGET_EXCEEDED", "Model metadata exceeds the bridge result size limit.", 413);
-    const parsed = validateModelManifest(input);
+    const submitted = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : undefined;
+    const nativeModelId = submitted?.nativeModelId;
+    const manifestInput = submitted && Object.hasOwn(submitted, "nativeModelId")
+      ? Object.fromEntries(Object.entries(submitted).filter(([key]) => key !== "nativeModelId"))
+      : input;
+    if (nativeModelId !== undefined && (typeof nativeModelId !== "string" || !safeNativeModelId(nativeModelId))) {
+      throw inputError("nativeModelId must be a safe model identifier supplied by the authenticated local bridge.");
+    }
+    const parsed = validateModelManifest(manifestInput);
     if (!parsed.valid || !parsed.value) throw inputError("The model manifest does not match the Alter v1 contract.", { errorCount: parsed.errors.length });
     const manifest = parsed.value;
     if (!safeModelId(manifest.modelId)) throw inputError("Model identifiers must be opaque mdl_ identifiers generated by the local bridge.");
@@ -528,6 +771,7 @@ export class AlterMcpService {
     const now = this.#now();
     session.models.set(manifest.modelId, {
       manifest: structuredClone(manifest),
+      engineModelId: typeof nativeModelId === "string" ? nativeModelId : existing?.engineModelId ?? manifest.modelId,
       registeredAt: existing?.registeredAt ?? iso(now),
       lastActiveAt: iso(now),
     });
@@ -617,6 +861,114 @@ export class AlterMcpService {
     if (!supportedKind) throw new AlterMcpError("OPERATION_UNSUPPORTED", "This component scan type is not supported.", 422);
     const experimentId = randomUUID();
     return makePublicJobStatus(this.#queue(session, "scan_components", experimentId, structuredClone(request)));
+  }
+
+  queueOptimization(
+    ownerId: string,
+    sessionId: string,
+    input: Omit<OptimizationRequest, "schemaVersion" | "optimizationId">,
+  ): PublicJobStatus {
+    const session = this.#ownedSession(ownerId, sessionId);
+    const model = this.#model(session, input.modelId);
+    if (!model.manifest.supportedOperations.includes("autonomous-optimization")) {
+      throw new AlterMcpError("OPERATION_UNSUPPORTED", "The connected model does not explicitly advertise autonomous optimization.", 422);
+    }
+    if (!model.manifest.checkpointContent) {
+      throw new AlterMcpError("MODEL_INVALID", "Autonomous optimization requires a manifest bound to exact checkpoint file hashes.", 422);
+    }
+    const optimizationId = randomUUID();
+    const parsed = validateOptimizationRequest({
+      ...input,
+      schemaVersion: ALTER_SCHEMA_VERSION,
+      optimizationId,
+    });
+    if (!parsed.valid || !parsed.value) {
+      throw inputError("The optimization request does not match the shared v1 contract.", { errorCount: parsed.errors.length });
+    }
+    const request = parsed.value;
+    if (request.resourceBudget.maxGpuBytes !== 0) {
+      throw new AlterMcpError("MEMORY_BUDGET_EXCEEDED", "Native optimizer requests must set maxGpuBytes to 0.", 413, false, { requested: request.resourceBudget.maxGpuBytes, maximum: 0 });
+    }
+    this.#validateBudget(request.resourceBudget);
+    if (request.searchSpace.maxCandidates > Math.min(OPTIMIZER_MAX_CANDIDATES, request.resourceBudget.maxCandidateComponents)) {
+      throw new AlterMcpError("MEMORY_BUDGET_EXCEEDED", "Optimizer candidates exceed the native or server limit.", 413, false, { requested: request.searchSpace.maxCandidates, maximum: Math.min(OPTIMIZER_MAX_CANDIDATES, request.resourceBudget.maxCandidateComponents) });
+    }
+    if (request.maxIterations > OPTIMIZER_MAX_ITERATIONS) {
+      throw new AlterMcpError("MEMORY_BUDGET_EXCEEDED", "Optimizer iterations exceed the native limit.", 413, false, { requested: request.maxIterations, maximum: OPTIMIZER_MAX_ITERATIONS });
+    }
+    if (request.statisticalTest.resamples > OPTIMIZER_MAX_RESAMPLES) {
+      throw new AlterMcpError("MEMORY_BUDGET_EXCEEDED", "Statistical resamples exceed the native optimizer limit.", 413, false, { requested: request.statisticalTest.resamples, maximum: OPTIMIZER_MAX_RESAMPLES });
+    }
+    const evaluationSets = [
+      request.development,
+      ...request.developmentRegressionSets.map((set) => set.evaluation),
+      request.heldOut,
+      ...request.heldOutRegressionSets.map((set) => set.evaluation),
+    ];
+    const totalExamples = evaluationSets.reduce((sum, set) => sum + set.evaluation.examples.length, 0);
+    if (totalExamples > this.#limits.resourceBudget.maxEvaluationExamples || totalExamples > request.resourceBudget.maxEvaluationExamples) {
+      throw new AlterMcpError("MEMORY_BUDGET_EXCEEDED", "Combined development and held-out examples exceed the optimizer evaluation limit.", 413, false, { requested: totalExamples, maximum: Math.min(this.#limits.resourceBudget.maxEvaluationExamples, request.resourceBudget.maxEvaluationExamples) });
+    }
+    if (request.searchSpace.interventionKinds.some((kind) => !model.manifest.supportedOperations.includes(kind))) {
+      throw new AlterMcpError("OPERATION_UNSUPPORTED", "The connected model does not advertise every requested optimizer intervention.", 422);
+    }
+    const developmentExamples = request.development.evaluation.examples.length
+      + request.developmentRegressionSets.reduce((sum, set) => sum + set.evaluation.evaluation.examples.length, 0);
+    const heldOutExamples = request.heldOut.evaluation.examples.length
+      + request.heldOutRegressionSets.reduce((sum, set) => sum + set.evaluation.evaluation.examples.length, 0);
+    const iterationCount = Math.min(request.maxIterations, request.searchSpace.maxCandidates);
+    const candidateEvaluations = Array.from({ length: iterationCount }, (_, index) => request.searchSpace.maxCandidates - index)
+      .reduce((sum, count) => sum + count, 0);
+    const requiredForwardPasses = candidateEvaluations * developmentExamples * 2 + heldOutExamples * 2;
+    if (requiredForwardPasses > request.resourceBudget.maxForwardPasses) {
+      throw new AlterMcpError("MEMORY_BUDGET_EXCEEDED", "The declared optimizer search and held-out gate exceed maxForwardPasses.", 413, false, { requested: requiredForwardPasses, maximum: request.resourceBudget.maxForwardPasses });
+    }
+    if (request.resourceBudget.maxModelBytes < model.manifest.totalFileBytes) {
+      throw new AlterMcpError("MODEL_TOO_LARGE", "The connected model is larger than the requested maxModelBytes budget.", 413);
+    }
+    if (model.manifest.estimatedExecutionBytes !== undefined && model.manifest.estimatedExecutionBytes > request.resourceBudget.maxCpuBytes) {
+      throw new AlterMcpError("MEMORY_BUDGET_EXCEEDED", "The model's estimated execution memory exceeds maxCpuBytes.", 413);
+    }
+    if (request.resourceBudget.maxConcurrentExperiments !== 1 || this.#limits.resourceBudget.maxConcurrentExperiments !== 1) {
+      throw new AlterMcpError("OPERATION_UNSUPPORTED", "The native optimizer supports one concurrent experiment per process.", 422);
+    }
+    const job = this.#queue(session, "optimize_model", optimizationId, request);
+    return makePublicJobStatus(job);
+  }
+
+  queueCheckpointExport(
+    ownerId: string,
+    sessionId: string,
+    input: Omit<CheckpointExportRequestV1, "schemaVersion" | "exportId">,
+  ): PublicJobStatus {
+    if (!safeExportName(input.destinationName)) throw inputError("destinationName must be a safe, portable basename.");
+    const session = this.#ownedSession(ownerId, sessionId);
+    const model = this.#model(session, input.modelId);
+    if (!model.manifest.supportedOperations.includes("autonomous-optimization")) {
+      throw new AlterMcpError("OPERATION_UNSUPPORTED", "Checkpoint export requires a model that advertises autonomous optimization.", 422);
+    }
+    const optimizationJob = this.#completedOptimization(session, input.optimizationId);
+    const source = (optimizationJob.output as Extract<McpJobOutput, { kind: "optimization" }>).result;
+    if (optimizationJob.request.modelId !== input.modelId || source.modelId !== input.modelId) throw notFound();
+    if (source.status !== "accepted" || source.acceptedInterventions.length === 0) {
+      throw new AlterMcpError("OPERATION_UNSUPPORTED", "Only an accepted optimization with at least one retained intervention can be exported.", 422);
+    }
+    if (!model.manifest.checkpointContent || source.sourceCheckpoint.sha256 !== model.manifest.checkpointContent.sha256) {
+      throw new AlterMcpError("MODEL_INVALID", "The accepted optimization no longer matches the registered source checkpoint.", 409);
+    }
+    const exportId = randomUUID();
+    const parsed = validateCheckpointExportRequestV1({
+      schemaVersion: ALTER_SCHEMA_VERSION,
+      exportId,
+      ...input,
+    });
+    if (!parsed.valid || !parsed.value) throw inputError("The checkpoint export request does not match the shared v1 contract.", { errorCount: parsed.errors.length });
+    if (parsed.value.expectedSourceCheckpointSha256 !== source.sourceCheckpoint.sha256) {
+      throw new AlterMcpError("MODEL_INVALID", "expectedSourceCheckpointSha256 does not match the accepted optimization source.", 409);
+    }
+    this.#checkpointExportContext(session, parsed.value);
+    const job = this.#queue(session, "export_checkpoint", exportId, parsed.value);
+    return makePublicJobStatus(job);
   }
 
   getExperimentStatus(ownerId: string, sessionId: string, experimentId: string): PublicJobStatus {
@@ -764,6 +1116,24 @@ export class AlterMcpService {
       const manifest = session.models.get(request.modelId)?.manifest;
       if (!scanOutputMatchesRequest(request, output, manifest)) throw inputError("Bridge scan result does not match the queued model, metric, candidate bounds, or result contract.");
     }
+    if (output.kind === "optimization") {
+      const request = job.request as OptimizationRequest;
+      const manifest = session.models.get(request.modelId)?.manifest;
+      if (!optimizationOutputMatchesRequest(job.experimentId, request, output, manifest)) {
+        throw inputError("Bridge optimization result does not match the queued model, dataset provenance, objective, candidate search, budget, or outcome contract.");
+      }
+    }
+    if (output.kind === "checkpoint-export") {
+      const request = job.request as CheckpointExportRequestV1;
+      const optimizationJob = this.#completedOptimization(session, request.optimizationId);
+      const optimizationOutput = optimizationJob.output?.kind === "optimization" ? optimizationJob.output : undefined;
+      const optimizationRequest = optimizationJob.request as OptimizationRequest;
+      const context = this.#checkpointExportContext(session, request);
+      const manifest = session.models.get(request.modelId)?.manifest;
+      if (!checkpointExportOutputMatchesRequest(request, output, optimizationOutput, optimizationRequest, context, manifest)) {
+        throw inputError("Bridge checkpoint export receipt or history does not match the accepted optimization, source checkpoint, reproducibility hashes, or verified output.");
+      }
+    }
     job.output = output;
     job.status = "completed";
     job.updatedAt = iso(this.#now());
@@ -879,6 +1249,47 @@ export class AlterMcpService {
     }
   }
 
+  #completedOptimization(session: SessionState, optimizationId: string): McpJob {
+    const jobId = session.experimentToJob.get(optimizationId);
+    const job = jobId ? session.jobs.get(jobId) : undefined;
+    if (!job || job.operation !== "optimize_model") throw notFound();
+    if (job.status !== "completed" || job.output?.kind !== "optimization") {
+      throw new AlterMcpError("INVALID_REQUEST", "The requested optimization has no completed result yet.", 409, true, { status: job.status });
+    }
+    return job;
+  }
+
+  #checkpointExportContext(session: SessionState, request: CheckpointExportRequestV1): CheckpointExportBridgeContext {
+    const optimizationJob = this.#completedOptimization(session, request.optimizationId);
+    const model = this.#model(session, request.modelId);
+    const optimizationRequest = optimizationJob.request as OptimizationRequest;
+    const optimizationResult = (optimizationJob.output as Extract<McpJobOutput, { kind: "optimization" }>).result;
+    if (
+      optimizationRequest.modelId !== request.modelId
+      || optimizationResult.modelId !== request.modelId
+      || optimizationResult.status !== "accepted"
+      || optimizationResult.acceptedInterventions.length === 0
+      || !model.manifest.checkpointContent
+      || optimizationResult.sourceCheckpoint.sha256 !== request.expectedSourceCheckpointSha256
+      || optimizationResult.sourceCheckpoint.sha256 !== model.manifest.checkpointContent.sha256
+    ) throw new AlterMcpError("MODEL_INVALID", "The accepted optimization no longer matches the registered source checkpoint.", 409);
+
+    const requestJson = JSON.stringify({ ...optimizationRequest, modelId: model.engineModelId });
+    const resultJson = JSON.stringify({ ...optimizationResult, modelId: model.engineModelId });
+    if (Buffer.byteLength(requestJson, "utf8") > this.#limits.maxRequestBytes) {
+      throw new AlterMcpError("MEMORY_BUDGET_EXCEEDED", "The optimization request exceeds the MCP bridge transfer limit.", 413);
+    }
+    if (Buffer.byteLength(resultJson, "utf8") > this.#limits.maxResultBytes) {
+      throw new AlterMcpError("MEMORY_BUDGET_EXCEEDED", "The optimization result exceeds the MCP bridge transfer limit.", 413);
+    }
+    return {
+      requestJson,
+      resultJson,
+      requestSha256: sha256Text(requestJson),
+      resultSha256: sha256Text(resultJson),
+    };
+  }
+
   #completedExperiment(session: SessionState, experimentId: string): McpJobOutput {
     const jobId = session.experimentToJob.get(experimentId);
     const job = jobId ? session.jobs.get(jobId) : undefined;
@@ -913,7 +1324,7 @@ export class AlterMcpService {
       sessionId: session.sessionId,
       createdAt: session.createdAt,
       expiresAt: iso(session.lastActiveAtMs + this.#limits.sessionIdleMs),
-      allowedOperations: ["run_experiment", "scan_components", "get_tensor_stats"],
+      allowedOperations: ["run_experiment", "scan_components", "get_tensor_stats", "optimize_model", "export_checkpoint"],
       connectionMode: "polling",
     };
   }

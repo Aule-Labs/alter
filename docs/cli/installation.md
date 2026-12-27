@@ -35,7 +35,7 @@ node packages/cli/bin/alter.js --help
 node packages/cli/bin/alter.js doctor --json
 ```
 
-`doctor` exits with code 1 when native dependencies are missing and reports Python, PyTorch, Transformers, Safetensors, and CUDA availability. Help and version work without native dependencies.
+`doctor` exits with code 1 when native dependencies are missing and reports the installed Python, PyTorch, Transformers, and Safetensors versions. Native execution is CPU-only; device-wide GPU availability and free memory remain unknown and are not queried. Help and version work without native dependencies.
 
 To select a specific interpreter, set `ALTER_PYTHON` to that executable. Install the engine dependencies into the same environment. On Windows the default CLI search uses `py -3` before `python`; on macOS/Linux it tries `python3` then `python`.
 

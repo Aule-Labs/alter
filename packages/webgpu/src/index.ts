@@ -6,6 +6,8 @@ export * from "./strict-json.js";
 export * from "./webgpu.js";
 export * from "./fixtures.js";
 export * from "./dense-safetensors.js";
+export * from "./dense-optimizer.js";
+export * from "./gpt2-cpu.js";
 export * from "./device-probe.js";
 export * from "./device-benchmark.js";
 export * from "./weight-diff-browser.js";

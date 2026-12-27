@@ -4,20 +4,27 @@
 
 A family adapter maps a local Transformers model implementation onto Alter's versioned, family-neutral `ModelSpec` and canonical hook vocabulary. It separates architecture-specific module paths from the labels used by analysis tools.
 
-The implementation and deterministic fixture suite merged in [Alter PR #9](https://github.com/Aule-Labs/alter/pull/9) at `54b1b2e`; the pushed source head was `6195094`. Exact-head GitHub CI run [51127354079](https://github.com/Aule-Labs/alter/actions/runs/51127354079) passed both required jobs. The local native suite passed 184/184, including all 24 family fixture cases. This evidence covers deterministic synthetic loader and hook comparisons only; the adapters are not connected to native experiment execution. The fixtures are not pretrained checkpoints, and the adapter layer does not enable native experiment metrics or interventions for Llama, Mistral, Qwen2, or GPT-NeoX/Pythia.
+The implementation and deterministic fixture suite merged in [Alter PR #9](https://github.com/Aule-Labs/alter/pull/9) at `54b1b2e`; the pushed source head was `6195094`. Exact-head GitHub CI run [51127354079](https://github.com/Aule-Labs/alter/actions/runs/51127354079) passed both required jobs. That historical run covered loader and hook comparisons only. The current local work adds CPU-only Llama baseline and limited intervention tests with a tiny randomly initialized fixture; no pretrained Llama checkpoint or quality improvement has been verified. Mistral, Qwen2, and GPT-NeoX/Pythia remain fixture-parity only.
 
 ## Contract
 
 The Python protocol is `FamilyAdapter` in `packages/engine/src/alter_engine/family_adapters.py`:
 
 - `detect(spec)` checks a serialized or typed `ModelSpec` against the adapter's family ID and accepted `modelType`. Detection routes metadata; it does not certify a checkpoint or advertise inference.
-- `load(weights, device="cpu", max_model_bytes=10 * 1024**3)` accepts a local model directory. `load_local` performs the same operation. The loader reads Safetensors metadata before construction, checks the model-size and estimated memory budgets, then calls Transformers with `local_files_only=True`, `trust_remote_code=False`, and `use_safetensors=True`. The default maximum model-byte budget is 10 GiB. Before construction, the loader measures available host RAM with `os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")`; if that source is unavailable or invalid, it falls back to `psutil.virtual_memory().available`. The optional native extra declares `psutil>=5.9.8,<8`; the pinned verification environment uses psutil 7.2.2. If neither source reports a positive available-memory value, loading fails closed with `MEMORY_BUDGET_EXCEEDED`. The CPU construction budget is `min(measured available RAM, 32 GiB)`. PyTorch, Transformers, and psutil are optional native dependencies.
+- `load(weights, device="cpu", max_model_bytes=10 * 1024**3)` accepts a local model directory. `load_local` performs the same operation. Native loading rejects GPU device names before model allocation. The loader reads Safetensors metadata before construction, checks the model-size and estimated CPU-memory budgets, then calls Transformers with `local_files_only=True`, `trust_remote_code=False`, and `use_safetensors=True`. The default maximum model-byte budget is 10 GiB. Before construction, the loader measures available host RAM with `os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")`; if that source is unavailable or invalid, it falls back to `psutil.virtual_memory().available`. The optional native extra declares `psutil>=5.9.8,<8`; the pinned verification environment uses psutil 7.2.2. If neither source reports a positive available-memory value, loading fails closed with `MEMORY_BUDGET_EXCEEDED`. The CPU construction budget is `min(measured available RAM, 32 GiB)`. PyTorch, Transformers, and psutil are optional native dependencies.
 - `hooks` exposes a mapping from each canonical name to a `HookBinding`. A binding records its capture site (`module-input`, `module-output`, or `model-output`), module path, whether that path is layer-scoped, and any tuple index or output field needed to extract a tensor.
 - `verify(reference, candidate, input_ids, ...)` and `verify_pair(...)` run both models on the same input and compare the logits and every canonical hook. By default, maximum absolute error must be at most `1e-6`, and the top-five token sets must agree at every sequence position. The verifier returns these errors, agreement, tolerance, and pass result; it does not infer pretrained support from a fixture result.
 
 The verifier is bounded to batch size 1 and at most 128 input tokens. Hook captures are capped at 256 MiB; attention-pattern captures have a separate 128 MiB bound. Hook handles are removed in a `finally` path. The loader rejects remote URLs and disables model-provided code. Unsupported or missing layout data must fail explicitly; an adapter must not silently guess module paths.
 
 ## Canonical hooks
+
+GPT-2 keeps its full tested native operation set. Llama has a narrower
+CPU-only path for MLP-channel ablation, attention/MLP output scaling or
+ablation, and reversible one-element weight masking. Llama activation capture,
+patching, attention-head ablation, and component scans remain unsupported.
+These operations passed tiny fixture tests only; pretrained checkpoint parity
+is unverified.
 
 `packages/shared/src/model-spec.ts` is the shared schema source. The native mirror is `packages/engine/src/alter_engine/model_spec.py`. Schema version `1.0` defines these ten names:
 
@@ -44,4 +51,4 @@ The verification environment is Python 3.12 with PyTorch 2.16.0 CPU-only, Transf
 
 ## Capability boundary
 
-The public native capability report remains authoritative. GPT-2 is the only family with existing native baseline inference, supported metrics, and interventions. The other adapter fixtures test only local loader and hook parity. Do not describe Llama, Mistral, Qwen2, or GPT-NeoX/Pythia as inference-supported until pretrained-checkpoint parity and the separate execution gates pass. API-only or closed models and cloud inference are outside this local adapter contract.
+The public native capability report remains authoritative. GPT-2 has the full tested native operation set. Llama has the limited CPU-only path above, tested with a tiny local fixture; pretrained checkpoint parity is unverified. Mistral, Qwen2, and GPT-NeoX/Pythia fixtures test only local loader and hook parity and do not enable native experiments. API-only or closed models and cloud inference are outside this local adapter contract.

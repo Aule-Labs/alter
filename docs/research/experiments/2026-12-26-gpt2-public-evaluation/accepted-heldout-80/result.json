@@ -1,0 +1,499 @@
+{
+  "schemaVersion": "1.0",
+  "operation": "autonomous-optimization",
+  "optimizationId": "gpt2-public-evaluation-winogrande-high-power-2026-12-26",
+  "modelId": "local-gpt2-d882ee859c7e1931",
+  "sourceCheckpoint": {
+    "algorithm": "sha256",
+    "files": [
+      {
+        "file": "config.json",
+        "sizeBytes": 665,
+        "sha256": "0daed7749b4f02b8f76240d5444551d7b08712dab4d0adb8239c56ba823bb7b4"
+      },
+      {
+        "file": "merges.txt",
+        "sizeBytes": 456318,
+        "sha256": "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5"
+      },
+      {
+        "file": "model.safetensors",
+        "sizeBytes": 548105171,
+        "sha256": "248dfc3911869ec493c76e65bf2fcf7f615828b0254c12b473182f0f81d3a707"
+      },
+      {
+        "file": "tokenizer.json",
+        "sizeBytes": 1355256,
+        "sha256": "8414cab924d8b9b33013f0d221c5862f365ee9be39c5c2bfae8a5a9e970478a6"
+      },
+      {
+        "file": "tokenizer_config.json",
+        "sizeBytes": 26,
+        "sha256": "5e04eb606e3a1583530a42e36c2a6b6615c86f34fe77e44d9ddeb43ff940931f"
+      },
+      {
+        "file": "vocab.json",
+        "sizeBytes": 1042301,
+        "sha256": "196139668be63f3b5d6574427317ae82f612a97c5d1cdaf36ed2256dbf636783"
+      }
+    ],
+    "sha256": "a4c9b44474bcb1e3684c3381045a93abe1950ff1e72f8826cf14cea65ad58d2c"
+  },
+  "backend": "pytorch-cpu",
+  "status": "accepted",
+  "objective": {
+    "metric": "target-token-probability",
+    "direction": "maximize",
+    "minimumHeldOutImprovement": 0.001
+  },
+  "iterations": [
+    {
+      "iteration": 1,
+      "candidateId": "cand-288108a191404013",
+      "candidate": {
+        "kind": "attention-head-ablation",
+        "layer": 0,
+        "head": 0
+      },
+      "development": {
+        "baseline": {
+          "metric": "target-token-probability",
+          "value": 0.009335063281469047,
+          "exampleCount": 5
+        },
+        "modified": {
+          "metric": "target-token-probability",
+          "value": 0.011116277007386089,
+          "exampleCount": 5
+        },
+        "orientedImprovement": 0.001781213725917042,
+        "exampleCount": 5
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "unrelated development regression",
+          "baseline": {
+            "metric": "target-token-probability",
+            "value": 0.0015298559330403805,
+            "exampleCount": 5
+          },
+          "modified": {
+            "metric": "target-token-probability",
+            "value": 0.0050565801444463435,
+            "exampleCount": 5
+          },
+          "orientedWorsening": -0.0035267242114059632,
+          "maxWorsening": 0.02,
+          "passed": true
+        }
+      ],
+      "decision": "accepted",
+      "rejectionReason": null,
+      "selected": true
+    },
+    {
+      "iteration": 2,
+      "candidateId": "cand-05d8eda3bb57e218",
+      "candidate": {
+        "kind": "mlp-channel-ablation",
+        "layer": 0,
+        "neuron": 0
+      },
+      "development": {
+        "baseline": {
+          "metric": "target-token-probability",
+          "value": 0.011116277007386089,
+          "exampleCount": 5
+        },
+        "modified": {
+          "metric": "target-token-probability",
+          "value": 0.011198945855721832,
+          "exampleCount": 5
+        },
+        "orientedImprovement": 8.266884833574295e-05,
+        "exampleCount": 5
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "unrelated development regression",
+          "baseline": {
+            "metric": "target-token-probability",
+            "value": 0.0050565801444463435,
+            "exampleCount": 5
+          },
+          "modified": {
+            "metric": "target-token-probability",
+            "value": 0.00516203154111281,
+            "exampleCount": 5
+          },
+          "orientedWorsening": -0.0001054513966664665,
+          "maxWorsening": 0.02,
+          "passed": true
+        }
+      ],
+      "decision": "accepted",
+      "rejectionReason": null,
+      "selected": true
+    }
+  ],
+  "developmentRankings": [
+    {
+      "iteration": 1,
+      "candidateId": "cand-288108a191404013",
+      "candidate": {
+        "kind": "attention-head-ablation",
+        "layer": 0,
+        "head": 0
+      },
+      "development": {
+        "baseline": {
+          "metric": "target-token-probability",
+          "value": 0.009335063281469047,
+          "exampleCount": 5
+        },
+        "modified": {
+          "metric": "target-token-probability",
+          "value": 0.011116277007386089,
+          "exampleCount": 5
+        },
+        "orientedImprovement": 0.001781213725917042,
+        "exampleCount": 5
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "unrelated development regression",
+          "baseline": {
+            "metric": "target-token-probability",
+            "value": 0.0015298559330403805,
+            "exampleCount": 5
+          },
+          "modified": {
+            "metric": "target-token-probability",
+            "value": 0.0050565801444463435,
+            "exampleCount": 5
+          },
+          "orientedWorsening": -0.0035267242114059632,
+          "maxWorsening": 0.02,
+          "passed": true
+        }
+      ],
+      "rank": 1,
+      "selected": true,
+      "decisionReasonCode": "selected-for-next-iteration"
+    },
+    {
+      "iteration": 1,
+      "candidateId": "cand-05d8eda3bb57e218",
+      "candidate": {
+        "kind": "mlp-channel-ablation",
+        "layer": 0,
+        "neuron": 0
+      },
+      "development": {
+        "baseline": {
+          "metric": "target-token-probability",
+          "value": 0.009335063281469047,
+          "exampleCount": 5
+        },
+        "modified": {
+          "metric": "target-token-probability",
+          "value": 0.00938132635783404,
+          "exampleCount": 5
+        },
+        "orientedImprovement": 4.62630763649937e-05,
+        "exampleCount": 5
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "unrelated development regression",
+          "baseline": {
+            "metric": "target-token-probability",
+            "value": 0.0015298559330403805,
+            "exampleCount": 5
+          },
+          "modified": {
+            "metric": "target-token-probability",
+            "value": 0.0015329866902902723,
+            "exampleCount": 5
+          },
+          "orientedWorsening": -3.130757249891758e-06,
+          "maxWorsening": 0.02,
+          "passed": true
+        }
+      ],
+      "rank": 2,
+      "selected": false,
+      "decisionReasonCode": "lower-development-rank"
+    },
+    {
+      "iteration": 2,
+      "candidateId": "cand-05d8eda3bb57e218",
+      "candidate": {
+        "kind": "mlp-channel-ablation",
+        "layer": 0,
+        "neuron": 0
+      },
+      "development": {
+        "baseline": {
+          "metric": "target-token-probability",
+          "value": 0.011116277007386089,
+          "exampleCount": 5
+        },
+        "modified": {
+          "metric": "target-token-probability",
+          "value": 0.011198945855721832,
+          "exampleCount": 5
+        },
+        "orientedImprovement": 8.266884833574295e-05,
+        "exampleCount": 5
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "unrelated development regression",
+          "baseline": {
+            "metric": "target-token-probability",
+            "value": 0.0050565801444463435,
+            "exampleCount": 5
+          },
+          "modified": {
+            "metric": "target-token-probability",
+            "value": 0.00516203154111281,
+            "exampleCount": 5
+          },
+          "orientedWorsening": -0.0001054513966664665,
+          "maxWorsening": 0.02,
+          "passed": true
+        }
+      ],
+      "rank": 1,
+      "selected": true,
+      "decisionReasonCode": "selected-for-next-iteration"
+    }
+  ],
+  "candidateRejections": [],
+  "proposedInterventions": [
+    {
+      "kind": "attention-head-ablation",
+      "layer": 0,
+      "head": 0
+    },
+    {
+      "kind": "mlp-channel-ablation",
+      "layer": 0,
+      "neuron": 0
+    }
+  ],
+  "acceptedInterventions": [
+    {
+      "kind": "attention-head-ablation",
+      "layer": 0,
+      "head": 0
+    },
+    {
+      "kind": "mlp-channel-ablation",
+      "layer": 0,
+      "neuron": 0
+    }
+  ],
+  "heldOut": {
+    "baseline": {
+      "metric": "target-token-probability",
+      "value": 0.011521545475261519,
+      "exampleCount": 80
+    },
+    "modified": {
+      "metric": "target-token-probability",
+      "value": 0.020229631976690143,
+      "exampleCount": 80
+    },
+    "orientedImprovement": 0.008708086501428625,
+    "minimumHeldOutImprovement": 0.001,
+    "objectivePassed": true,
+    "pairedImprovements": [
+      0.017028771340847015,
+      0.007698705419898033,
+      0.016660476103425026,
+      -0.006482914090156555,
+      0.005612302105873823,
+      -0.0037115043960511684,
+      0.0007530486909672618,
+      0.05064678005874157,
+      0.04890596680343151,
+      0.024326156824827194,
+      -0.00213593989610672,
+      0.024440618231892586,
+      -0.004841791465878487,
+      0.004279232118278742,
+      0.007412450388073921,
+      0.004848369630053639,
+      0.022320006042718887,
+      0.002905864268541336,
+      0.002846302930265665,
+      0.0012182217324152589,
+      0.0013701282441616058,
+      -0.00013830140233039856,
+      0.0252943504601717,
+      0.01708156429231167,
+      0.003074685111641884,
+      0.0065191444009542465,
+      0.049293629825115204,
+      0.0020355544984340668,
+      0.008135844022035599,
+      0.002162658143788576,
+      0.001385482493788004,
+      0.004058590158820152,
+      0.01854829490184784,
+      0.0020392173901200294,
+      0.00012882996816188097,
+      0.0023298896849155426,
+      0.006384211126714945,
+      -0.0003305672435089946,
+      0.0027777990326285362,
+      -0.0008807675912976265,
+      -0.0006212163134478033,
+      0.04456411488354206,
+      0.024267064407467842,
+      -0.007758764550089836,
+      0.01269468106329441,
+      -0.0005226237699389458,
+      0.0493030846118927,
+      0.0029141289414837956,
+      -0.003744063898921013,
+      0.11891789734363556,
+      0.006339648738503456,
+      0.0017910073511302471,
+      1.007190439850092e-05,
+      0.007466698065400124,
+      0.0007636954542249441,
+      -0.0014472287148237228,
+      -0.010420904029160738,
+      0.015468532219529152,
+      0.0008063311688601971,
+      0.0032887831330299377,
+      0.01154288649559021,
+      0.0016983837122097611,
+      0.0032185008749365807,
+      0.0020714616402983665,
+      -0.0003900517476722598,
+      0.002167598344385624,
+      -0.0023312903940677643,
+      0.0024468721821904182,
+      0.0009860657155513763,
+      0.0092131607234478,
+      0.0016370732337236404,
+      0.0027958977734670043,
+      0.0015755994245409966,
+      -0.0018674582242965698,
+      0.0017456179484724998,
+      0.019619762897491455,
+      -0.003170296549797058,
+      0.00013821758329868317,
+      0.0008278624154627323,
+      0.0026387576945126057
+    ],
+    "statistics": {
+      "method": "paired-sign-flip-permutation+paired-bootstrap-percentile",
+      "alpha": 0.05,
+      "seed": 17,
+      "resamples": 4096,
+      "sampleCount": 80,
+      "pValue": 0.000244081034903588,
+      "oneSidedLowerConfidenceBound": 0.00561691384518781
+    }
+  },
+  "heldOutRegressionSets": [
+    {
+      "name": "unrelated held-out regression",
+      "baseline": {
+        "metric": "target-token-probability",
+        "value": 0.008267642414365482,
+        "exampleCount": 18
+      },
+      "modified": {
+        "metric": "target-token-probability",
+        "value": 0.01057152807778847,
+        "exampleCount": 18
+      },
+      "orientedWorsening": -0.0023038856634229887,
+      "maxWorsening": 0.02,
+      "passed": true
+    }
+  ],
+  "statisticalSupport": {
+    "status": "supported",
+    "method": "paired-sign-flip-permutation+paired-bootstrap-percentile",
+    "alpha": 0.05,
+    "seed": 17,
+    "resamples": 4096,
+    "sampleCount": 80,
+    "pValue": 0.000244081034903588,
+    "oneSidedLowerConfidenceBound": 0.00561691384518781,
+    "assumptions": [
+      "The sign-flip permutation test assumes independent paired deltas with a sign-symmetric null around the configured threshold.",
+      "The paired bootstrap percentile bound assumes evaluation examples are independent draws from the target population.",
+      "This result is conditional on the supplied held-out examples and does not establish broad capability improvement."
+    ]
+  },
+  "datasetProvenance": {
+    "development": {
+      "datasetId": "winogrande",
+      "revision": "1.1",
+      "split": "train_xl-development",
+      "source": "https://github.com/allenai/winogrande",
+      "examplesSha256": "09c5ec9784003aa7164fcfc0253777ab20a11eaa6ddc0af4987e02a397e498c0"
+    },
+    "developmentRegressionSets": [
+      {
+        "name": "unrelated development regression",
+        "dataset": {
+          "datasetId": "ai2_arc/ARC-Challenge",
+          "revision": "210d026faf9955653af8916fad021475a3f00453",
+          "split": "train-development-regression",
+          "source": "https://huggingface.co/datasets/allenai/ai2_arc",
+          "examplesSha256": "42788c6a9b438463f5cae691171f965fae2ff5b7b0a07f3c1301947acfdcb1ea"
+        }
+      }
+    ],
+    "heldOut": {
+      "datasetId": "winogrande",
+      "revision": "1.1",
+      "split": "dev-held-out-objective",
+      "source": "https://github.com/allenai/winogrande",
+      "examplesSha256": "5b56d129162818d8d8fd2754f51df5ea5c98fe1c51fd4347dd96d6683dda14cc"
+    },
+    "heldOutRegressionSets": [
+      {
+        "name": "unrelated held-out regression",
+        "dataset": {
+          "datasetId": "ai2_arc/ARC-Challenge",
+          "revision": "210d026faf9955653af8916fad021475a3f00453",
+          "split": "validation-held-out-regression",
+          "source": "https://huggingface.co/datasets/allenai/ai2_arc",
+          "examplesSha256": "8353f9af7f3bf5b2675b5e87a96c1a375bb2b050d62944472042030ca2113e4c"
+        }
+      }
+    ]
+  },
+  "checkpointMutation": {
+    "occurred": false,
+    "originalPreserved": true,
+    "artifactKind": "runtime-intervention-config"
+  },
+  "resourceUsage": {
+    "forwardPasses": 256,
+    "modelLoads": 4,
+    "elapsedMs": 7372.555
+  },
+  "warnings": [
+    "Candidate generation stops at searchSpace.maxCandidates; unenumerated model components were not evaluated."
+  ],
+  "limitations": [
+    "The optimizer currently searches only explicitly supported GPT-2-compatible local Safetensors checkpoints and intervention methods.",
+    "The result is a runtime intervention configuration; this operation does not export or modify checkpoint weights.",
+    "Every candidate is evaluated against the current development stack after reloading the original checkpoint; only the final cumulative stack is evaluated on held-out data.",
+    "The sign-flip permutation test assumes independent paired deltas with a sign-symmetric null; the bootstrap bound assumes independent examples. Neither assumption is established by the engine.",
+    "Dataset provenance source and split identity are caller-attested. Matching JCS hashes verify the supplied EvaluationSpec bytes, while disjoint row keys do not prove source-data independence.",
+    "Results are conditional on the supplied evaluation sets. Randomly initialized test fixtures cannot establish a real pretrained model improvement.",
+    "maxOperationMs is checked between native operations; it cannot interrupt a model or tokenizer load already in progress."
+  ]
+}

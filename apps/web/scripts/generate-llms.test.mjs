@@ -23,14 +23,16 @@ test("public llms.txt is generated from the maintained product guide", async () 
   assert.doesNotMatch(generated, /Private source repository/);
 });
 
-test("landing copy states the local-file boundary and selection context", async () => {
+test("landing copy states native model limits, the local-file boundary, and selection context", async () => {
   const landing = await readFile(path.join(workspaceDirectory, "src", "pages", "Landing.tsx"), "utf8");
-  assert.match(landing, /Apply a supported intervention and measure its effect on the model's output/);
-  assert.match(landing, /The browser reads files on your device/);
+  assert.match(landing, /Inspect local model files or compare a supported GPT-2 checkpoint on CPU in the browser/);
+  assert.match(landing, /GPT-2 optimization and checkpoint export use the native CLI/);
+  assert.doesNotMatch(landing, /Llama has limited CPU-only interventions/);
+  assert.match(landing, /The browser reads selected files on your device/);
   assert.match(landing, /href=\{workbenchHref\}>Open Workbench <span aria-hidden="true">→<\/span>/);
-  assert.match(landing, /Selected from 12 candidate heads/);
-  assert.match(landing, /prompt-level outcomes are unavailable/);
-  assert.match(landing, /no multiple-comparison correction/);
+  assert.match(landing, /Selected from 12 heads/);
+  assert.match(landing, /Only group summaries are retained/);
+  assert.match(landing, /not corrected for multiple testing/i);
   assert.doesNotMatch(landing, /No cloud upload/);
 });
 

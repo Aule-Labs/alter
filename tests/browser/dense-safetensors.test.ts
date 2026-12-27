@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  DENSE_SAFETENSORS_MODEL_TYPE,
   describeDenseSafetensorsModel,
   loadDenseSafetensorsModel,
   MAX_DENSE_SAFETENSORS_WEIGHT_BYTES,
@@ -11,6 +12,7 @@ import {
 import { parseSafetensorsHeader, type ParsedSafetensorsFile, type TensorFileDescriptor } from "../../packages/webgpu/src/safetensors.js";
 import { createWebGpuEngine, type DenseNetworkModel, type GPUApiLike, type GPUBufferLike } from "../../packages/webgpu/src/webgpu.js";
 import { executeInspectedDenseModel } from "../../packages/webgpu/src/worker/dense-execution.js";
+import { optimizeDenseSafetensorsModel } from "../../packages/webgpu/src/dense-optimizer.js";
 
 interface DenseParityFixture {
   model_type: "alter-dense-safetensors-v1";
@@ -415,6 +417,61 @@ describe("local Dense Safetensors execution", () => {
     controller.abort(new DOMException("timeout", "TimeoutError"));
     await expect(run).rejects.toMatchObject({ code: "OPERATION_TIMEOUT" });
     mock.releaseMap();
+    engine.dispose();
+  });
+
+  it("optimizes uploaded Dense v1 tensors on the WebGPU path and exports a separate executable checkpoint", async () => {
+    const shapes = {
+      "dense.0.weight": [1, 2], "dense.0.bias": [1],
+      "dense.1.weight": [2, 1], "dense.1.bias": [2],
+    };
+    const values = {
+      "dense.0.weight": Float32Array.from([1, 0]),
+      "dense.0.bias": Float32Array.from([0]),
+      "dense.1.weight": Float32Array.from([1, -1]),
+      "dense.1.bias": Float32Array.from([0, 0]),
+    };
+    const source = makeSafetensors(values, "uploaded-dense.safetensors", shapes);
+    const sourceFiles = [{ blob: source, parsed: await parseSafetensorsHeader(source) }];
+    const configuration = {
+      model_type: DENSE_SAFETENSORS_MODEL_TYPE,
+      model_id: "uploaded-dense",
+      display_name: "Uploaded Dense",
+      evaluation: { input: [1, 0], target_index: 0 },
+      layers: [
+        { input_size: 2, output_size: 1, weight: "dense.0.weight", bias: "dense.0.bias", activation: "relu" },
+        { input_size: 1, output_size: 2, weight: "dense.1.weight", bias: "dense.1.bias", activation: "none" },
+      ],
+    };
+    const loaded = await loadDenseSafetensorsModel(sourceFiles, describeDenseSafetensorsModel(sourceFiles, configuration));
+    const mock = mockGpu();
+    const engine = await createWebGpuEngine(mock.gpu);
+    const result = await optimizeDenseSafetensorsModel(loaded, {
+      schemaVersion: "1.0",
+      optimizationId: "uploaded-dense-optimization",
+      objective: { metric: "target-probability", direction: "maximize", minimumHeldOutImprovement: 0, alpha: 0.05, bootstrapResamples: 1024 },
+      development: { datasetId: "uploaded-dense-data", revision: "1", split: "dev", examples: [{ input: [1, 0], targetIndex: 0 }] },
+      heldOut: { datasetId: "uploaded-dense-data", revision: "1", split: "held-out", examples: [1.2, 1.4, 1.6, 1.8, 2].map((value) => ({ input: [value, 0], targetIndex: 0 })) },
+      heldOutRegressionSets: [{ name: "zero-activation", datasetId: "uploaded-dense-data", revision: "1", split: "held-out-regression", maxWorsening: 0.02, examples: [{ input: [0, 1], targetIndex: 1 }] }],
+    }, engine);
+
+    expect(result.status).toBe("accepted");
+    expect(result.selectedIntervention).toEqual({ kind: "activation_scale", layer: 0, scale: 1.5 });
+    expect(result.statisticalSupport).toBe("supported");
+    expect(result.sourceExecutionFingerprintSha256).toBe(loaded.executionFingerprintSha256);
+    expect(result.optimizedExecutionFingerprintSha256).toBe(result.artifact?.executionFingerprintSha256);
+    expect(result.resourceUsage.forwardPasses).toBeLessThanOrEqual(16);
+    expect(result.artifact).not.toBeNull();
+    const outputFiles = [{ blob: result.artifact!.weights, parsed: await parseSafetensorsHeader(result.artifact!.weights) }];
+    expect(outputFiles[0]!.parsed.metadata?.alter_source_execution_fingerprint_sha256).toBe(loaded.executionFingerprintSha256);
+    const outputSelection = describeDenseSafetensorsModel(outputFiles, JSON.parse(await result.artifact!.configuration.text()));
+    const exported = await loadDenseSafetensorsModel(outputFiles, outputSelection);
+    const expected = cpuForward(loaded.model, [1.6, 0], 0, 1.5);
+    const actual = cpuForward(exported.model, [1.6, 0], null, 1);
+    expect(actual[0]).toBeCloseTo(expected[0]!, 5);
+    expect(actual[1]).toBeCloseTo(expected[1]!, 5);
+    expect(loaded.model.layers[1]!.weights).toEqual(Float32Array.from([1, -1]));
+    expect(engine.tracker.allocatedBytes).toBe(0);
     engine.dispose();
   });
 });

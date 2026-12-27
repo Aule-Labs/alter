@@ -28,6 +28,7 @@ class AdapterCapabilities:
     precisions: tuple[str, ...]
     evidence: str
     limitations: tuple[str, ...]
+    component_scan: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -43,6 +44,7 @@ class AdapterCapabilities:
             "precisions": list(self.precisions),
             "evidence": self.evidence,
             "limitations": list(self.limitations),
+            "componentScan": self.component_scan,
         }
 
 
@@ -109,9 +111,10 @@ def capabilities_for_architecture(model_type: object) -> AdapterCapabilities:
             limitations=common_limitations + (
                 "Native component hooks target GPT-2's transformer.h blocks and fused q/k/v attention layout.",
                 "Activation capture and patching support explicitly selected GPT-2 locations with bounded memory and token alignment.",
-                "CUDA numerical parity is unverified; MPS passed only a tiny deterministic fixture, not a pretrained checkpoint.",
+                "Native CUDA and MPS execution are disabled by policy; device-wide free GPU memory is not queried.",
                 "Browser transformer-intervention execution is not verified by this adapter.",
             ),
+            component_scan=True,
         )
     if architecture == "gpt-neox":
         return AdapterCapabilities(
@@ -130,7 +133,31 @@ def capabilities_for_architecture(model_type: object) -> AdapterCapabilities:
                 "GPT-NeoX/Pythia native experiment metrics and interventions are unsupported.",
             ),
         )
-    if architecture in {"llama", "mistral", "qwen2"}:
+    if architecture == "llama":
+        return AdapterCapabilities(
+            architecture="llama",
+            inspection=True,
+            tensor_statistics=True,
+            baseline_inference=True,
+            activation_capture=False,
+            activation_patching=False,
+            interventions=(
+                "mlp-channel-ablation",
+                "layer-contribution-ablation",
+                "activation-scaling",
+                "weight-masking",
+            ),
+            metrics=_METRICS,
+            tokenizer="local Hugging Face tokenizer",
+            precisions=("float32",),
+            evidence="A deterministic tiny local Transformers Llama model passes native baseline and intervention tests; pretrained checkpoint parity and quality are not verified.",
+            limitations=common_limitations + (
+                "The tested native Llama path is CPU-only and supports MLP up-projection channel ablation, attention/MLP output scaling or ablation, and reversible weight masking.",
+                "Pretrained Llama checkpoint parity and broad behavior are not verified.",
+                "Activation capture, activation patching, attention-head ablation, and component scans are unsupported for this adapter.",
+            ),
+        )
+    if architecture in {"mistral", "qwen2"}:
         family_name = {
             "llama": "Llama",
             "mistral": "Mistral",
@@ -197,14 +224,20 @@ def supported_operations(model_type: object) -> list[str]:
     """Return operations advertised by a model manifest.
 
     ``safetensors-inspection`` and ``tensor-statistics`` are always available
-    after format validation.  Native experiment operations are only exposed
-    for the explicitly supported GPT-2 adapter.
+    after format validation. Native experiment operations are exposed only for
+    architectures with explicit capabilities; family-specific operations are
+    added from that capability entry.
     """
 
     capabilities = capabilities_for_architecture(model_type)
     operations = ["safetensors-inspection", "tensor-statistics"]
     if capabilities.baseline_inference:
-        operations.extend(["next-token-evaluation", *capabilities.interventions, "component-importance-scan"])
+        operations.extend(["next-token-evaluation", *capabilities.interventions])
+        if capabilities.component_scan:
+            operations.append("component-importance-scan")
+        if capabilities.architecture == "gpt2":
+            operations.append("autonomous-optimization")
+            operations.append("checkpoint-export")
         if capabilities.activation_capture:
             operations.append("activation-capture")
         if capabilities.activation_patching:

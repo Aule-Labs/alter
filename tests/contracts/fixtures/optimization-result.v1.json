@@ -1,0 +1,155 @@
+{
+  "schemaVersion": "1.0",
+  "operation": "autonomous-optimization",
+  "optimizationId": "contract-optimizer-request",
+  "modelId": "fixture-model",
+  "sourceCheckpoint": { "algorithm": "sha256", "files": [{ "file": "model.safetensors", "sizeBytes": 8, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }], "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+  "backend": "pytorch-cpu",
+  "status": "accepted",
+  "objective": {
+    "metric": "target-token-probability",
+    "direction": "maximize",
+    "minimumHeldOutImprovement": 0.01
+  },
+  "iterations": [
+    {
+      "iteration": 1,
+      "candidateId": "candidate-1",
+      "candidate": { "kind": "activation-scaling", "layer": 0, "component": "mlp", "scale": 0.5 },
+      "development": {
+        "baseline": { "metric": "target-token-probability", "value": 0.4, "exampleCount": 1 },
+        "modified": { "metric": "target-token-probability", "value": 0.45, "exampleCount": 1 },
+        "orientedImprovement": 0.05,
+        "exampleCount": 1
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "letter-fluency-development",
+          "baseline": { "metric": "cross-entropy", "value": 2.0, "exampleCount": 1 },
+          "modified": { "metric": "cross-entropy", "value": 2.05, "exampleCount": 1 },
+          "orientedWorsening": 0.05,
+          "maxWorsening": 0.1,
+          "passed": true
+        }
+      ],
+      "decision": "accepted",
+      "rejectionReason": null,
+      "selected": true
+    }
+  ],
+  "developmentRankings": [
+    {
+      "iteration": 1,
+      "candidateId": "candidate-1",
+      "candidate": { "kind": "activation-scaling", "layer": 0, "component": "mlp", "scale": 0.5 },
+      "development": {
+        "baseline": { "metric": "target-token-probability", "value": 0.4, "exampleCount": 1 },
+        "modified": { "metric": "target-token-probability", "value": 0.45, "exampleCount": 1 },
+        "orientedImprovement": 0.05,
+        "exampleCount": 1
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "letter-fluency-development",
+          "baseline": { "metric": "cross-entropy", "value": 2.0, "exampleCount": 1 },
+          "modified": { "metric": "cross-entropy", "value": 2.05, "exampleCount": 1 },
+          "orientedWorsening": 0.05,
+          "maxWorsening": 0.1,
+          "passed": true
+        }
+      ],
+      "rank": 1,
+      "selected": true,
+      "decisionReasonCode": "development-improvement-within-regression-limit"
+    }
+  ],
+  "candidateRejections": [],
+  "proposedInterventions": [{ "kind": "activation-scaling", "layer": 0, "component": "mlp", "scale": 0.5 }],
+  "acceptedInterventions": [{ "kind": "activation-scaling", "layer": 0, "component": "mlp", "scale": 0.5 }],
+  "datasetProvenance": {
+    "development": {
+      "datasetId": "fixture-arithmetic",
+      "revision": "v1",
+      "split": "development",
+      "source": "user-supplied",
+      "examplesSha256": "6b1850f7b32c745c55cdaf5e25cd6bcee2f86d608e10829d127badf0920fe28c"
+    },
+    "developmentRegressionSets": [
+      {
+        "name": "letter-fluency-development",
+        "dataset": {
+          "datasetId": "fixture-letter-fluency",
+          "revision": "v1",
+          "split": "development-regression",
+          "source": "user-supplied",
+          "examplesSha256": "25e311ca5e5c39c631f1cf1bd784bed6451a8649d5b79c6eaf796ccee531b930"
+        }
+      }
+    ],
+    "heldOut": {
+      "datasetId": "fixture-arithmetic",
+      "revision": "v1",
+      "split": "held-out",
+      "source": "user-supplied",
+      "examplesSha256": "992ddf98fe78cfc61387b0508306c809829fe8861b65c1ffd3aa9f09c18aedda"
+    },
+    "heldOutRegressionSets": [
+      {
+        "name": "factuality-held-out",
+        "dataset": {
+          "datasetId": "fixture-factuality",
+          "revision": "v1",
+          "split": "held-out-regression",
+          "source": "user-supplied",
+          "examplesSha256": "b4c590427703f144577397fbe8c48fe806802214374aa1b3937d932c5fb793b4"
+        }
+      }
+    ]
+  },
+  "heldOut": {
+    "baseline": { "metric": "target-token-probability", "value": 0.4, "exampleCount": 2 },
+    "modified": { "metric": "target-token-probability", "value": 0.46, "exampleCount": 2 },
+    "pairedImprovements": [0.04, 0.08],
+    "orientedImprovement": 0.06,
+    "minimumHeldOutImprovement": 0.01,
+    "objectivePassed": true,
+    "statistics": {
+      "method": "paired-bootstrap-one-sided",
+      "alpha": 0.05,
+      "seed": 17,
+      "resamples": 1000,
+      "sampleCount": 2,
+      "pValue": 0.02,
+      "oneSidedLowerConfidenceBound": 0.01
+    }
+  },
+  "heldOutRegressionSets": [
+    {
+      "name": "factuality-held-out",
+      "baseline": { "metric": "cross-entropy", "value": 2.0, "exampleCount": 1 },
+      "modified": { "metric": "cross-entropy", "value": 2.04, "exampleCount": 1 },
+      "orientedWorsening": 0.04,
+      "maxWorsening": 0.1,
+      "passed": true
+    }
+  ],
+  "statisticalSupport": {
+    "status": "supported",
+    "method": "paired-bootstrap-one-sided",
+    "alpha": 0.05,
+    "seed": 17,
+    "resamples": 1000,
+    "sampleCount": 2,
+    "pValue": 0.02,
+    "oneSidedLowerConfidenceBound": 0.01,
+    "assumptions": ["Synthetic contract evidence only."]
+  },
+  "checkpointMutation": {
+    "occurred": false,
+    "originalPreserved": true,
+    "artifactKind": "runtime-intervention-config"
+  },
+  "resourceUsage": { "forwardPasses": 8, "modelLoads": 1, "elapsedMs": 123.5 },
+  "warnings": [],
+  "limitations": ["Synthetic contract fixture only; not a model result."]
+}

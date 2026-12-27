@@ -1,5 +1,61 @@
 # Alter execution status
 
+## Current integrated worktree — 2026-12-26
+
+Branch `codex/full-product-2026-12-26` is based on `origin/main` in an
+isolated worktree; the original dirty checkout was left untouched. The
+worktree includes a bounded GPT-2 CPU optimizer through the engine, SDK, CLI,
+and MCP. The CLI and MCP can export an accepted GPT-2 result as a new
+Safetensors checkpoint, preserve the source, write an exact-input history
+sidecar, reload the output, and check logits against the intervention stack.
+
+One pinned public run passed its configured held-out correct-answer-marker
+probability gate on 80 WinoGrande examples: `0.0115215455` to `0.0202296320`,
+an absolute lift of `+0.0087080865`. The one-sided paired sign-flip result was
+`p = 0.0002440810`; the one-sided bootstrap lower bound was `+0.0056169138`.
+An 18-row ARC validation regression set passed its `0.02` maximum-worsening
+limit. Exact same-sample replication matched the interventions, metrics,
+history fingerprint, and exported Safetensors hash. A separate answer-accuracy
+check found no change: 50/80 WinoGrande and 4/18 ARC answers were correct both
+before and after. The `+0.001` gate was chosen after a pilot. These results do
+not establish better answer accuracy, reasoning, factuality, or calibration.
+
+The browser Workbench has a local GPT-2 CPU forward/score comparison with one
+residual-scale change. It does not call the native multi-iteration optimizer
+or export GPT-2. The browser Dense v1 optimizer/export stays on WebGPU under a
+512 MiB Alter-owned allocation cap. The GPT-2 browser path has an estimated
+1 GiB CPU allocation cap and does not allocate GPU buffers. Landing and
+Workbench copy and screenshots were revised, and the requested small gray
+disclaimer strips were removed.
+
+The native CLI can restore the exact original checkpoint into a new directory
+after verifying the source, optimized checkpoint, and accepted history chain.
+A pinned pretrained export was restored and the restored directory then
+loaded in the standalone GPT-2 sequence evaluator. Removing one intervention
+and reevaluating the shortened stack remains unsupported.
+
+Integrated verification:
+
+- `env PATH=/tmp/alter-full-product-py-env/bin:$PATH ALTER_PYTHON=/tmp/alter-full-product-py-env/bin/python npm test` — 203 passed, 0 failed, 2 optional MCP E2Es skipped.
+- `PYTHONPATH=packages/engine/src:tests/native /tmp/alter-full-product-py-env/bin/python -m pytest -q tests/native` — 340 passed.
+- `npm run build` — shared, SDK, WebGPU, web, and MCP builds passed.
+- `npm run lint` — passed without warnings.
+- `/tmp/alter-full-product-py-env/bin/ruff check packages/engine/src tests/native scripts/reproduce-gpt2-public-evaluation.py` — passed after the final restore regression.
+- `env ALTER_SKIP_RUNTIME_PROBE=1 npm run test:browser -w @alter/web` — 12 route/viewport/scheme cases passed with axe WCAG 2.0/2.1 A/AA. Dark mode is not implemented.
+- Real GPT-2 public-checkpoint MCP optimize/export E2E — 25 passed, 0 failed, 1 optional fixture E2E skipped; it accepted two interventions, used exactly 256 passes, exported/reloaded, and verified logit parity and history hashes.
+- Real pretrained restore and separate sequence-evaluator execution passed; the restored GPT-2 produced finite metrics on a user-supplied one-example request.
+- Chromium 161 ran the pinned local GPT-2 browser comparison. Tokenizer IDs matched in the tested cases; maximum absolute logit error was `0.0003052` across three reported prompts.
+- `git diff --check` passed after the final documentation edits.
+
+The full Definition of Done remains open. A protocol-locked replication, a
+Workbench-to-native optimization/export flow, individual-entry undo,
+optimizer integration for additional metrics, broader optimization methods,
+and all-major-framework coverage remain open.
+The experiment replay bundle is in
+`docs/research/experiments/2026-12-26-gpt2-public-evaluation/`; the project
+has not been released from a clean public checkout with this positive result.
+No deployment or package publication was performed.
+
 ## Current integrated snapshot — 2026-12-23
 
 Source PR [#24](https://github.com/Aule-Labs/alter/pull/24) merged at

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alter.aulelabs.dev/schemas/checkpoint-export-request.v1.schema.json",
+  "title": "Alter CheckpointExportRequest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "exportId", "modelId", "optimizationId", "expectedSourceCheckpointSha256", "destinationName"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "exportId": { "$ref": "#/$defs/nonEmptyText" },
+    "modelId": { "$ref": "#/$defs/nonEmptyText" },
+    "optimizationId": { "$ref": "#/$defs/nonEmptyText" },
+    "expectedSourceCheckpointSha256": { "$ref": "#/$defs/sha256" },
+    "destinationName": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }
+  },
+  "$defs": {
+    "nonEmptyText": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "\\S" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

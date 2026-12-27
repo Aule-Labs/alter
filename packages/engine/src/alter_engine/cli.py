@@ -17,12 +17,15 @@ from urllib.parse import urlsplit, urlunsplit
 
 from . import __version__
 from .adapters import capability_report
+from .checkpoint_export import export_optimized_checkpoint, restore_original_checkpoint
 from .errors import EngineError
+from .evaluation import evaluate_gpt2, read_evaluation_request
 from .experiments import (
     DEFAULT_BUDGET,
     MAX_SAFE_INTEGER,
     create_artifact,
     run_activation_patch,
+    run_autonomous_optimization,
     run_dataset_experiment,
     run_experiment,
     scan_components,
@@ -152,6 +155,38 @@ def _model_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _model_evaluate(args: argparse.Namespace) -> int:
+    request, request_bytes = read_evaluation_request(args.input)
+    result = evaluate_gpt2(
+        args.path,
+        request,
+        request_bytes=request_bytes,
+        max_model_bytes=args.max_model_bytes,
+        max_cpu_bytes=args.max_memory,
+        max_context_tokens=args.max_context,
+        max_examples=args.max_examples,
+        max_target_tokens=args.max_target_tokens,
+        max_forward_passes=args.max_forward_passes,
+        max_operation_ms=args.timeout * 1000,
+    )
+    if args.output:
+        _write_output(args.output, result)
+    if args.json:
+        _emit(result, as_json=True)
+    else:
+        print(f"Evaluation: {result['evaluationId']}")
+        print(f"Model: {result['modelId']}")
+        print(f"Mode: {result['mode']}")
+        for key, value in result["metrics"].items():
+            if key != "bins":
+                print(f"{key}: {value}")
+        print(f"Forward passes: {result['resourceUsage']['forwardPasses']}")
+        print(f"Elapsed: {result['resourceUsage']['elapsedMs']:.1f} ms (CPU)")
+        if args.output:
+            print(f"Saved: {args.output}")
+    return 0
+
+
 def _metadata_inspect(args: argparse.Namespace) -> int:
     """Tier 0 inspection: read local model config and Safetensors headers only."""
     report = inspect_model_metadata(args.path, max_model_bytes=args.max_model_bytes)
@@ -221,12 +256,10 @@ def _doctor(*, as_json: bool) -> int:
     try:
         import torch
         torch_version = torch.__version__
-        cuda_available = bool(torch.cuda.is_available())
-        cuda_version = torch.version.cuda
     except ImportError:
         torch_version = None
-        cuda_available = False
-        cuda_version = None
+    cuda_available = None
+    cuda_version = None
     try:
         transformers_version = importlib.metadata.version("transformers")
     except importlib.metadata.PackageNotFoundError:
@@ -273,6 +306,8 @@ def _doctor(*, as_json: bool) -> int:
             "activation-scaling",
             "weight-masking",
             "component-importance-scan",
+            "autonomous-optimization",
+            "checkpoint-export",
             "activation-capture",
             "activation-patching",
         ])
@@ -287,8 +322,13 @@ def _doctor(*, as_json: bool) -> int:
         "dependencyChecks": dependency_checks,
         "cudaAvailable": cuda_available,
         "cudaRuntimeVersion": cuda_version,
+        "nativeComputeDevice": "cpu",
+        "deviceWideFreeGpuBytes": {"value": None, "source": "unknown"},
         "modelFormats": ["safetensors", "Hugging Face model directory with Safetensors weights"],
-        "architectures": ["GPT-2 compatible causal language models"],
+        "architectures": [
+            "GPT-2 compatible causal language models",
+            "Llama causal language models (limited CPU-only, tiny-fixture verified)",
+        ],
         "adapterCapabilities": capability_report(),
         "operations": operations,
         "nativeSetup": f"{_native_setup_command()} (from the repository root)",
@@ -306,7 +346,8 @@ def _doctor(*, as_json: bool) -> int:
         for name, check in dependency_checks.items():
             if not check["compatible"]:
                 print(f"Incompatible {name}: found {check['installedVersion'] or 'not installed'}; requires {check['required']}")
-        print(f"CUDA usable by PyTorch: {'yes' if cuda_available else 'no'}")
+        print("Native compute: CPU only")
+        print("Device-wide free GPU memory: unknown (not queried)")
         print("Adapters:")
         for adapter in info["adapterCapabilities"]:
             status = "native execution" if adapter["baselineInference"] else "inspection only"
@@ -359,6 +400,43 @@ def _read_evaluation(path: str) -> dict[str, Any]:
     return data
 
 
+def _read_bounded_json_object(path: str, *, label: str) -> tuple[dict[str, Any], bytes]:
+    """Read one bounded JSON object, preserving the exact input bytes for hashing."""
+    subject = f"optimizer {label}"
+    try:
+        with Path(path).expanduser().open("rb") as handle:
+            payload = handle.read(_MAX_EVALUATION_BYTES + 1)
+    except OSError as exc:
+        raise EngineError("INVALID_REQUEST", f"Could not read {subject} JSON.", {"reason": str(exc)}) from exc
+    if len(payload) > _MAX_EVALUATION_BYTES:
+        raise EngineError(
+            "MEMORY_BUDGET_EXCEEDED",
+            f"Optimizer {label} JSON exceeds the 4 MiB input limit.",
+            {"maxBytes": _MAX_EVALUATION_BYTES},
+        )
+    try:
+        data = json.loads(
+            payload.decode("utf-8"),
+            object_pairs_hook=_reject_duplicate_json_keys,
+            parse_constant=_reject_json_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
+        raise EngineError("INVALID_REQUEST", f"Could not read {subject} JSON.", {"reason": str(exc)}) from exc
+    if not isinstance(data, dict):
+        raise EngineError("INVALID_REQUEST", f"Optimizer {label} JSON must contain an object.")
+    return data, payload
+
+
+def _read_json_request(path: str) -> dict[str, Any]:
+    """Read one bounded request object while rejecting duplicate JSON keys."""
+    return _read_bounded_json_object(path, label="request")[0]
+
+
+def _read_optimizer_result(path: str) -> dict[str, Any]:
+    """Read one bounded OptimizationResult v1 JSON object."""
+    return _read_bounded_json_object(path, label="result")[0]
+
+
 def _spec_from_args(args: argparse.Namespace) -> tuple[dict[str, Any], str]:
     model_path = str(Path(args.path).expanduser().resolve())
     manifest = inspect_model(model_path, max_model_bytes=args.max_model_bytes)
@@ -405,7 +483,6 @@ def _spec_from_args(args: argparse.Namespace) -> tuple[dict[str, Any], str]:
     budget = DEFAULT_BUDGET | {
         "maxModelBytes": args.max_model_bytes,
         "maxCpuBytes": args.max_memory,
-        "maxGpuBytes": args.max_gpu_memory,
         "maxContextTokens": args.max_context,
         "maxEvaluationExamples": args.max_examples,
         "maxForwardPasses": args.max_forward_passes,
@@ -415,7 +492,7 @@ def _spec_from_args(args: argparse.Namespace) -> tuple[dict[str, Any], str]:
         "schemaVersion": "1.0",
         "experimentId": str(uuid.uuid4()),
         "modelId": manifest["modelId"],
-        "backend": "pytorch-cuda" if args.device == "cuda" else "pytorch-cpu",
+        "backend": "pytorch-cpu",
         "evaluation": evaluation,
         "interventions": [intervention],
         "resourceBudget": budget,
@@ -468,7 +545,6 @@ def _experiment_patch(args: argparse.Namespace) -> int:
     budget = DEFAULT_BUDGET | {
         "maxModelBytes": args.max_model_bytes,
         "maxCpuBytes": args.max_memory,
-        "maxGpuBytes": args.max_gpu_memory,
         "maxContextTokens": args.max_context,
         "maxForwardPasses": args.max_forward_passes,
         "maxOperationMs": args.timeout * 1000,
@@ -477,7 +553,7 @@ def _experiment_patch(args: argparse.Namespace) -> int:
         "schemaVersion": "1.0",
         "experimentId": str(uuid.uuid4()),
         "modelId": manifest["modelId"],
-        "backend": "pytorch-cuda" if args.device == "cuda" else "pytorch-cpu",
+        "backend": "pytorch-cpu",
         "reference": {"inputText": args.reference_prompt},
         "comparison": {"inputText": args.comparison_prompt},
         "evaluation": evaluation,
@@ -613,7 +689,6 @@ def _experiment_dataset(args: argparse.Namespace) -> int:
     budget = DEFAULT_BUDGET | {
         "maxModelBytes": args.max_model_bytes,
         "maxCpuBytes": args.max_memory,
-        "maxGpuBytes": args.max_gpu_memory,
         "maxContextTokens": args.max_context,
         "maxEvaluationExamples": args.max_examples,
         "maxForwardPasses": args.max_forward_passes,
@@ -623,7 +698,7 @@ def _experiment_dataset(args: argparse.Namespace) -> int:
         "schemaVersion": "1.0",
         "experimentId": str(uuid.uuid4()),
         "modelId": manifest["modelId"],
-        "backend": "pytorch-cuda" if args.device == "cuda" else "pytorch-cpu",
+        "backend": "pytorch-cpu",
         "dataset": dataset,
         "evaluation": evaluation,
         "intervention": intervention,
@@ -695,7 +770,6 @@ def _experiment_scan(args: argparse.Namespace) -> int:
     budget = DEFAULT_BUDGET | {
         "maxModelBytes": args.max_model_bytes,
         "maxCpuBytes": args.max_memory,
-        "maxGpuBytes": args.max_gpu_memory,
         "maxContextTokens": args.max_context,
         "maxCandidateComponents": args.max_components,
         "maxEvaluationExamples": args.max_examples,
@@ -706,7 +780,7 @@ def _experiment_scan(args: argparse.Namespace) -> int:
         "schemaVersion": "1.0",
         "experimentId": str(uuid.uuid4()),
         "modelId": manifest["modelId"],
-        "backend": "pytorch-cuda" if args.device == "cuda" else "pytorch-cpu",
+        "backend": "pytorch-cpu",
         "evaluation": evaluation,
         "candidates": candidates,
         "resourceBudget": budget,
@@ -731,6 +805,95 @@ def _experiment_scan(args: argparse.Namespace) -> int:
             print(f"Scan output: {Path(args.output).expanduser().resolve()}")
         for limitation in result["limitations"]:
             print(f"Limitation: {limitation}")
+    return 0
+
+
+def _experiment_optimize(args: argparse.Namespace) -> int:
+    model_path = str(Path(args.path).expanduser().resolve())
+    request, request_bytes = _read_bounded_json_object(args.request, label="request")
+    if args.export_checkpoint:
+        destination = Path(args.export_checkpoint).expanduser()
+        if destination.exists() or destination.is_symlink():
+            raise EngineError("INVALID_REQUEST", "Checkpoint destination already exists; choose a new path.")
+
+    def progress(event: dict[str, Any]) -> None:
+        payload = json.dumps(event, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        print(f"alter optimize progress: {payload}", file=sys.stderr, flush=True)
+
+    result = run_autonomous_optimization(request, model_path=model_path, device_name=args.device, progress=progress)
+    if args.output:
+        _write_output(args.output, result)
+    if args.export_checkpoint:
+        result_bytes = (_dump(result) + "\n").encode("utf-8")
+        export_optimized_checkpoint(
+            model_path,
+            result,
+            args.export_checkpoint,
+            device_name=args.device,
+            optimization_request=request,
+            request_bytes=request_bytes,
+            result_bytes=result_bytes,
+            export_id=args.export_id,
+        )
+        print(f"alter optimize checkpoint exported: {args.export_checkpoint}", file=sys.stderr, flush=True)
+    if args.json:
+        _emit({"result": result}, as_json=True)
+    else:
+        print(f"Optimization: {result['optimizationId']}")
+        print(f"Status: {result['status']}")
+        print(f"Proposed interventions: {len(result['proposedInterventions'])}")
+        print(f"Accepted interventions: {len(result['acceptedInterventions'])}")
+        if result["heldOut"] is not None:
+            held_out = result["heldOut"]
+            print(f"Held-out improvement: {held_out['orientedImprovement']:+.8f}")
+            print(f"Statistical support: {result['statisticalSupport']['status']}")
+        if args.output:
+            print(f"Result: {Path(args.output).expanduser().resolve()}")
+        if args.export_checkpoint:
+            print(f"Checkpoint: {Path(args.export_checkpoint).expanduser().resolve()}")
+        for limitation in result["limitations"]:
+            print(f"Limitation: {limitation}")
+    return 0
+
+
+def _experiment_export_checkpoint(args: argparse.Namespace) -> int:
+    model_path = str(Path(args.path).expanduser().resolve())
+    request, request_bytes = _read_bounded_json_object(args.request, label="request")
+    result, result_bytes = _read_bounded_json_object(args.result, label="result")
+    exported = export_optimized_checkpoint(
+        model_path,
+        result,
+        args.destination,
+        device_name="cpu",
+        optimization_request=request,
+        request_bytes=request_bytes,
+        result_bytes=result_bytes,
+        export_id=args.export_id,
+    )
+    if args.json:
+        _emit(exported, as_json=True)
+    else:
+        print(f"Checkpoint exported: {args.destination}")
+        history_path = Path(args.destination).expanduser().with_name(
+            f"{Path(args.destination).expanduser().name}.alter-history.v1.json"
+        ).resolve()
+        print(f"History: {history_path}")
+        print(f"Model: {exported['modelId']}")
+        print(f"Interventions: {len(exported['history']['modifications'])}")
+        print(f"Execution verified: {exported['executionVerified']}")
+        print(f"Maximum absolute logit difference: {exported['maxAbsLogitDifference']:.8g}")
+    return 0
+
+
+def _experiment_restore_original(args: argparse.Namespace) -> int:
+    restored = restore_original_checkpoint(args.original, args.exported, args.destination)
+    if args.json:
+        _emit(restored, as_json=True)
+    else:
+        print(f"Original checkpoint restored: {restored['destination']}")
+        print(f"Model: {restored['modelId']}")
+        print(f"History: {restored['historyId']}")
+        print(f"Content verified: {restored['contentVerified']}")
     return 0
 
 
@@ -1344,7 +1507,7 @@ def _noise_floor_arg(raw: str) -> float:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="alter-engine",
-        description="Inspect local neural network files and run bounded controlled experiments.",
+        description="Inspect local neural network files and run bounded CPU-only controlled experiments.",
         epilog=f"Example: alter model inspect ./model --json\nNative setup from the repository root: {_native_setup_command()}",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -1353,12 +1516,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="group", required=True)
     doctor = commands.add_parser(
-        "doctor", help="Check Python backend availability and usable compute devices."
+        "doctor", help="Check Python backend availability and CPU-only native execution."
     )
     doctor.add_argument("--json", action="store_true")
     doctor.set_defaults(handler=lambda args: _doctor(as_json=args.json))
 
-    model = commands.add_parser("model", help="Inspect local model files.")
+    model = commands.add_parser("model", help="Inspect or evaluate local model files.")
     model_commands = model.add_subparsers(dest="model_command", required=True)
     inspect = model_commands.add_parser(
         "inspect", help="Validate and describe Safetensors model files."
@@ -1367,6 +1530,29 @@ def _parser() -> argparse.ArgumentParser:
     inspect.add_argument("--json", action="store_true")
     _add_common_model_limits(inspect)
     inspect.set_defaults(handler=_model_inspect)
+
+    model_evaluate = model_commands.add_parser(
+        "evaluate",
+        help="Evaluate sequences or multiple-choice rows on a local GPT-2 checkpoint.",
+        description=(
+            "Evaluate a strict JSON request on local GPT-2-compatible Safetensors weights. "
+            "Sequence mode reports teacher-forced token NLL and greedy exact match. "
+            "Multiple-choice mode reports accuracy, ten-bin ECE, and multiclass Brier score. "
+            "Execution is CPU-only and bounded by explicit example, token, memory, pass, and time limits."
+        ),
+    )
+    model_evaluate.add_argument("path", help="Local GPT-2-compatible model directory.")
+    model_evaluate.add_argument("--input", required=True, help="Strict evaluation JSON file; schemaVersion 1.0.")
+    model_evaluate.add_argument("--output", help="Write the versioned summary to a new JSON file.")
+    _add_common_model_limits(model_evaluate)
+    model_evaluate.add_argument("--max-memory", type=int, default=DEFAULT_BUDGET["maxCpuBytes"], help="Estimated CPU-memory ceiling (default: 32 GiB).")
+    model_evaluate.add_argument("--max-context", type=int, default=DEFAULT_BUDGET["maxContextTokens"], help="Maximum prompt plus target tokens (default: 1024).")
+    model_evaluate.add_argument("--max-examples", type=int, default=DEFAULT_BUDGET["maxEvaluationExamples"], help="Maximum examples (default: 128).")
+    model_evaluate.add_argument("--max-target-tokens", type=int, default=128, help="Maximum sequence target length (default: 128).")
+    model_evaluate.add_argument("--max-forward-passes", type=int, default=DEFAULT_BUDGET["maxForwardPasses"], help="Maximum model forward passes (default: 256).")
+    model_evaluate.add_argument("--timeout", type=int, default=DEFAULT_BUDGET["maxOperationMs"] // 1000, help="Maximum operation duration in seconds (default: 1800).")
+    model_evaluate.add_argument("--json", action="store_true", help="Write the full versioned evaluation JSON to stdout.")
+    model_evaluate.set_defaults(handler=_model_evaluate)
 
     metadata_inspect = commands.add_parser(
         "inspect",
@@ -1560,7 +1746,7 @@ def _parser() -> argparse.ArgumentParser:
     stats.set_defaults(handler=_model_stats)
 
     experiment = commands.add_parser(
-        "experiment", help="Run and validate native controlled experiments."
+        "experiment", help="Run and validate CPU-only native controlled experiments."
     )
     experiment_commands = experiment.add_subparsers(
         dest="experiment_command", required=True
@@ -1619,10 +1805,9 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--output", help="Write a portable experiment artifact to a new file."
     )
-    run.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    run.add_argument("--device", choices=("cpu",), default="cpu", help="Native execution is CPU-only.")
     run.add_argument("--max-model-bytes", type=int, default=DEFAULT_BUDGET["maxModelBytes"])
     run.add_argument("--max-memory", type=int, default=DEFAULT_BUDGET["maxCpuBytes"])
-    run.add_argument("--max-gpu-memory", type=int, default=DEFAULT_BUDGET["maxGpuBytes"])
     run.add_argument("--max-context", type=int, default=DEFAULT_BUDGET["maxContextTokens"])
     run.add_argument("--max-examples", type=int, default=DEFAULT_BUDGET["maxEvaluationExamples"])
     run.add_argument("--max-forward-passes", type=int, default=DEFAULT_BUDGET["maxForwardPasses"])
@@ -1644,14 +1829,11 @@ def _parser() -> argparse.ArgumentParser:
     patch.add_argument(
         "--output", help="Write a versioned activation-patch result to a new file."
     )
-    patch.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    patch.add_argument("--device", choices=("cpu",), default="cpu", help="Native execution is CPU-only.")
     patch.add_argument(
         "--max-model-bytes", type=int, default=DEFAULT_BUDGET["maxModelBytes"]
     )
     patch.add_argument("--max-memory", type=int, default=DEFAULT_BUDGET["maxCpuBytes"])
-    patch.add_argument(
-        "--max-gpu-memory", type=int, default=DEFAULT_BUDGET["maxGpuBytes"]
-    )
     patch.add_argument(
         "--max-context", type=int, default=DEFAULT_BUDGET["maxContextTokens"]
     )
@@ -1709,10 +1891,9 @@ def _parser() -> argparse.ArgumentParser:
     dataset.add_argument("--bootstrap-samples", type=int, default=0)
     dataset.add_argument("--seed", type=int, default=0)
     dataset.add_argument("--output")
-    dataset.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    dataset.add_argument("--device", choices=("cpu",), default="cpu", help="Native execution is CPU-only.")
     dataset.add_argument("--max-model-bytes", type=int, default=DEFAULT_BUDGET["maxModelBytes"])
     dataset.add_argument("--max-memory", type=int, default=DEFAULT_BUDGET["maxCpuBytes"])
-    dataset.add_argument("--max-gpu-memory", type=int, default=DEFAULT_BUDGET["maxGpuBytes"])
     dataset.add_argument("--max-context", type=int, default=DEFAULT_BUDGET["maxContextTokens"])
     dataset.add_argument("--max-examples", type=int, default=DEFAULT_BUDGET["maxEvaluationExamples"])
     dataset.add_argument("--max-forward-passes", type=int, default=DEFAULT_BUDGET["maxForwardPasses"])
@@ -1727,16 +1908,50 @@ def _parser() -> argparse.ArgumentParser:
     scan.add_argument("--layer", type=int, help="Limit candidate generation to one model layer.")
     scan.add_argument("--max-components", type=int, default=16)
     scan.add_argument("--output", help="Write the scan result to a new JSON file.")
-    scan.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    scan.add_argument("--device", choices=("cpu",), default="cpu", help="Native execution is CPU-only.")
     scan.add_argument("--max-model-bytes", type=int, default=DEFAULT_BUDGET["maxModelBytes"])
     scan.add_argument("--max-memory", type=int, default=DEFAULT_BUDGET["maxCpuBytes"])
-    scan.add_argument("--max-gpu-memory", type=int, default=DEFAULT_BUDGET["maxGpuBytes"])
     scan.add_argument("--max-context", type=int, default=DEFAULT_BUDGET["maxContextTokens"])
     scan.add_argument("--max-examples", type=int, default=DEFAULT_BUDGET["maxEvaluationExamples"])
     scan.add_argument("--max-forward-passes", type=int, default=DEFAULT_BUDGET["maxForwardPasses"])
     scan.add_argument("--timeout", type=int, default=DEFAULT_BUDGET["maxOperationMs"] // 1000)
     scan.add_argument("--json", action="store_true")
     scan.set_defaults(handler=_experiment_scan)
+
+    optimize = experiment_commands.add_parser(
+        "optimize",
+        help="Search bounded GPT-2 interventions on development data and gate the final stack once on held-out data.",
+    )
+    optimize.add_argument("path", help="Local GPT-2-compatible Safetensors model directory.")
+    optimize.add_argument("--request", required=True, help="Bounded JSON request with development and held-out EvaluationSet payloads.")
+    optimize.add_argument("--output", help="Write the same result JSON to a new file.")
+    optimize.add_argument("--export-checkpoint", help="Export the accepted runtime intervention stack as a new GPT-2 Safetensors checkpoint with tokenizer files.")
+    optimize.add_argument("--export-id", help="Optional export request identifier to bind to checkpoint history.")
+    optimize.add_argument("--device", choices=("cpu",), default="cpu", help="Native optimization is CPU-only.")
+    optimize.add_argument("--json", action="store_true", help="Write a structured {result: ...} envelope.")
+    optimize.set_defaults(handler=_experiment_optimize)
+
+    export_checkpoint = experiment_commands.add_parser(
+        "export-checkpoint",
+        help="Export and verify a checkpoint from an accepted GPT-2 optimization result, with a reversible history sidecar.",
+    )
+    export_checkpoint.add_argument("path", help="Local GPT-2-compatible Safetensors model directory used by the optimization.")
+    export_checkpoint.add_argument("--request", required=True, help="Exact OptimizationRequest v1 JSON file used by the optimization.")
+    export_checkpoint.add_argument("--result", required=True, help="Exact accepted OptimizationResult v1 JSON file.")
+    export_checkpoint.add_argument("--destination", required=True, help="New checkpoint directory; the matching history sidecar must also be absent.")
+    export_checkpoint.add_argument("--export-id", help="Export request identifier from the queued MCP export request.")
+    export_checkpoint.add_argument("--json", action="store_true", help="Write the versioned CheckpointExportResult v1 object.")
+    export_checkpoint.set_defaults(handler=_experiment_export_checkpoint)
+
+    restore_original = experiment_commands.add_parser(
+        "restore-original",
+        help="Restore a byte-verified original GPT-2 checkpoint from the source model bound by an optimized checkpoint history.",
+    )
+    restore_original.add_argument("original", help="Local original checkpoint directory recorded by the export history.")
+    restore_original.add_argument("--exported", required=True, help="Optimized checkpoint directory with its adjacent .alter-history.v1.json sidecar.")
+    restore_original.add_argument("--destination", required=True, help="New directory where the original checkpoint will be restored.")
+    restore_original.add_argument("--json", action="store_true", help="Write the versioned checkpoint restore result.")
+    restore_original.set_defaults(handler=_experiment_restore_original)
 
     verify = experiment_commands.add_parser("verify", help="Validate a saved experiment artifact.")
     verify.add_argument("artifact")

@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alter.aulelabs.dev/schemas/checkpoint-history.v1.schema.json",
+  "title": "Alter CheckpointHistory v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "historyId", "modelId", "sourceCheckpoint", "currentCheckpoint", "modifications"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "historyId": { "$ref": "#/$defs/nonEmptyText" },
+    "modelId": { "$ref": "#/$defs/nonEmptyText" },
+    "sourceCheckpoint": { "$ref": "#/$defs/checkpointContent" },
+    "currentCheckpoint": { "$ref": "#/$defs/checkpointContent" },
+    "modifications": { "type": "array", "maxItems": 1024, "items": { "$ref": "#/$defs/modification" } }
+  },
+  "$defs": {
+    "nonEmptyText": { "type": "string", "minLength": 1, "maxLength": 2048, "pattern": "\\S" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "safeInteger": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "positiveSafeInteger": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "checkpointContent": {
+      "type": "object", "additionalProperties": false,
+      "required": ["algorithm", "files", "sha256"],
+      "properties": {
+        "algorithm": { "const": "sha256" },
+        "files": {
+          "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["file", "sizeBytes", "sha256"],
+            "properties": {
+              "file": { "type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?/)[^\\\\]+$" },
+              "sizeBytes": { "$ref": "#/$defs/safeInteger" },
+              "sha256": { "$ref": "#/$defs/sha256" }
+            }
+          }
+        },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "summary": {
+      "type": "object", "additionalProperties": false,
+      "required": ["metric", "value", "exampleCount"],
+      "properties": {
+        "metric": { "enum": ["target-token-probability", "logit-difference", "cross-entropy"] },
+        "value": { "type": "number" },
+        "exampleCount": { "$ref": "#/$defs/positiveSafeInteger" }
+      }
+    },
+    "objective": {
+      "type": "object", "additionalProperties": false,
+      "required": ["metric", "direction", "baseline", "modified", "orientedImprovement", "minimumImprovement", "passed"],
+      "properties": {
+        "metric": { "enum": ["target-token-probability", "logit-difference", "cross-entropy"] },
+        "direction": { "enum": ["maximize", "minimize"] },
+        "baseline": { "$ref": "#/$defs/summary" },
+        "modified": { "$ref": "#/$defs/summary" },
+        "orientedImprovement": { "type": "number" },
+        "minimumImprovement": { "type": "number", "minimum": 0 },
+        "passed": { "type": "boolean" }
+      }
+    },
+    "regression": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "metric", "direction", "baseline", "modified", "orientedWorsening", "maxWorsening", "passed"],
+      "properties": {
+        "name": { "$ref": "#/$defs/nonEmptyText" },
+        "metric": { "enum": ["target-token-probability", "logit-difference", "cross-entropy"] },
+        "direction": { "enum": ["maximize", "minimize"] },
+        "baseline": { "$ref": "#/$defs/summary" },
+        "modified": { "$ref": "#/$defs/summary" },
+        "orientedWorsening": { "type": "number" },
+        "maxWorsening": { "type": "number", "minimum": 0 },
+        "passed": { "type": "boolean" }
+      }
+    },
+    "intervention": {
+      "allOf": [
+        { "$ref": "https://alter.aulelabs.dev/schemas/experiment-spec.v1.schema.json#/$defs/intervention" },
+        { "not": { "properties": { "kind": { "const": "weight-masking" } }, "required": ["kind"] } }
+      ]
+    },
+    "modification": {
+      "type": "object", "additionalProperties": false,
+      "required": ["modificationId", "sequence", "parentCheckpointSha256", "resultCheckpointSha256", "method", "evaluation", "decision", "reproducibility", "reversal"],
+      "properties": {
+        "modificationId": { "$ref": "#/$defs/nonEmptyText" },
+        "sequence": { "$ref": "#/$defs/positiveSafeInteger" },
+        "parentCheckpointSha256": { "$ref": "#/$defs/sha256" },
+        "resultCheckpointSha256": { "$ref": "#/$defs/sha256" },
+        "method": {
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "configuration"],
+          "properties": {
+            "kind": { "const": "gpt2-exact-weight-transform" },
+            "configuration": { "$ref": "#/$defs/intervention" }
+          }
+        },
+        "evaluation": {
+          "type": "object", "additionalProperties": false,
+          "required": ["scope", "objective", "regressionSets"],
+          "properties": {
+            "scope": { "enum": ["development", "held-out"] },
+            "objective": { "$ref": "#/$defs/objective" },
+            "regressionSets": { "type": "array", "items": { "$ref": "#/$defs/regression" } }
+          }
+        },
+        "decision": {
+          "type": "object", "additionalProperties": false,
+          "required": ["status", "reason"],
+          "properties": { "status": { "enum": ["accepted", "rejected"] }, "reason": { "$ref": "#/$defs/nonEmptyText" } }
+        },
+        "reproducibility": {
+          "type": "object", "additionalProperties": false,
+          "required": ["optimizationId", "requestSha256", "resultSha256"],
+          "properties": {
+            "optimizationId": { "$ref": "#/$defs/nonEmptyText" },
+            "requestSha256": { "$ref": "#/$defs/sha256" },
+            "resultSha256": { "$ref": "#/$defs/sha256" }
+          }
+        },
+        "reversal": {
+          "type": "object", "additionalProperties": false,
+          "required": ["strategy", "sourceCheckpointSha256"],
+          "properties": { "strategy": { "const": "replay-from-source" }, "sourceCheckpointSha256": { "$ref": "#/$defs/sha256" } }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "decision": { "properties": { "status": { "const": "accepted" } }, "required": ["status"] } }, "required": ["decision"] },
+          "then": { "properties": { "evaluation": { "properties": { "scope": { "const": "held-out" }, "objective": { "properties": { "passed": { "const": true } } }, "regressionSets": { "items": { "properties": { "passed": { "const": true } } } } } } } }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,322 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alter.aulelabs.dev/schemas/optimization-result.v1.schema.json",
+  "title": "Alter OptimizationResult v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "operation", "optimizationId", "modelId", "sourceCheckpoint", "backend", "status", "objective", "iterations", "developmentRankings", "candidateRejections", "proposedInterventions", "acceptedInterventions", "datasetProvenance", "heldOut", "heldOutRegressionSets", "statisticalSupport", "checkpointMutation", "resourceUsage", "warnings", "limitations"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "operation": { "const": "autonomous-optimization" },
+    "optimizationId": { "$ref": "#/$defs/nonEmptyText" },
+    "modelId": { "$ref": "#/$defs/nonEmptyText" },
+    "sourceCheckpoint": { "$ref": "#/$defs/checkpointContent" },
+    "backend": { "const": "pytorch-cpu" },
+    "status": { "enum": ["accepted", "rejected", "no-candidate"] },
+    "objective": { "$ref": "#/$defs/objective" },
+    "iterations": { "type": "array", "items": { "$ref": "#/$defs/iteration" } },
+    "developmentRankings": { "type": "array", "items": { "$ref": "#/$defs/developmentRanking" } },
+    "candidateRejections": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/candidateRejection" } },
+    "proposedInterventions": { "type": "array", "items": { "$ref": "#/$defs/intervention" } },
+    "acceptedInterventions": { "type": "array", "items": { "$ref": "#/$defs/intervention" } },
+    "datasetProvenance": { "$ref": "#/$defs/datasetProvenance" },
+    "heldOut": { "anyOf": [{ "$ref": "#/$defs/heldOut" }, { "type": "null" }] },
+    "heldOutRegressionSets": { "type": "array", "items": { "$ref": "#/$defs/heldOutRegressionSet" } },
+    "statisticalSupport": { "$ref": "#/$defs/statisticalSupport" },
+    "checkpointMutation": { "$ref": "#/$defs/checkpointMutation" },
+    "resourceUsage": { "$ref": "#/$defs/resourceUsage" },
+    "warnings": { "type": "array", "items": { "type": "string" } },
+    "limitations": { "type": "array", "items": { "type": "string" } }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "no-candidate" } }, "required": ["status"] },
+      "then": {
+        "properties": {
+          "heldOut": { "type": "null" },
+          "heldOutRegressionSets": { "maxItems": 0 },
+          "statisticalSupport": {
+            "properties": {
+              "status": { "const": "unverified" },
+              "pValue": { "type": "null" },
+              "oneSidedLowerConfidenceBound": { "type": "null" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "status": { "enum": ["accepted", "rejected"] } }, "required": ["status"] },
+      "then": {
+        "properties": {
+          "heldOut": { "$ref": "#/$defs/heldOut" },
+          "heldOutRegressionSets": { "minItems": 1 }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "nonEmptyText": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "positiveSafeInteger": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "nonNegativeSafeInteger": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "objective": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "direction", "minimumHeldOutImprovement"],
+      "properties": {
+        "metric": { "enum": ["target-token-probability", "logit-difference", "cross-entropy"] },
+        "direction": { "enum": ["maximize", "minimize"] },
+        "minimumHeldOutImprovement": { "type": "number", "minimum": 0 }
+      }
+    },
+    "evaluationSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "value", "exampleCount"],
+      "properties": {
+        "metric": { "enum": ["target-token-probability", "logit-difference", "cross-entropy"] },
+        "value": { "type": "number" },
+        "exampleCount": { "$ref": "#/$defs/positiveSafeInteger" }
+      }
+    },
+    "development": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["baseline", "modified", "orientedImprovement", "exampleCount"],
+      "properties": {
+        "baseline": { "$ref": "#/$defs/evaluationSummary" },
+        "modified": { "$ref": "#/$defs/evaluationSummary" },
+        "orientedImprovement": { "type": "number" },
+        "exampleCount": { "$ref": "#/$defs/positiveSafeInteger" }
+      }
+    },
+    "regressionCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "baseline", "modified", "orientedWorsening", "maxWorsening", "passed"],
+      "properties": {
+        "name": { "$ref": "#/$defs/nonEmptyText" },
+        "baseline": { "$ref": "#/$defs/evaluationSummary" },
+        "modified": { "$ref": "#/$defs/evaluationSummary" },
+        "orientedWorsening": { "type": "number" },
+        "maxWorsening": { "type": "number", "minimum": 0 },
+        "passed": { "type": "boolean" }
+      }
+    },
+    "intervention": {
+      "allOf": [
+        { "$ref": "https://alter.aulelabs.dev/schemas/experiment-spec.v1.schema.json#/$defs/intervention" },
+        {
+          "properties": {
+            "kind": { "enum": ["mlp-channel-ablation", "attention-head-ablation", "layer-contribution-ablation", "activation-scaling"] },
+            "layer": { "maximum": 9007199254740991 },
+            "head": { "maximum": 9007199254740991 },
+            "neuron": { "maximum": 9007199254740991 },
+            "flatIndex": { "maximum": 9007199254740991 },
+            "tokenPositions": { "items": { "maximum": 9007199254740991 } },
+            "tensorName": { "pattern": "\\S" }
+          }
+        }
+      ]
+    },
+    "iteration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["iteration", "candidateId", "candidate", "development", "developmentRegressionChecks", "decision", "rejectionReason", "selected"],
+      "properties": {
+        "iteration": { "$ref": "#/$defs/positiveSafeInteger" },
+        "candidateId": { "$ref": "#/$defs/nonEmptyText" },
+        "candidate": { "$ref": "#/$defs/intervention" },
+        "development": { "$ref": "#/$defs/development" },
+        "developmentRegressionChecks": { "type": "array", "items": { "$ref": "#/$defs/regressionCheck" } },
+        "decision": { "enum": ["accepted", "rejected"] },
+        "rejectionReason": {
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["code", "message"],
+              "properties": { "code": { "$ref": "#/$defs/nonEmptyText" }, "message": { "$ref": "#/$defs/nonEmptyText" } }
+            }
+          ]
+        },
+        "selected": { "const": true }
+      }
+    },
+    "developmentRanking": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["iteration", "candidateId", "candidate", "development", "developmentRegressionChecks", "rank", "selected", "decisionReasonCode"],
+      "properties": {
+        "iteration": { "$ref": "#/$defs/positiveSafeInteger" },
+        "candidateId": { "$ref": "#/$defs/nonEmptyText" },
+        "candidate": { "$ref": "#/$defs/intervention" },
+        "development": { "$ref": "#/$defs/development" },
+        "developmentRegressionChecks": { "type": "array", "items": { "$ref": "#/$defs/regressionCheck" } },
+        "rank": { "$ref": "#/$defs/positiveSafeInteger" },
+        "selected": { "type": "boolean" },
+        "decisionReasonCode": { "$ref": "#/$defs/nonEmptyText" }
+      }
+    },
+    "candidateRejection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["iteration", "candidateId", "candidate", "reason"],
+      "properties": {
+        "iteration": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "candidateId": { "$ref": "#/$defs/nonEmptyText" },
+        "candidate": { "$ref": "#/$defs/intervention" },
+        "reason": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "enum": ["INVALID_REQUEST", "INTERNAL_ERROR", "OPERATION_UNSUPPORTED"] },
+            "message": { "type": "string", "minLength": 1, "maxLength": 2048, "pattern": "\\S" }
+          }
+        }
+      }
+    },
+    "checkpointContent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "files", "sha256"],
+      "properties": {
+        "algorithm": { "const": "sha256" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "sizeBytes", "sha256"],
+            "properties": {
+              "file": { "type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^[^/\\\\][^\\\\]*$" },
+              "sizeBytes": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            }
+          }
+        }
+      }
+    },
+    "statistics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "alpha", "seed", "resamples", "sampleCount", "pValue", "oneSidedLowerConfidenceBound"],
+      "properties": {
+        "method": { "$ref": "#/$defs/nonEmptyText" },
+        "alpha": { "type": "number", "minimum": 0.0001, "maximum": 0.05 },
+        "seed": { "$ref": "#/$defs/nonNegativeSafeInteger" },
+        "resamples": { "type": "integer", "minimum": 128, "maximum": 10000 },
+        "sampleCount": { "$ref": "#/$defs/positiveSafeInteger" },
+        "pValue": { "anyOf": [{ "type": "number", "minimum": 0, "maximum": 1 }, { "type": "null" }] },
+        "oneSidedLowerConfidenceBound": { "anyOf": [{ "type": "number" }, { "type": "null" }] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "sampleCount": { "minimum": 2 } }, "required": ["sampleCount"] },
+          "then": {
+            "properties": {
+              "pValue": { "type": "number" },
+              "oneSidedLowerConfidenceBound": { "type": "number" }
+            }
+          }
+        }
+      ]
+    },
+    "heldOut": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["baseline", "modified", "pairedImprovements", "orientedImprovement", "minimumHeldOutImprovement", "objectivePassed", "statistics"],
+      "properties": {
+        "baseline": { "$ref": "#/$defs/evaluationSummary" },
+        "modified": { "$ref": "#/$defs/evaluationSummary" },
+        "pairedImprovements": { "type": "array", "items": { "type": "number" } },
+        "orientedImprovement": { "type": "number" },
+        "minimumHeldOutImprovement": { "type": "number", "minimum": 0 },
+        "objectivePassed": { "type": "boolean" },
+        "statistics": { "$ref": "#/$defs/statistics" }
+      }
+    },
+    "heldOutRegressionSet": { "$ref": "#/$defs/regressionCheck" },
+    "statisticalSupport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "method", "alpha", "seed", "resamples", "sampleCount", "pValue", "oneSidedLowerConfidenceBound", "assumptions"],
+      "properties": {
+        "status": { "enum": ["supported", "not-supported", "unverified"] },
+        "method": { "$ref": "#/$defs/nonEmptyText" },
+        "alpha": { "type": "number", "minimum": 0.0001, "maximum": 0.05 },
+        "seed": { "$ref": "#/$defs/nonNegativeSafeInteger" },
+        "resamples": { "type": "integer", "minimum": 128, "maximum": 10000 },
+        "sampleCount": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "pValue": { "anyOf": [{ "type": "number", "minimum": 0, "maximum": 1 }, { "type": "null" }] },
+        "oneSidedLowerConfidenceBound": { "anyOf": [{ "type": "number" }, { "type": "null" }] },
+        "assumptions": { "type": "array", "items": { "type": "string" } }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "enum": ["supported", "not-supported"] } }, "required": ["status"] },
+          "then": { "properties": { "pValue": { "type": "number" }, "oneSidedLowerConfidenceBound": { "type": "number" } } }
+        }
+      ]
+    },
+    "dataset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["datasetId", "revision", "split", "source", "examplesSha256"],
+      "properties": {
+        "datasetId": { "allOf": [{ "$ref": "#/$defs/nonEmptyText" }, { "maxLength": 128 }] },
+        "revision": { "allOf": [{ "$ref": "#/$defs/nonEmptyText" }, { "maxLength": 128 }] },
+        "split": { "allOf": [{ "$ref": "#/$defs/nonEmptyText" }, { "maxLength": 64 }] },
+        "source": {
+          "oneOf": [
+            { "const": "user-supplied" },
+            { "type": "string", "minLength": 1, "maxLength": 512, "pattern": "^https?://\\S+$", "format": "uri" }
+          ]
+        },
+        "examplesSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Lowercase SHA-256 of the complete EvaluationSpec serialized as RFC 8785 JCS UTF-8 bytes. Schema validation checks digest shape; the native engine recomputes it before model load." }
+      }
+    },
+    "datasetProvenanceSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "dataset"],
+      "properties": { "name": { "$ref": "#/$defs/nonEmptyText" }, "dataset": { "$ref": "#/$defs/dataset" } }
+    },
+    "datasetProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["development", "developmentRegressionSets", "heldOut", "heldOutRegressionSets"],
+      "properties": {
+        "development": { "$ref": "#/$defs/dataset" },
+        "developmentRegressionSets": { "type": "array", "items": { "$ref": "#/$defs/datasetProvenanceSet" } },
+        "heldOut": { "$ref": "#/$defs/dataset" },
+        "heldOutRegressionSets": { "type": "array", "items": { "$ref": "#/$defs/datasetProvenanceSet" } }
+      }
+    },
+    "checkpointMutation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["occurred", "originalPreserved", "artifactKind"],
+      "properties": {
+        "occurred": { "const": false },
+        "originalPreserved": { "const": true },
+        "artifactKind": { "const": "runtime-intervention-config" }
+      }
+    },
+    "resourceUsage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["forwardPasses", "modelLoads", "elapsedMs"],
+      "properties": {
+        "forwardPasses": { "$ref": "#/$defs/nonNegativeSafeInteger" },
+        "modelLoads": { "$ref": "#/$defs/nonNegativeSafeInteger" },
+        "elapsedMs": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

@@ -20,8 +20,13 @@ function manifest() {
     parameterCount: 2,
     tensorCount: 1,
     totalFileBytes: 128,
-    supportedOperations: ["safetensors-inspection", "tensor-statistics", "next-token-evaluation", "mlp-channel-ablation", "weight-masking", "component-importance-scan"],
+    supportedOperations: ["safetensors-inspection", "tensor-statistics", "next-token-evaluation", "mlp-channel-ablation", "activation-scaling", "autonomous-optimization", "weight-masking", "component-importance-scan"],
     fingerprint: "manifest-sha256:protocol-test",
+    checkpointContent: {
+      algorithm: "sha256",
+      files: [{ file: "model.safetensors", sizeBytes: 8, sha256: "a".repeat(64) }],
+      sha256: "b".repeat(64),
+    },
     tensors: [{ name: "transformer.h.0.mlp.c_fc.weight", shape: [2, 1], dtype: "F32", elementCount: 2, byteLength: 8, layer: 0, component: "mlp" }],
     limitations: ["Test metadata only."],
     architectureDetails: { modelType: "gpt2", layers: 1, attentionHeads: 1, hiddenSize: 2, mlpSize: 8, vocabularySize: 16, contextLength: 8 },
@@ -77,7 +82,7 @@ test("Streamable HTTP discovers typed Alter tools and routes authenticated jobs"
     await client.connect(transport);
     const { tools } = await client.listTools();
     const names = new Set(tools.map((tool) => tool.name));
-    for (const name of ["alter_get_capabilities", "alter_list_sessions", "alter_get_model_info", "alter_list_tensors", "alter_get_tensor_stats", "alter_run_experiment", "alter_cancel_experiment", "alter_export_experiment"]) {
+    for (const name of ["alter_get_capabilities", "alter_list_sessions", "alter_get_model_info", "alter_list_tensors", "alter_get_tensor_stats", "alter_run_experiment", "alter_cancel_experiment", "alter_export_experiment", "alter_optimize_model", "alter_export_optimized_checkpoint"]) {
       assert.ok(names.has(name), `missing ${name}`);
     }
     const infoTool = tools.find((tool) => tool.name === "alter_get_model_info");
@@ -206,6 +211,81 @@ test("Streamable HTTP discovers typed Alter tools and routes authenticated jobs"
     assert.equal(experimentResult.structuredContent.output.artifact.artifactId, `${draft.structuredContent.experimentId}.alter`);
     const exported = await client.callTool({ name: "alter_export_experiment", arguments: { sessionId, experimentId: draft.structuredContent.experimentId } });
     assert.equal(exported.structuredContent.artifact.artifactId, `${draft.structuredContent.experimentId}.alter`);
+
+    const optimizationEvaluation = (inputText, targetText) => ({ metric: "target-token-probability", examples: [{ inputText, targetText }] });
+    const optimizationInput = {
+      sessionId,
+      modelId,
+      objective: { metric: "target-token-probability", direction: "maximize", minimumHeldOutImprovement: 0 },
+      development: {
+        evaluation: optimizationEvaluation("development prompt", "answer"),
+        dataset: { datasetId: "protocol-fixture", revision: "v1", split: "development", source: "user-supplied", examplesSha256: "a".repeat(64) },
+      },
+      developmentRegressionSets: [],
+      heldOut: {
+        evaluation: optimizationEvaluation("held out prompt", "answer"),
+        dataset: { datasetId: "protocol-fixture", revision: "v1", split: "held-out", source: "user-supplied", examplesSha256: "b".repeat(64) },
+      },
+      heldOutRegressionSets: [{
+        name: "independent-regression",
+        evaluation: {
+          evaluation: optimizationEvaluation("regression prompt", "separate"),
+          dataset: { datasetId: "protocol-regression-fixture", revision: "v1", split: "held-out-regression", source: "user-supplied", examplesSha256: "c".repeat(64) },
+        },
+        direction: "maximize",
+        maxWorsening: 1,
+      }],
+      searchSpace: { interventionKinds: ["activation-scaling"], layers: [0], maxCandidates: 1, activationScales: [0.5] },
+      maxIterations: 1,
+      statisticalTest: { alpha: 0.05, seed: 9, resamples: 128 },
+      resourceBudget,
+    };
+    const invalidSource = structuredClone(optimizationInput);
+    invalidSource.development.dataset.source = "file:///private/local-dataset.json";
+    const invalidOptimization = await client.callTool({ name: "alter_optimize_model", arguments: invalidSource });
+    assert.equal(invalidOptimization.isError, true, "the typed tool must reject non-HTTP(S) provenance sources");
+    const invalidAlphaInput = structuredClone(optimizationInput);
+    invalidAlphaInput.statisticalTest.alpha = 0.0501;
+    const invalidAlpha = await client.callTool({ name: "alter_optimize_model", arguments: invalidAlphaInput });
+    assert.equal(invalidAlpha.isError, true, "the typed tool must reject a significance level above 0.05");
+    const missingRegressionInput = structuredClone(optimizationInput);
+    missingRegressionInput.heldOutRegressionSets = [];
+    const missingRegression = await client.callTool({ name: "alter_optimize_model", arguments: missingRegressionInput });
+    assert.equal(missingRegression.isError, true, "the typed tool must require an independent held-out regression set");
+    const oversizedSearchInput = structuredClone(optimizationInput);
+    oversizedSearchInput.searchSpace.activationScales = Array.from({ length: 17 }, (_, index) => index);
+    const oversizedSearch = await client.callTool({ name: "alter_optimize_model", arguments: oversizedSearchInput });
+    assert.equal(oversizedSearch.isError, true, "the typed tool must enforce the native activation-scale bound");
+    const optimization = await client.callTool({ name: "alter_optimize_model", arguments: optimizationInput });
+    assert.equal(optimization.isError, undefined);
+    assert.equal(optimization.structuredContent.status, "queued");
+    assert.equal(optimization.structuredContent.operation, "optimize_model");
+    const optimizationJobResponse = await fetch(`${baseUrl}${created.bridgeBasePath}/jobs/next`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${created.bridgeToken}`, "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const optimizationJob = await optimizationJobResponse.json();
+    assert.equal(optimizationJob.operation, "optimize_model");
+    assert.equal(optimizationJob.request.objective.metric, "target-token-probability");
+    assert.equal(optimizationJob.request.resourceBudget.maxGpuBytes, 0);
+    assert.equal(optimizationJob.request.optimizationId, optimization.structuredContent.experimentId);
+    const unsafeExportPath = await client.callTool({ name: "alter_export_optimized_checkpoint", arguments: {
+      sessionId,
+      modelId,
+      optimizationId: optimization.structuredContent.experimentId,
+      expectedSourceCheckpointSha256: manifest().checkpointContent.sha256,
+      destinationName: "../outside",
+    } });
+    assert.equal(unsafeExportPath.isError, true, "checkpoint export must reject path traversal before queuing");
+    const prematureExport = await client.callTool({ name: "alter_export_optimized_checkpoint", arguments: {
+      sessionId,
+      modelId,
+      optimizationId: optimization.structuredContent.experimentId,
+      expectedSourceCheckpointSha256: manifest().checkpointContent.sha256,
+      destinationName: "model-optimized-v1",
+    } });
+    assert.equal(prematureExport.isError, true, "checkpoint export must require a completed accepted result");
 
     const secondClient = new Client({ name: "alter-mcp-other-account-test", version: "0.1.0" }, { capabilities: {} });
     const secondTransport = new StreamableHTTPClientTransport(new URL(`${baseUrl}/mcp`), {

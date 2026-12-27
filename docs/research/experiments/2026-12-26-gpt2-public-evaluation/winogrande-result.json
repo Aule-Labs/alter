@@ -1,0 +1,618 @@
+{
+  "schemaVersion": "1.0",
+  "operation": "autonomous-optimization",
+  "optimizationId": "gpt2-public-evaluation-2026-12-26",
+  "modelId": "local-gpt2-d882ee859c7e1931",
+  "sourceCheckpoint": {
+    "algorithm": "sha256",
+    "files": [
+      {
+        "file": "config.json",
+        "sizeBytes": 665,
+        "sha256": "0daed7749b4f02b8f76240d5444551d7b08712dab4d0adb8239c56ba823bb7b4"
+      },
+      {
+        "file": "merges.txt",
+        "sizeBytes": 456318,
+        "sha256": "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5"
+      },
+      {
+        "file": "model.safetensors",
+        "sizeBytes": 548105171,
+        "sha256": "248dfc3911869ec493c76e65bf2fcf7f615828b0254c12b473182f0f81d3a707"
+      },
+      {
+        "file": "tokenizer.json",
+        "sizeBytes": 1355256,
+        "sha256": "8414cab924d8b9b33013f0d221c5862f365ee9be39c5c2bfae8a5a9e970478a6"
+      },
+      {
+        "file": "tokenizer_config.json",
+        "sizeBytes": 26,
+        "sha256": "5e04eb606e3a1583530a42e36c2a6b6615c86f34fe77e44d9ddeb43ff940931f"
+      },
+      {
+        "file": "vocab.json",
+        "sizeBytes": 1042301,
+        "sha256": "196139668be63f3b5d6574427317ae82f612a97c5d1cdaf36ed2256dbf636783"
+      }
+    ],
+    "sha256": "a4c9b44474bcb1e3684c3381045a93abe1950ff1e72f8826cf14cea65ad58d2c"
+  },
+  "backend": "pytorch-cpu",
+  "status": "rejected",
+  "objective": {
+    "metric": "target-token-probability",
+    "direction": "maximize",
+    "minimumHeldOutImprovement": 0.01
+  },
+  "iterations": [
+    {
+      "iteration": 1,
+      "candidateId": "cand-bf0f96f635eca1e1",
+      "candidate": {
+        "kind": "layer-contribution-ablation",
+        "layer": 0,
+        "component": "attn"
+      },
+      "development": {
+        "baseline": {
+          "metric": "target-token-probability",
+          "value": 0.008106375113129616,
+          "exampleCount": 6
+        },
+        "modified": {
+          "metric": "target-token-probability",
+          "value": 0.014177396583060423,
+          "exampleCount": 6
+        },
+        "orientedImprovement": 0.006071021469930807,
+        "exampleCount": 6
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "ARC-Challenge development regression",
+          "baseline": {
+            "metric": "target-token-probability",
+            "value": 0.00784123361033077,
+            "exampleCount": 6
+          },
+          "modified": {
+            "metric": "target-token-probability",
+            "value": 0.008450188732240349,
+            "exampleCount": 6
+          },
+          "orientedWorsening": -0.0006089551219095792,
+          "maxWorsening": 0.02,
+          "passed": true
+        }
+      ],
+      "decision": "accepted",
+      "rejectionReason": null,
+      "selected": true
+    },
+    {
+      "iteration": 2,
+      "candidateId": "cand-05d8eda3bb57e218",
+      "candidate": {
+        "kind": "mlp-channel-ablation",
+        "layer": 0,
+        "neuron": 0
+      },
+      "development": {
+        "baseline": {
+          "metric": "target-token-probability",
+          "value": 0.014177396583060423,
+          "exampleCount": 6
+        },
+        "modified": {
+          "metric": "target-token-probability",
+          "value": 0.014181026568015417,
+          "exampleCount": 6
+        },
+        "orientedImprovement": 3.6299849549940866e-06,
+        "exampleCount": 6
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "ARC-Challenge development regression",
+          "baseline": {
+            "metric": "target-token-probability",
+            "value": 0.008450188732240349,
+            "exampleCount": 6
+          },
+          "modified": {
+            "metric": "target-token-probability",
+            "value": 0.00845404372860988,
+            "exampleCount": 6
+          },
+          "orientedWorsening": -3.8549963695313355e-06,
+          "maxWorsening": 0.02,
+          "passed": true
+        }
+      ],
+      "decision": "accepted",
+      "rejectionReason": null,
+      "selected": true
+    }
+  ],
+  "developmentRankings": [
+    {
+      "iteration": 1,
+      "candidateId": "cand-bf0f96f635eca1e1",
+      "candidate": {
+        "kind": "layer-contribution-ablation",
+        "layer": 0,
+        "component": "attn"
+      },
+      "development": {
+        "baseline": {
+          "metric": "target-token-probability",
+          "value": 0.008106375113129616,
+          "exampleCount": 6
+        },
+        "modified": {
+          "metric": "target-token-probability",
+          "value": 0.014177396583060423,
+          "exampleCount": 6
+        },
+        "orientedImprovement": 0.006071021469930807,
+        "exampleCount": 6
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "ARC-Challenge development regression",
+          "baseline": {
+            "metric": "target-token-probability",
+            "value": 0.00784123361033077,
+            "exampleCount": 6
+          },
+          "modified": {
+            "metric": "target-token-probability",
+            "value": 0.008450188732240349,
+            "exampleCount": 6
+          },
+          "orientedWorsening": -0.0006089551219095792,
+          "maxWorsening": 0.02,
+          "passed": true
+        }
+      ],
+      "rank": 1,
+      "selected": true,
+      "decisionReasonCode": "selected-for-next-iteration"
+    },
+    {
+      "iteration": 1,
+      "candidateId": "cand-288108a191404013",
+      "candidate": {
+        "kind": "attention-head-ablation",
+        "layer": 0,
+        "head": 0
+      },
+      "development": {
+        "baseline": {
+          "metric": "target-token-probability",
+          "value": 0.008106375113129616,
+          "exampleCount": 6
+        },
+        "modified": {
+          "metric": "target-token-probability",
+          "value": 0.012441996756630639,
+          "exampleCount": 6
+        },
+        "orientedImprovement": 0.004335621643501023,
+        "exampleCount": 6
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "ARC-Challenge development regression",
+          "baseline": {
+            "metric": "target-token-probability",
+            "value": 0.00784123361033077,
+            "exampleCount": 6
+          },
+          "modified": {
+            "metric": "target-token-probability",
+            "value": 0.014446555015941462,
+            "exampleCount": 6
+          },
+          "orientedWorsening": -0.006605321405610692,
+          "maxWorsening": 0.02,
+          "passed": true
+        }
+      ],
+      "rank": 2,
+      "selected": false,
+      "decisionReasonCode": "lower-development-rank"
+    },
+    {
+      "iteration": 1,
+      "candidateId": "cand-05d8eda3bb57e218",
+      "candidate": {
+        "kind": "mlp-channel-ablation",
+        "layer": 0,
+        "neuron": 0
+      },
+      "development": {
+        "baseline": {
+          "metric": "target-token-probability",
+          "value": 0.008106375113129616,
+          "exampleCount": 6
+        },
+        "modified": {
+          "metric": "target-token-probability",
+          "value": 0.008134086228286227,
+          "exampleCount": 6
+        },
+        "orientedImprovement": 2.7711115156611385e-05,
+        "exampleCount": 6
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "ARC-Challenge development regression",
+          "baseline": {
+            "metric": "target-token-probability",
+            "value": 0.00784123361033077,
+            "exampleCount": 6
+          },
+          "modified": {
+            "metric": "target-token-probability",
+            "value": 0.007883864939988902,
+            "exampleCount": 6
+          },
+          "orientedWorsening": -4.263132965813196e-05,
+          "maxWorsening": 0.02,
+          "passed": true
+        }
+      ],
+      "rank": 3,
+      "selected": false,
+      "decisionReasonCode": "lower-development-rank"
+    },
+    {
+      "iteration": 1,
+      "candidateId": "cand-bd49d4c7e9e51934",
+      "candidate": {
+        "kind": "activation-scaling",
+        "layer": 0,
+        "component": "attn",
+        "scale": 1.5
+      },
+      "development": {
+        "baseline": {
+          "metric": "target-token-probability",
+          "value": 0.008106375113129616,
+          "exampleCount": 6
+        },
+        "modified": {
+          "metric": "target-token-probability",
+          "value": 0.007176540268119425,
+          "exampleCount": 6
+        },
+        "orientedImprovement": -0.0009298348450101912,
+        "exampleCount": 6
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "ARC-Challenge development regression",
+          "baseline": {
+            "metric": "target-token-probability",
+            "value": 0.00784123361033077,
+            "exampleCount": 6
+          },
+          "modified": {
+            "metric": "target-token-probability",
+            "value": 0.007952373630056778,
+            "exampleCount": 6
+          },
+          "orientedWorsening": -0.00011114001972600818,
+          "maxWorsening": 0.02,
+          "passed": true
+        }
+      ],
+      "rank": 4,
+      "selected": false,
+      "decisionReasonCode": "non-positive-development-improvement"
+    },
+    {
+      "iteration": 2,
+      "candidateId": "cand-05d8eda3bb57e218",
+      "candidate": {
+        "kind": "mlp-channel-ablation",
+        "layer": 0,
+        "neuron": 0
+      },
+      "development": {
+        "baseline": {
+          "metric": "target-token-probability",
+          "value": 0.014177396583060423,
+          "exampleCount": 6
+        },
+        "modified": {
+          "metric": "target-token-probability",
+          "value": 0.014181026568015417,
+          "exampleCount": 6
+        },
+        "orientedImprovement": 3.6299849549940866e-06,
+        "exampleCount": 6
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "ARC-Challenge development regression",
+          "baseline": {
+            "metric": "target-token-probability",
+            "value": 0.008450188732240349,
+            "exampleCount": 6
+          },
+          "modified": {
+            "metric": "target-token-probability",
+            "value": 0.00845404372860988,
+            "exampleCount": 6
+          },
+          "orientedWorsening": -3.8549963695313355e-06,
+          "maxWorsening": 0.02,
+          "passed": true
+        }
+      ],
+      "rank": 1,
+      "selected": true,
+      "decisionReasonCode": "selected-for-next-iteration"
+    },
+    {
+      "iteration": 2,
+      "candidateId": "cand-288108a191404013",
+      "candidate": {
+        "kind": "attention-head-ablation",
+        "layer": 0,
+        "head": 0
+      },
+      "development": {
+        "baseline": {
+          "metric": "target-token-probability",
+          "value": 0.014177396583060423,
+          "exampleCount": 6
+        },
+        "modified": {
+          "metric": "target-token-probability",
+          "value": 0.014177396583060423,
+          "exampleCount": 6
+        },
+        "orientedImprovement": 0.0,
+        "exampleCount": 6
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "ARC-Challenge development regression",
+          "baseline": {
+            "metric": "target-token-probability",
+            "value": 0.008450188732240349,
+            "exampleCount": 6
+          },
+          "modified": {
+            "metric": "target-token-probability",
+            "value": 0.008450188732240349,
+            "exampleCount": 6
+          },
+          "orientedWorsening": 0.0,
+          "maxWorsening": 0.02,
+          "passed": true
+        }
+      ],
+      "rank": 2,
+      "selected": false,
+      "decisionReasonCode": "non-positive-development-improvement"
+    },
+    {
+      "iteration": 2,
+      "candidateId": "cand-bd49d4c7e9e51934",
+      "candidate": {
+        "kind": "activation-scaling",
+        "layer": 0,
+        "component": "attn",
+        "scale": 1.5
+      },
+      "development": {
+        "baseline": {
+          "metric": "target-token-probability",
+          "value": 0.014177396583060423,
+          "exampleCount": 6
+        },
+        "modified": {
+          "metric": "target-token-probability",
+          "value": 0.014177396583060423,
+          "exampleCount": 6
+        },
+        "orientedImprovement": 0.0,
+        "exampleCount": 6
+      },
+      "developmentRegressionChecks": [
+        {
+          "name": "ARC-Challenge development regression",
+          "baseline": {
+            "metric": "target-token-probability",
+            "value": 0.008450188732240349,
+            "exampleCount": 6
+          },
+          "modified": {
+            "metric": "target-token-probability",
+            "value": 0.008450188732240349,
+            "exampleCount": 6
+          },
+          "orientedWorsening": 0.0,
+          "maxWorsening": 0.02,
+          "passed": true
+        }
+      ],
+      "rank": 3,
+      "selected": false,
+      "decisionReasonCode": "non-positive-development-improvement"
+    }
+  ],
+  "candidateRejections": [],
+  "proposedInterventions": [
+    {
+      "kind": "layer-contribution-ablation",
+      "layer": 0,
+      "component": "attn"
+    },
+    {
+      "kind": "mlp-channel-ablation",
+      "layer": 0,
+      "neuron": 0
+    }
+  ],
+  "acceptedInterventions": [],
+  "heldOut": {
+    "baseline": {
+      "metric": "target-token-probability",
+      "value": 0.009236355572162817,
+      "exampleCount": 30
+    },
+    "modified": {
+      "metric": "target-token-probability",
+      "value": 0.012037392589263618,
+      "exampleCount": 30
+    },
+    "orientedImprovement": 0.002801037017100801,
+    "minimumHeldOutImprovement": 0.01,
+    "objectivePassed": false,
+    "pairedImprovements": [
+      0.0016560951480641961,
+      0.007333308458328247,
+      0.0009388703620061278,
+      0.005794579163193703,
+      -0.0005911421030759811,
+      2.9907329007983208e-05,
+      0.000871169613674283,
+      0.0010368580697104335,
+      5.417666397988796e-05,
+      -0.00047377473674714565,
+      0.0022182203829288483,
+      0.0013499241322278976,
+      0.004503358155488968,
+      0.012453504838049412,
+      0.00040091038681566715,
+      -0.0012714751064777374,
+      0.006938410922884941,
+      0.0001979367807507515,
+      0.001372089609503746,
+      0.010377665981650352,
+      0.00029184529557824135,
+      0.00034841359592974186,
+      0.0055486056953668594,
+      0.000959678553044796,
+      0.011176548898220062,
+      0.0032514091581106186,
+      -0.0012775813229382038,
+      0.010335156694054604,
+      7.29667954146862e-05,
+      -0.0018665269017219543
+    ],
+    "statistics": {
+      "method": "paired-sign-flip-permutation+paired-bootstrap-percentile",
+      "alpha": 0.05,
+      "seed": 17,
+      "resamples": 4096,
+      "sampleCount": 30,
+      "pValue": 1.0,
+      "oneSidedLowerConfidenceBound": 0.0016118160371358197
+    }
+  },
+  "heldOutRegressionSets": [
+    {
+      "name": "ARC-Challenge held-out regression",
+      "baseline": {
+        "metric": "target-token-probability",
+        "value": 0.0176947649277281,
+        "exampleCount": 10
+      },
+      "modified": {
+        "metric": "target-token-probability",
+        "value": 0.008317887177690863,
+        "exampleCount": 10
+      },
+      "orientedWorsening": 0.009376877750037238,
+      "maxWorsening": 0.02,
+      "passed": true
+    }
+  ],
+  "statisticalSupport": {
+    "status": "not-supported",
+    "method": "paired-sign-flip-permutation+paired-bootstrap-percentile",
+    "alpha": 0.05,
+    "seed": 17,
+    "resamples": 4096,
+    "sampleCount": 30,
+    "pValue": 1.0,
+    "oneSidedLowerConfidenceBound": 0.0016118160371358197,
+    "assumptions": [
+      "The sign-flip permutation test assumes independent paired deltas with a sign-symmetric null around the configured threshold.",
+      "The paired bootstrap percentile bound assumes evaluation examples are independent draws from the target population.",
+      "This result is conditional on the supplied held-out examples and does not establish broad capability improvement."
+    ]
+  },
+  "datasetProvenance": {
+    "development": {
+      "datasetId": "winogrande",
+      "revision": "1.1",
+      "split": "train_xl-development",
+      "source": "https://github.com/allenai/winogrande",
+      "examplesSha256": "11b85574575a9b5bd4412ec54fe0576054d3848826d31cc44c0e9f2d4265b8f3"
+    },
+    "developmentRegressionSets": [
+      {
+        "name": "ARC-Challenge development regression",
+        "dataset": {
+          "datasetId": "ai2_arc/ARC-Challenge",
+          "revision": "210d026faf9955653af8916fad021475a3f00453",
+          "split": "train-development-regression",
+          "source": "https://huggingface.co/datasets/allenai/ai2_arc",
+          "examplesSha256": "c7cd1394c7e39c535156e4e77510a846af747ec0cab14f6baef012c7e4725f57"
+        }
+      }
+    ],
+    "heldOut": {
+      "datasetId": "winogrande",
+      "revision": "1.1",
+      "split": "dev-held-out-objective",
+      "source": "https://github.com/allenai/winogrande",
+      "examplesSha256": "6a3747c6571a0a057d81e9d6209a058e9e7b39ac42c14b5611b65f03d7514bfe"
+    },
+    "heldOutRegressionSets": [
+      {
+        "name": "ARC-Challenge held-out regression",
+        "dataset": {
+          "datasetId": "ai2_arc/ARC-Challenge",
+          "revision": "210d026faf9955653af8916fad021475a3f00453",
+          "split": "validation-held-out-regression",
+          "source": "https://huggingface.co/datasets/allenai/ai2_arc",
+          "examplesSha256": "9be068584dcb6b064719a5916a9e69e83418e71e2f587c90cbb65f348b249e1f"
+        }
+      }
+    ]
+  },
+  "checkpointMutation": {
+    "occurred": false,
+    "originalPreserved": true,
+    "artifactKind": "runtime-intervention-config"
+  },
+  "resourceUsage": {
+    "forwardPasses": 248,
+    "modelLoads": 8,
+    "elapsedMs": 7433.443
+  },
+  "warnings": [
+    "Candidate generation stops at searchSpace.maxCandidates; unenumerated model components were not evaluated.",
+    "The final cumulative intervention stack did not clear the held-out objective threshold; the complete stack was rejected.",
+    "The final held-out paired test and confidence bound did not establish the configured improvement; the complete stack was rejected."
+  ],
+  "limitations": [
+    "The optimizer currently searches only explicitly supported GPT-2-compatible local Safetensors checkpoints and intervention methods.",
+    "The result is a runtime intervention configuration; this operation does not export or modify checkpoint weights.",
+    "Every candidate is evaluated against the current development stack after reloading the original checkpoint; only the final cumulative stack is evaluated on held-out data.",
+    "The sign-flip permutation test assumes independent paired deltas with a sign-symmetric null; the bootstrap bound assumes independent examples. Neither assumption is established by the engine.",
+    "Dataset provenance source and split identity are caller-attested. Matching JCS hashes verify the supplied EvaluationSpec bytes, while disjoint row keys do not prove source-data independence.",
+    "Results are conditional on the supplied evaluation sets. Randomly initialized test fixtures cannot establish a real pretrained model improvement.",
+    "maxOperationMs is checked between native operations; it cannot interrupt a model or tokenizer load already in progress."
+  ]
+}

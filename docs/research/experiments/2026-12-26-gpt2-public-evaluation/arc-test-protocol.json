@@ -1,0 +1,237 @@
+{
+  "task": "arc-challenge-test",
+  "model": {
+    "repo": "openai-community/gpt2",
+    "revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+    "weightsFile": "model.safetensors",
+    "weightsSha256": "248dfc3911869ec493c76e65bf2fcf7f615828b0254c12b473182f0f81d3a707"
+  },
+  "datasets": {
+    "winogrande": {
+      "version": "1.1",
+      "archiveSha256": "3619ab104d8be2977b25c90ff420cb42d491707dcc75362a1e5d22bc082b7318",
+      "license": "CC-BY",
+      "train_xlSelectedIds": [
+        "3EQPA8A374UALWAD9WYK6BQVZR9JZA-1",
+        "34ZTTGSNJZ2KAND3IYOMV3MKA4AHQR-2",
+        "337F8MIIMZBNGTL22VYOUAYQ45N040-2",
+        "356ZPKYPUHF62H368N1LP0352UJPYT-1",
+        "30OITAWPBQ1ZOZXAHY10HA8NCCK9HK-1",
+        "3EGKVCRQFWQ4YN2WPIJKUGYGLOBYBK-1"
+      ],
+      "devSelectedIds": [
+        "3SX4X51T807NLZT2DHAQXEG8UFTOAD-1",
+        "3W0KKJIARR7QCKF8IRYJU6T4KOU8KO-2",
+        "3HEM8MA6H9AXTFCKHDKRCE033MZQPQ-2",
+        "307FVKVSYTTGSTKT7SVX1NWM1F474K-2",
+        "3VMHWJRYHVE5BZO2POJEUSIS314XF1-2",
+        "309D674SHZJRVK1RTQ1VXP6XI2MCBN-2",
+        "34ZTTGSNJXM5GYEWY0CM35YCHZGHQB-1",
+        "3RWO3EJELJNO60RAGW6C3BG3OFJP1S-2",
+        "3X52SWXE0ZJYDCY98F9RC17RMGVWCJ-2",
+        "32K26U12DP2V3F4II1Z6A56V0XLDVM-2"
+      ]
+    },
+    "arcChallenge": {
+      "repo": "allenai/ai2_arc",
+      "revision": "210d026faf9955653af8916fad021475a3f00453",
+      "license": "CC-BY-SA-4.0",
+      "trainParquetSha256": "e488c1587ffdcfc8443f916c53488a95cd471c5790e0746c6bfe4cecf20962cb",
+      "validationParquetSha256": null,
+      "testParquetSha256": "62f03257e737aed263f55c6abf87c7bb0028a44a6bdd2a26eb1279eb42c1d1e9",
+      "trainSelectedIds": [
+        "Mercury_7008050",
+        "Mercury_7168560",
+        "Mercury_7006178",
+        "Mercury_7001523",
+        "MEA_2014_5_6",
+        "ACTAAP_2008_7_2"
+      ],
+      "validationSelectedIds": [],
+      "testSelectedIds": [
+        "NYSEDREGENTS_2008_8_27",
+        "Mercury_7086748",
+        "Mercury_SC_400046",
+        "Mercury_7094290",
+        "Mercury_406136",
+        "MCAS_2013_5_29411",
+        "Mercury_SC_400383",
+        "Mercury_176855",
+        "Mercury_SC_407710",
+        "Mercury_7142800",
+        "Mercury_SC_412374",
+        "Mercury_LBS10151",
+        "Mercury_7219328",
+        "NCEOGA_2013_5_20",
+        "Mercury_409349",
+        "Mercury_7033828",
+        "Mercury_7218628",
+        "NYSEDREGENTS_2010_8_35",
+        "Mercury_7029558",
+        "TAKS_2009_5_36",
+        "Mercury_SC_400233",
+        "Mercury_7221988",
+        "Mercury_7221043",
+        "Mercury_SC_402282",
+        "Mercury_SC_405928",
+        "Mercury_7160563",
+        "Mercury_7016258",
+        "Mercury_7141610",
+        "Mercury_SC_416174",
+        "Mercury_LBS11022"
+      ]
+    }
+  },
+  "selection": {
+    "algorithm": "sort by SHA-256 of seed, dataset partition, and public row ID; take the first n",
+    "seed": "alter-public-gpt2-evaluation-v1"
+  },
+  "promptTemplate": "WinoGrande: Sentence: {sentence}\nA: {option1}\nB: {option2}\nAnswer: ; ARC: Question: {question}\n{labeled choices}\nAnswer:",
+  "metric": "Mean next-token probability assigned to the correct answer marker; this is not multiple-choice accuracy.",
+  "answerMarkerTokenIds": {
+    "A": [
+      317
+    ],
+    "B": [
+      347
+    ],
+    "C": [
+      327
+    ],
+    "D": [
+      360
+    ]
+  },
+  "predeclaredGate": {
+    "objectiveAbsoluteProbabilityLift": 0.01,
+    "arcRegressionMaximumWorsening": 0.02,
+    "alpha": 0.05,
+    "seed": 17,
+    "resamples": 4096,
+    "candidateKinds": [
+      "mlp-channel-ablation",
+      "attention-head-ablation",
+      "layer-contribution-ablation",
+      "activation-scaling"
+    ],
+    "candidateActivationScale": 1.5,
+    "candidateLayers": [
+      0,
+      11
+    ]
+  },
+  "resources": {
+    "backend": "CPU",
+    "gpuBytes": 0,
+    "forwardPassCap": 256,
+    "maxIterations": 2,
+    "maxCandidates": 4
+  },
+  "excludedPriorExposureIds": {
+    "wino_train": [
+      "324N5FAHSX9ONWBLQK9TMKDCVLIKVQ-2",
+      "3AC6MFV69MWTOFEU5U7ZMWYPGA4ZHL-1",
+      "3H781YYV6TG6O4FMP3YBN7CME4ZETF-2",
+      "3IVKZBIBJ07HTET9Q41RY5DD42RSH0-1",
+      "3JMNNNO3B126L570RO8L8QAWGFQ2WP-2",
+      "3JMQI2OLFZ331LW2WC1F8QO9KV8DNH-1",
+      "3M93N4X8HM1SE9N6Y2GC2GH056ZSJ4-2",
+      "3QREJ3J433VLRRZRCG7NZBFAZ5SLKF-1",
+      "3R16PJFTS554N8RDQMK65S176TW4K0-2"
+    ],
+    "wino_dev": [
+      "307L9TDWJ06KDITCNL73NFQ5MKWN3M-2",
+      "30UZJB2POJQGNTN6JLBHTYQKWWV358-2",
+      "3126F2F5F818WCMF8MPRIXBPKLDEP8-2",
+      "31D0ZWOD0CDHC70QVUKFZB8ZMD8A0H-2",
+      "32204AGAABAE39KIV47A9RUAGS3GHC-2",
+      "3511RHPADVC7EVCM20GK0N1OUZVLRL-2",
+      "3511RHPADVC7EVCM20GK0N1OUZVRLR-1",
+      "362E9TQF2J4TTTU9LK1V11JX4UFGIN-1",
+      "37Y5RYYI0RJT9TSVF6VDTPPGHOLSX6-1",
+      "38O9DZ0A641NLFR1K47H2UZRLMI263-1",
+      "38VTL6WC4AB297LNO8S7RUYOBSPY5J-1",
+      "391FPZIE4CKX8RLDF9WRD6V1PWQHUD-1",
+      "39RRBHZ0AWFY6G9EAJO31XPYOPFZVB-1",
+      "3A3KKYU7P3FWS9BT16R5NZOUMH7WM4-1",
+      "3AFT28WXLHGHL6B793E36ASZVEBIOD-2",
+      "3BDORL6HKMRT5GHN9LZLP2Z9TY6RCS-2",
+      "3BPP3MA3TEYXZG6O0S8KTEQE9S9ELK-1",
+      "3CMIQF80GP44DYTMMFXIYCXU1OXQ6Y-2",
+      "3CVBMEMMXBEVAG9H213G3EHHHJ57H9-2",
+      "3EN4YVUOUCQLG1AY8EAZ9QAKW4SJXP-1",
+      "3EPG8DX9LM4NUISTHJ8O61TL26I5PA-1",
+      "3FSEU3P2NTEXBI66RIPGEXYWVBGRRX-1",
+      "3H6W48L9F63H717DDKVXW16XKSSWPY-2",
+      "3HKIF5DF60B0IS16HQVIO8KUL6HG9X-1",
+      "3IKMEYR0LY9UKUCQM81ICD49MRFK2N-2",
+      "3JMQI2OLFZ331LW2WC1F8QO9KRVDNW-1",
+      "3L21G7IH47U3LPK4NLQVO4L7ZJ1Y1W-2",
+      "3LXX8KJXPYNOA5I4598QTHTWCIHO9H-1",
+      "3M93N4X8HKLDKKOZE44CAITSCDGJSE-2",
+      "3PKVGQTFIJY68JIS5DHAMTRSW9HYRA-1",
+      "3Q2T3FD0ON6Z1B95RMG3I2DXT753M4-2",
+      "3QX22DUVOOFJDKBOBWM91X5GFB4VMY-2",
+      "3R0WOCG21M7GWBGBTDD1MLG3X8PDU0-1",
+      "3RBI0I35XGHEPHXQUNGE4VOCQ9K3YM-2",
+      "3RWB1RTQDL16H0BVFHFRIL3B2N28PC-1",
+      "3SX4X51T82N2FOS9XFMQPC4HJBCAOK-2",
+      "3TLFH2L6YB2TND2DGHFAD4R66LGT2D-1",
+      "3ULIZ0H1VA35J1AKCJLYD7NE9T351S-2",
+      "3UUIU9GZC7JLMAL0Y0H8BBUIREOT5Y-2",
+      "3VP28W7DUPY9AJNOA4JZJBMBZUKFZR-1",
+      "3VZYA8PITOW5CCP2G0HYZ244ZHM050-2",
+      "3WRKFXQBODLTFKF9FQN181Q2BW6IY4-2",
+      "3WYZV0QBFJBFYICMKMXIB2R7JPZBXN-1",
+      "3XEDXEGFX52NOK9C7LX4TPBVRTMK0Y-2",
+      "3YO4AH2FPDIU5Y800S51XDZV0X4Q07-2",
+      "3YZ7A3YHR77K7A8L90CI16YVN545SV-1",
+      "3YZ7A3YHR77K7A8L90CI16YWOTHS5A-2",
+      "3ZXV7Q5FJD2W2QCEIQZR8DLRSM2FCK-2"
+    ],
+    "arc_train": [
+      "ACTAAP_2014_7_7",
+      "MCAS_2006_9_38-v1",
+      "Mercury_7007910",
+      "Mercury_7013213",
+      "Mercury_7142853",
+      "Mercury_7165953",
+      "Mercury_7222355",
+      "Mercury_SC_408742",
+      "Mercury_SC_408743"
+    ],
+    "arc_validation": [
+      "ACTAAP_2007_7_5",
+      "MCAS_2004_9_13",
+      "MCAS_2009_8_5",
+      "MCAS_2010_8_12010",
+      "MCAS_2012_8_23636",
+      "Mercury_177818",
+      "Mercury_406781",
+      "Mercury_7004410",
+      "Mercury_7015435",
+      "Mercury_7037573",
+      "Mercury_7159268",
+      "Mercury_7164850",
+      "Mercury_7205135",
+      "Mercury_7207410",
+      "Mercury_7234483",
+      "Mercury_SC_400172",
+      "Mercury_SC_407314",
+      "Mercury_SC_407574",
+      "Mercury_SC_412337",
+      "NYSEDREGENTS_2014_4_22",
+      "NYSEDREGENTS_2014_4_28",
+      "NYSEDREGENTS_2014_8_41",
+      "OHAT_2007_5_24",
+      "TIMSS_2011_8_pg63"
+    ],
+    "arc_test": []
+  },
+  "runtime": {
+    "python": "3.12.16",
+    "torch": "2.16.0",
+    "transformers": "4.57.6",
+    "pyarrow": "27.0.0"
+  }
+}

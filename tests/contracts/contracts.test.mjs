@@ -1,13 +1,21 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
 import {
   validateExperimentArtifact,
   validateActivationPatchResult,
+  validateCheckpointExportRequestV1,
+  validateCheckpointExportResultV1,
+  validateCheckpointHistoryV1,
   validateDatasetExperimentResult,
   validateExperimentResult,
   validateExperimentSpec,
+  validateFrameworkSupportMatrix,
+  validateOptimizationRequest,
+  validateOptimizationResult,
   validateModelManifest,
   CANONICAL_HOOK_NAMES,
   createCanonicalHookManifest,
@@ -21,9 +29,48 @@ import {
   validateConflictRadarReport,
   validateWeightDiffReport,
 } from "../../packages/shared/dist/index.js";
-import { ArtifactValidationError, parseExperimentArtifact, validateExperimentArtifact as sdkValidate } from "../../packages/sdk/dist/index.js";
+import {
+  ArtifactValidationError,
+  CheckpointExportRequestValidationError,
+  CheckpointExportResultValidationError,
+  CheckpointHistoryValidationError,
+  FrameworkSupportMatrixValidationError,
+  OptimizationRequestValidationError,
+  OptimizationResultValidationError,
+  parseExperimentArtifact,
+  parseCheckpointExportRequest,
+  parseCheckpointExportResult,
+  parseCheckpointHistory,
+  parseFrameworkSupportMatrix,
+  parseOptimizationRequest,
+  parseOptimizationResult,
+  validateExperimentArtifact as sdkValidate,
+  validateFrameworkSupportMatrix as sdkValidateSupportMatrix,
+  validateOptimizationRequest as sdkValidateOptimizationRequest,
+  validateOptimizationResult as sdkValidateOptimizationResult,
+  validateCheckpointExportRequest as sdkValidateCheckpointExportRequest,
+  validateCheckpointExportResult as sdkValidateCheckpointExportResult,
+  validateCheckpointHistory as sdkValidateCheckpointHistory,
+} from "../../packages/sdk/dist/index.js";
 
 const fixture = async (name) => JSON.parse(await readFile(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
+const fixtureText = async (name) => readFile(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+const fixtureSchema = async (name) => JSON.parse(await readFile(new URL(`../../packages/shared/schemas/${name}`, import.meta.url), "utf8"));
+
+function canonicalizeJcsTestValue(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalizeJcsTestValue).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalizeJcsTestValue(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+const optimizationSchemaValidator = async (name) => {
+  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  addFormats(ajv);
+  ajv.addSchema(await fixtureSchema("experiment-spec.v1.schema.json"));
+  return ajv.compile(await fixtureSchema(name));
+};
 
 test("ModelSpec and canonical hook manifest round-trip with schema versions", () => {
   const spec = modelSpecFromConfig({
@@ -50,6 +97,511 @@ test("unknown config types remain metadata-only and valid ModelSpec JSON", () =>
   assert.equal(spec.familyId, "unknown");
   assert.equal(spec.modelType, "future-architecture");
   assert.equal(deserializeModelSpec(serializeModelSpec(spec)).familyId, "unknown");
+});
+
+test("framework support matrix fixture validates through schema, shared, and SDK APIs", async () => {
+  const matrix = await fixture("framework-support-matrix.v1.json");
+  const invalidMatrix = await fixture("framework-support-matrix.invalid.v1.json");
+  const schema = await fixtureSchema("framework-support-matrix.v1.schema.json");
+  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  addFormats(ajv);
+  const validateSchema = ajv.compile(schema);
+
+  assert.equal(validateSchema(matrix), true, JSON.stringify(validateSchema.errors));
+  assert.equal(validateFrameworkSupportMatrix(matrix).valid, true);
+  assert.equal(sdkValidateSupportMatrix(matrix).valid, true);
+  assert.deepEqual(parseFrameworkSupportMatrix(JSON.stringify(matrix)), matrix);
+  assert.deepEqual(parseFrameworkSupportMatrix(matrix), matrix);
+
+  assert.equal(validateSchema(invalidMatrix), false);
+  assert.equal(validateFrameworkSupportMatrix(invalidMatrix).valid, false);
+  assert.equal(sdkValidateSupportMatrix(invalidMatrix).valid, false);
+  assert.throws(() => parseFrameworkSupportMatrix(invalidMatrix), FrameworkSupportMatrixValidationError);
+});
+
+test("maintained framework support snapshot validates through schema, shared, and SDK APIs", async () => {
+  const matrix = JSON.parse(await readFile(new URL("../../docs/models/framework-support-matrix.v1.json", import.meta.url), "utf8"));
+  const schema = await fixtureSchema("framework-support-matrix.v1.schema.json");
+  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  addFormats(ajv);
+  const validateSchema = ajv.compile(schema);
+
+  assert.equal(validateSchema(matrix), true, JSON.stringify(validateSchema.errors));
+  assert.equal(validateFrameworkSupportMatrix(matrix).valid, true);
+  assert.equal(sdkValidateSupportMatrix(matrix).valid, true);
+  assert.equal(matrix.entries.find(({ frameworkId }) => frameworkId === "tensorflow-keras")?.capabilities["baseline-inference"].status, "unsupported");
+  assert.equal(matrix.entries.find(({ familyId }) => familyId === "llama")?.capabilities.interventions.status, "partial");
+});
+
+test("framework support matrix requires passed evidence for supported and partial claims", async () => {
+  const matrix = await fixture("framework-support-matrix.v1.json");
+  for (const capability of Object.values(matrix.entries[0].capabilities).filter(({ status }) => ["supported", "partial"].includes(status))) {
+    capability.evidence[0].outcome = "not-run";
+  }
+  assert.equal(validateFrameworkSupportMatrix(matrix).valid, false);
+  assert.equal(sdkValidateSupportMatrix(matrix).valid, false);
+  assert.throws(() => parseFrameworkSupportMatrix(matrix), FrameworkSupportMatrixValidationError);
+
+  const partialWithoutLimitations = await fixture("framework-support-matrix.v1.json");
+  partialWithoutLimitations.entries[0].capabilities["weight-editing"].limitations = [];
+  assert.equal(validateFrameworkSupportMatrix(partialWithoutLimitations).valid, false);
+});
+
+test("framework support matrix rejects path-like evidence IDs and unsupported fields", async () => {
+  const matrix = await fixture("framework-support-matrix.v1.json");
+  const schema = await fixtureSchema("framework-support-matrix.v1.schema.json");
+  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  addFormats(ajv);
+  const validateSchema = ajv.compile(schema);
+
+  const pathLikeEvidence = structuredClone(matrix);
+  pathLikeEvidence.entries[0].capabilities["checkpoint-validation"].evidence[0].referenceId = "../weights/model.safetensors";
+  assert.equal(validateSchema(pathLikeEvidence), false);
+  assert.equal(validateFrameworkSupportMatrix(pathLikeEvidence).valid, false);
+  assert.equal(sdkValidateSupportMatrix(pathLikeEvidence).valid, false);
+
+  const unknownField = structuredClone(matrix);
+  unknownField.entries[0].checkpointPath = "/private/model.safetensors";
+  assert.equal(validateSchema(unknownField), false);
+  assert.equal(validateFrameworkSupportMatrix(unknownField).valid, false);
+  assert.equal(sdkValidateSupportMatrix(unknownField).valid, false);
+});
+
+test("framework support matrix rejects duplicate capability properties during raw JSON parsing", async () => {
+  const duplicateCapabilityText = await fixtureText("framework-support-matrix.duplicate-capability.invalid.v1.json");
+  assert.throws(
+    () => parseFrameworkSupportMatrix(duplicateCapabilityText),
+    (error) => error instanceof FrameworkSupportMatrixValidationError && /Duplicate JSON property "checkpoint-validation"/.test(error.message),
+  );
+});
+
+test("framework support matrix rejects inconsistent runtimes and GPU scope contradictions", async () => {
+  const matrix = await fixture("framework-support-matrix.v1.json");
+  const schema = await fixtureSchema("framework-support-matrix.v1.schema.json");
+  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  addFormats(ajv);
+  const validateSchema = ajv.compile(schema);
+
+  const inconsistentRuntime = structuredClone(matrix);
+  inconsistentRuntime.entries[0].runtimeId = null;
+  assert.equal(validateSchema(inconsistentRuntime), false);
+  assert.equal(validateFrameworkSupportMatrix(inconsistentRuntime).valid, false);
+
+  const gpuScope = structuredClone(matrix);
+  gpuScope.entries[0].resourceLimits.maxGpuBytes = 1;
+  assert.equal(validateSchema(gpuScope), false);
+  assert.equal(validateFrameworkSupportMatrix(gpuScope).valid, false);
+
+  const duplicateEntry = structuredClone(matrix);
+  duplicateEntry.entries.push(Object.fromEntries(Object.entries(duplicateEntry.entries[0]).reverse()));
+  assert.equal(validateSchema(duplicateEntry), false);
+  assert.equal(validateFrameworkSupportMatrix(duplicateEntry).valid, false);
+  assert.equal(sdkValidateSupportMatrix(duplicateEntry).valid, false);
+
+  const distinctEntryWithSameCombination = structuredClone(matrix);
+  const secondEntry = structuredClone(distinctEntryWithSameCombination.entries[0]);
+  secondEntry.limitations = ["A separate descriptive record for the same combination."];
+  distinctEntryWithSameCombination.entries.push(secondEntry);
+  assert.equal(validateSchema(distinctEntryWithSameCombination), true);
+  assert.equal(validateFrameworkSupportMatrix(distinctEntryWithSameCombination).valid, true);
+  assert.equal(sdkValidateSupportMatrix(distinctEntryWithSameCombination).valid, true);
+});
+
+test("framework support matrix schema and runtime agree on safe integer bounds", async () => {
+  const matrix = await fixture("framework-support-matrix.v1.json");
+  const schema = await fixtureSchema("framework-support-matrix.v1.schema.json");
+  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  addFormats(ajv);
+  const validateSchema = ajv.compile(schema);
+
+  const safeMaximum = structuredClone(matrix);
+  safeMaximum.entries[0].resourceLimits.maxCpuBytes = Number.MAX_SAFE_INTEGER;
+  assert.equal(validateSchema(safeMaximum), true);
+  assert.equal(validateFrameworkSupportMatrix(safeMaximum).valid, true);
+  assert.equal(sdkValidateSupportMatrix(safeMaximum).valid, true);
+
+  const unsafeMaximum = structuredClone(matrix);
+  unsafeMaximum.entries[0].resourceLimits.maxCpuBytes = Number.MAX_SAFE_INTEGER + 1;
+  assert.equal(validateSchema(unsafeMaximum), false);
+  assert.equal(validateFrameworkSupportMatrix(unsafeMaximum).valid, false);
+  assert.equal(sdkValidateSupportMatrix(unsafeMaximum).valid, false);
+});
+
+test("framework support matrix schema and runtime reject whitespace-only limitations", async () => {
+  const base = await fixture("framework-support-matrix.v1.json");
+  const schema = await fixtureSchema("framework-support-matrix.v1.schema.json");
+  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  addFormats(ajv);
+  const validateSchema = ajv.compile(schema);
+
+  const topLevelLimitation = structuredClone(base);
+  topLevelLimitation.entries[0].limitations = [" \n\t"];
+  assert.equal(validateSchema(topLevelLimitation), false);
+  assert.equal(validateFrameworkSupportMatrix(topLevelLimitation).valid, false);
+  assert.equal(sdkValidateSupportMatrix(topLevelLimitation).valid, false);
+
+  const capabilityLimitation = structuredClone(base);
+  capabilityLimitation.entries[0].capabilities["weight-editing"].limitations = [" \n\t"];
+  assert.equal(validateSchema(capabilityLimitation), false);
+  assert.equal(validateFrameworkSupportMatrix(capabilityLimitation).valid, false);
+  assert.equal(sdkValidateSupportMatrix(capabilityLimitation).valid, false);
+});
+
+test("framework support matrix parser reports malformed JSON with a typed error", () => {
+  assert.throws(() => parseFrameworkSupportMatrix("{"), FrameworkSupportMatrixValidationError);
+});
+
+test("optimization dataset hash matches the shared RFC 8785 JCS cross-language vector", async () => {
+  const vector = await fixture("optimization-evaluation-set.jcs.v1.json");
+  const canonical = canonicalizeJcsTestValue(vector.evaluation);
+  const digest = createHash("sha256").update(canonical, "utf8").digest("hex");
+  assert.equal(canonical, vector.canonicalUtf8Json);
+  assert.equal(digest, vector.sha256);
+
+  const request = await fixture("optimization-request.v1.json");
+  assert.deepEqual(request.development.evaluation, vector.evaluation);
+  assert.equal(request.development.dataset.examplesSha256, digest);
+});
+
+test("optimization request schema, shared validator, and SDK parser agree on versioned evaluation sets", async () => {
+  const request = await fixture("optimization-request.v1.json");
+  const invalidRequest = await fixture("optimization-request.invalid.v1.json");
+  const validateSchema = await optimizationSchemaValidator("optimization-request.v1.schema.json");
+
+  assert.equal(validateSchema(request), true, JSON.stringify(validateSchema.errors));
+  assert.equal(validateOptimizationRequest(request).valid, true);
+  assert.equal(sdkValidateOptimizationRequest(request).valid, true);
+  assert.deepEqual(parseOptimizationRequest(JSON.stringify(request)), request);
+  assert.deepEqual(parseOptimizationRequest(request), request);
+
+  assert.equal(validateSchema(invalidRequest), false);
+  assert.equal(validateOptimizationRequest(invalidRequest).valid, false);
+  assert.equal(sdkValidateOptimizationRequest(invalidRequest).valid, false);
+  assert.throws(() => parseOptimizationRequest(invalidRequest), OptimizationRequestValidationError);
+
+  const wrongMetric = structuredClone(request);
+  wrongMetric.heldOut.evaluation.metric = "cross-entropy";
+  assert.equal(validateSchema(wrongMetric), false);
+  assert.equal(validateOptimizationRequest(wrongMetric).valid, false);
+
+  const unsupportedPerplexity = structuredClone(request);
+  unsupportedPerplexity.objective.metric = "perplexity";
+  unsupportedPerplexity.development.evaluation.metric = "perplexity";
+  unsupportedPerplexity.heldOut.evaluation.metric = "perplexity";
+  assert.equal(validateSchema(unsupportedPerplexity), false);
+  assert.equal(validateOptimizationRequest(unsupportedPerplexity).valid, false);
+
+  const malformedHash = structuredClone(request);
+  malformedHash.development.dataset.examplesSha256 = "A".repeat(64);
+  assert.equal(validateSchema(malformedHash), false);
+  assert.equal(validateOptimizationRequest(malformedHash).valid, false);
+});
+
+test("optimization request enforces native CPU bounds and supported search space", async () => {
+  const request = await fixture("optimization-request.v1.json");
+  const validateSchema = await optimizationSchemaValidator("optimization-request.v1.schema.json");
+
+  const endpoints = structuredClone(request);
+  endpoints.maxIterations = 8;
+  endpoints.searchSpace.maxCandidates = 8;
+  endpoints.statisticalTest.alpha = 0.0001;
+  endpoints.statisticalTest.resamples = 128;
+  assert.equal(validateSchema(endpoints), true);
+  assert.equal(validateOptimizationRequest(endpoints).valid, true);
+
+  const upperAlphaAndResamples = structuredClone(request);
+  upperAlphaAndResamples.statisticalTest.alpha = 0.05;
+  upperAlphaAndResamples.statisticalTest.resamples = 10000;
+  assert.equal(validateSchema(upperAlphaAndResamples), true);
+  assert.equal(validateOptimizationRequest(upperAlphaAndResamples).valid, true);
+
+  const cases = [
+    (value) => { value.resourceBudget.maxGpuBytes = 1; },
+    (value) => { value.heldOutRegressionSets = []; },
+    (value) => { value.searchSpace.maxCandidates = 9; },
+    (value) => { value.maxIterations = 9; },
+    (value) => { value.statisticalTest.alpha = 0.0501; },
+    (value) => { value.statisticalTest.alpha = 0.5; },
+    (value) => { value.statisticalTest.resamples = 127; },
+    (value) => { value.searchSpace.layers = []; },
+    (value) => { value.searchSpace.interventionKinds = ["weight-masking"]; },
+    (value) => { value.searchSpace.interventionKinds = ["attention-head-ablation"]; },
+    (value) => { value.heldOut.dataset.source = "local:dataset"; },
+    (value) => { value.heldOut.dataset.source = "https://example.org/fixture data"; },
+    (value) => { value.searchSpace.layers = Array.from({ length: 1025 }, (_, index) => index); },
+    (value) => { value.searchSpace.activationScales = Array.from({ length: 17 }, (_, index) => index); },
+  ];
+  for (const mutate of cases) {
+    const candidate = structuredClone(request);
+    mutate(candidate);
+    assert.equal(validateSchema(candidate), false);
+    assert.equal(validateOptimizationRequest(candidate).valid, false);
+  }
+
+  const searchSpaceBoundaries = structuredClone(request);
+  searchSpaceBoundaries.searchSpace.layers = Array.from({ length: 1024 }, (_, index) => index);
+  searchSpaceBoundaries.searchSpace.activationScales = Array.from({ length: 16 }, (_, index) => index - 8);
+  assert.equal(validateSchema(searchSpaceBoundaries), true);
+  assert.equal(validateOptimizationRequest(searchSpaceBoundaries).valid, true);
+
+  const httpsSource = structuredClone(request);
+  httpsSource.heldOut.dataset.source = "https://example.org/fixture";
+  assert.equal(validateSchema(httpsSource), true);
+  assert.equal(validateOptimizationRequest(httpsSource).valid, true);
+
+  const descriptorBoundaries = structuredClone(request);
+  descriptorBoundaries.development.dataset.datasetId = "d".repeat(128);
+  descriptorBoundaries.development.dataset.revision = "r".repeat(128);
+  descriptorBoundaries.development.dataset.split = "s".repeat(64);
+  descriptorBoundaries.development.dataset.source = `https://example.org/${"x".repeat(492)}`;
+  assert.equal(descriptorBoundaries.development.dataset.source.length, 512);
+  assert.equal(validateSchema(descriptorBoundaries), true);
+  assert.equal(validateOptimizationRequest(descriptorBoundaries).valid, true);
+
+  const longDescriptorCases = [
+    (value) => { value.development.dataset.datasetId = "d".repeat(129); },
+    (value) => { value.development.dataset.revision = "r".repeat(129); },
+    (value) => { value.development.dataset.split = "s".repeat(65); },
+    (value) => { value.development.dataset.source = `https://example.org/${"x".repeat(493)}`; },
+  ];
+  for (const mutate of longDescriptorCases) {
+    const candidate = structuredClone(request);
+    mutate(candidate);
+    assert.equal(validateSchema(candidate), false);
+    assert.equal(validateOptimizationRequest(candidate).valid, false);
+  }
+});
+
+test("optimization result schema and SDK accept held-out evidence and the no-candidate state", async () => {
+  const result = await fixture("optimization-result.v1.json");
+  const noCandidate = await fixture("optimization-result.no-candidate.v1.json");
+  const validateSchema = await optimizationSchemaValidator("optimization-result.v1.schema.json");
+
+  assert.equal(validateSchema(result), true, JSON.stringify(validateSchema.errors));
+  assert.equal(validateOptimizationResult(result).valid, true);
+  assert.equal(sdkValidateOptimizationResult(result).valid, true);
+  assert.deepEqual(parseOptimizationResult(JSON.stringify(result)), result);
+
+  assert.equal(validateSchema(noCandidate), true, JSON.stringify(validateSchema.errors));
+  assert.equal(validateOptimizationResult(noCandidate).valid, true);
+  assert.equal(sdkValidateOptimizationResult(noCandidate).valid, true);
+  assert.deepEqual(parseOptimizationResult(noCandidate), noCandidate);
+
+  const excessiveAlpha = structuredClone(result);
+  excessiveAlpha.heldOut.statistics.alpha = 0.0501;
+  excessiveAlpha.statisticalSupport.alpha = 0.0501;
+  assert.equal(validateSchema(excessiveAlpha), false);
+  assert.equal(validateOptimizationResult(excessiveAlpha).valid, false);
+  assert.equal(sdkValidateOptimizationResult(excessiveAlpha).valid, false);
+  assert.equal(noCandidate.heldOut, null);
+  assert.deepEqual(noCandidate.heldOutRegressionSets, []);
+  assert.equal(noCandidate.statisticalSupport.status, "unverified");
+  assert.equal(noCandidate.statisticalSupport.sampleCount, 0);
+  assert.equal(noCandidate.statisticalSupport.pValue, null);
+  assert.equal(noCandidate.statisticalSupport.oneSidedLowerConfidenceBound, null);
+
+  const fabricatedNoCandidateStatistics = structuredClone(noCandidate);
+  fabricatedNoCandidateStatistics.statisticalSupport.pValue = 0;
+  assert.equal(validateSchema(fabricatedNoCandidateStatistics), false);
+  assert.equal(validateOptimizationResult(fabricatedNoCandidateStatistics).valid, false);
+
+  const onePairWithoutInference = structuredClone(result);
+  onePairWithoutInference.status = "rejected";
+  onePairWithoutInference.heldOut.objectivePassed = false;
+  onePairWithoutInference.heldOut.baseline.exampleCount = 1;
+  onePairWithoutInference.heldOut.modified.exampleCount = 1;
+  onePairWithoutInference.heldOut.pairedImprovements = [0.06];
+  onePairWithoutInference.heldOut.statistics.sampleCount = 1;
+  onePairWithoutInference.heldOut.statistics.pValue = null;
+  onePairWithoutInference.heldOut.statistics.oneSidedLowerConfidenceBound = null;
+  onePairWithoutInference.statisticalSupport.status = "unverified";
+  onePairWithoutInference.statisticalSupport.sampleCount = 1;
+  onePairWithoutInference.statisticalSupport.pValue = null;
+  onePairWithoutInference.statisticalSupport.oneSidedLowerConfidenceBound = null;
+  assert.equal(validateSchema(onePairWithoutInference), true);
+  assert.equal(validateOptimizationResult(onePairWithoutInference).valid, true);
+
+  const missingInferenceForMultiplePairs = structuredClone(onePairWithoutInference);
+  missingInferenceForMultiplePairs.heldOut.statistics.sampleCount = 2;
+  missingInferenceForMultiplePairs.heldOut.baseline.exampleCount = 2;
+  missingInferenceForMultiplePairs.heldOut.modified.exampleCount = 2;
+  missingInferenceForMultiplePairs.heldOut.pairedImprovements = [0.04, 0.08];
+  missingInferenceForMultiplePairs.statisticalSupport.sampleCount = 2;
+  assert.equal(validateSchema(missingInferenceForMultiplePairs), false);
+  assert.equal(validateOptimizationResult(missingInferenceForMultiplePairs).valid, false);
+
+  const missingHeldOutRun = structuredClone(result);
+  missingHeldOutRun.heldOut = null;
+  assert.equal(validateSchema(missingHeldOutRun), false);
+  assert.equal(validateOptimizationResult(missingHeldOutRun).valid, false);
+
+  const missingHeldOutRegression = structuredClone(result);
+  missingHeldOutRegression.heldOutRegressionSets = [];
+  assert.equal(validateSchema(missingHeldOutRegression), false);
+  assert.equal(validateOptimizationResult(missingHeldOutRegression).valid, false);
+
+  const recoverableCandidateFailure = structuredClone(result);
+  recoverableCandidateFailure.candidateRejections = [{
+    iteration: 1,
+    candidateId: "candidate-overflow",
+    candidate: { kind: "activation-scaling", layer: 0, component: "mlp", scale: 100 },
+    reason: { code: "INTERNAL_ERROR", message: "Candidate produced a non-finite metric." },
+  }];
+  assert.equal(validateSchema(recoverableCandidateFailure), true);
+  assert.equal(validateOptimizationResult(recoverableCandidateFailure).valid, true);
+
+  const invalidCandidateShape = structuredClone(recoverableCandidateFailure);
+  invalidCandidateShape.candidateRejections[0].reason.code = "INVALID_REQUEST";
+  assert.equal(validateSchema(invalidCandidateShape), true);
+  assert.equal(validateOptimizationResult(invalidCandidateShape).valid, true);
+
+  const nonRecoverableCandidateFailure = structuredClone(recoverableCandidateFailure);
+  nonRecoverableCandidateFailure.candidateRejections[0].reason.code = "EXPERIMENT_TIMEOUT";
+  assert.equal(validateSchema(nonRecoverableCandidateFailure), false);
+  assert.equal(validateOptimizationResult(nonRecoverableCandidateFailure).valid, false);
+
+  const promptLeak = structuredClone(result);
+  promptLeak.heldOut.baseline.inputText = "not allowed in result";
+  assert.equal(validateSchema(promptLeak), false);
+  assert.equal(validateOptimizationResult(promptLeak).valid, false);
+
+  const unsupportedIntervention = structuredClone(result);
+  const weightMask = { kind: "weight-masking", tensorName: "layer.weight", flatIndex: 0 };
+  unsupportedIntervention.iterations[0].candidate = weightMask;
+  unsupportedIntervention.developmentRankings[0].candidate = weightMask;
+  unsupportedIntervention.proposedInterventions = [weightMask];
+  unsupportedIntervention.acceptedInterventions = [weightMask];
+  assert.equal(validateSchema(unsupportedIntervention), false);
+  assert.equal(validateOptimizationResult(unsupportedIntervention).valid, false);
+  assert.throws(() => parseOptimizationResult("{"), OptimizationResultValidationError);
+});
+
+test("checkpoint export request, history chain, and verified export result validate across schema, shared, and SDK", async () => {
+  const request = await fixture("optimization-request.v1.json");
+  const result = await fixture("optimization-result.v1.json");
+  const exportRequest = {
+    schemaVersion: "1.0",
+    exportId: "export-contract-1",
+    modelId: result.modelId,
+    optimizationId: result.optimizationId,
+    expectedSourceCheckpointSha256: result.sourceCheckpoint.sha256,
+    destinationName: "gpt2-optimized.safetensors",
+  };
+  const outputCheckpoint = structuredClone(result.sourceCheckpoint);
+  outputCheckpoint.files[0].sha256 = "c".repeat(64);
+  outputCheckpoint.sha256 = "d".repeat(64);
+  const regressionDirections = new Map(request.heldOutRegressionSets.map((regressionSet) => [regressionSet.name, regressionSet.direction]));
+  const history = {
+    schemaVersion: "1.0",
+    historyId: "export-contract-1:history:v1",
+    modelId: result.modelId,
+    sourceCheckpoint: result.sourceCheckpoint,
+    currentCheckpoint: outputCheckpoint,
+    modifications: [{
+      modificationId: "modification-contract-1",
+      sequence: 1,
+      parentCheckpointSha256: result.sourceCheckpoint.sha256,
+      resultCheckpointSha256: outputCheckpoint.sha256,
+      method: { kind: "gpt2-exact-weight-transform", configuration: result.acceptedInterventions[0] },
+      evaluation: {
+        scope: "held-out",
+        objective: {
+          metric: result.objective.metric,
+          direction: result.objective.direction,
+          baseline: result.heldOut.baseline,
+          modified: result.heldOut.modified,
+          orientedImprovement: result.heldOut.orientedImprovement,
+          minimumImprovement: result.heldOut.minimumHeldOutImprovement,
+          passed: result.heldOut.objectivePassed,
+        },
+        regressionSets: result.heldOutRegressionSets.map((regressionSet) => ({
+          ...regressionSet,
+          metric: regressionSet.baseline.metric,
+          direction: regressionDirections.get(regressionSet.name),
+        })),
+      },
+      decision: { status: "accepted", reason: "held-out objective and regression gates passed" },
+      reproducibility: {
+        optimizationId: result.optimizationId,
+        requestSha256: "e".repeat(64),
+        resultSha256: "f".repeat(64),
+      },
+      reversal: { strategy: "replay-from-source", sourceCheckpointSha256: result.sourceCheckpoint.sha256 },
+    }],
+  };
+  const exportResult = {
+    schemaVersion: "1.0",
+    exportId: exportRequest.exportId,
+    modelId: exportRequest.modelId,
+    optimizationId: exportRequest.optimizationId,
+    sourceCheckpointSha256: exportRequest.expectedSourceCheckpointSha256,
+    outputCheckpoint,
+    executionVerified: true,
+    maxAbsLogitDifference: 0,
+    absoluteTolerance: 0.00001,
+    history,
+  };
+
+  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  addFormats(ajv);
+  ajv.addSchema(await fixtureSchema("experiment-spec.v1.schema.json"));
+  const validateRequestSchema = ajv.compile(await fixtureSchema("checkpoint-export-request.v1.schema.json"));
+  const historySchema = await fixtureSchema("checkpoint-history.v1.schema.json");
+  ajv.addSchema(historySchema);
+  const validateHistorySchema = ajv.compile(historySchema);
+  const validateResultSchema = ajv.compile(await fixtureSchema("checkpoint-export-result.v1.schema.json"));
+
+  assert.equal(validateRequestSchema(exportRequest), true, JSON.stringify(validateRequestSchema.errors));
+  assert.equal(validateCheckpointExportRequestV1(exportRequest).valid, true);
+  assert.equal(sdkValidateCheckpointExportRequest(exportRequest).valid, true);
+  assert.deepEqual(parseCheckpointExportRequest(JSON.stringify(exportRequest)), exportRequest);
+
+  assert.equal(validateHistorySchema(history), true, JSON.stringify(validateHistorySchema.errors));
+  assert.equal(validateCheckpointHistoryV1(history).valid, true);
+  assert.equal(sdkValidateCheckpointHistory(history).valid, true);
+  assert.deepEqual(parseCheckpointHistory(JSON.stringify(history)), history);
+
+  assert.equal(validateResultSchema(exportResult), true, JSON.stringify(validateResultSchema.errors));
+  assert.equal(validateCheckpointExportResultV1(exportResult).valid, true);
+  assert.equal(sdkValidateCheckpointExportResult(exportResult).valid, true);
+  assert.deepEqual(parseCheckpointExportResult(JSON.stringify(exportResult)), exportResult);
+
+  const unsafeDestination = { ...exportRequest, destinationName: "../private/model.safetensors" };
+  assert.equal(validateRequestSchema(unsafeDestination), false);
+  assert.equal(validateCheckpointExportRequestV1(unsafeDestination).valid, false);
+  assert.equal(sdkValidateCheckpointExportRequest(unsafeDestination).valid, false);
+  assert.throws(() => parseCheckpointExportRequest(unsafeDestination), CheckpointExportRequestValidationError);
+
+  const rejectedAdvance = structuredClone(history);
+  rejectedAdvance.modifications[0].decision = { status: "rejected", reason: "regression gate failed" };
+  assert.equal(validateCheckpointHistoryV1(rejectedAdvance).valid, false);
+  assert.equal(sdkValidateCheckpointHistory(rejectedAdvance).valid, false);
+
+  const brokenParent = structuredClone(history);
+  brokenParent.modifications[0].parentCheckpointSha256 = "9".repeat(64);
+  assert.equal(validateCheckpointHistoryV1(brokenParent).valid, false);
+
+  const failedRegression = structuredClone(history);
+  failedRegression.modifications[0].evaluation.regressionSets[0].passed = false;
+  assert.equal(validateCheckpointHistoryV1(failedRegression).valid, false);
+  assert.equal(validateHistorySchema(failedRegression), false);
+
+  const maskedWeight = structuredClone(history);
+  maskedWeight.modifications[0].method.configuration = { kind: "weight-masking", tensorName: "transformer.h.0.mlp.c_fc.weight", flatIndex: 0 };
+  assert.equal(validateCheckpointHistoryV1(maskedWeight).valid, false);
+  assert.equal(validateHistorySchema(maskedWeight), false);
+
+  const mismatchOutput = structuredClone(exportResult);
+  mismatchOutput.maxAbsLogitDifference = 0.1;
+  assert.equal(validateCheckpointExportResultV1(mismatchOutput).valid, false);
+  assert.equal(sdkValidateCheckpointExportResult(mismatchOutput).valid, false);
+
+  const unverified = structuredClone(exportResult);
+  unverified.executionVerified = false;
+  assert.equal(validateResultSchema(unverified), false);
+  assert.equal(validateCheckpointExportResultV1(unverified).valid, false);
+  assert.throws(() => parseCheckpointExportResult(unverified), CheckpointExportResultValidationError);
+  assert.throws(() => parseCheckpointHistory("{\"schemaVersion\":\"1.0\",\"schemaVersion\":\"1.0\"}"), CheckpointHistoryValidationError);
 });
 
 test("memory estimator uses KV heads, exact tensor bytes, and explicit tied aliases", () => {

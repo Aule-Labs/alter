@@ -1,8 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { basename, delimiter, resolve, join } from "node:path";
-import { tmpdir } from "node:os";
+import { lstat, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { basename, delimiter, dirname, resolve, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { appendBoundedProgress, bindArtifactToQueuedExperiment, isExpiredSessionResponse, terminateChildAndWait } from "./bridge-runtime.js";
 import {
@@ -10,9 +10,13 @@ import {
   isEngineErrorCode,
   validateExperimentArtifact,
   validateExperimentResult,
+  validateCheckpointExportResultV1,
+  validateOptimizationResult,
   validateModelManifest,
   type EngineError,
   type ExperimentSpec,
+  type CheckpointExportRequestV1,
+  type OptimizationRequest,
   type ModelManifest,
 } from "@alter/shared";
 import type { McpJob, PublicJobStatus, ScanRequest } from "./types.js";
@@ -27,10 +31,12 @@ interface BridgeOptions {
   pythonPrefix: string[];
   engineSource: string;
   pollMs: number;
+  exportRoot: string;
 }
 
 interface ConnectedModel {
   id: string;
+  engineModelId: string;
   localPath: string;
   manifest: ModelManifest;
 }
@@ -81,7 +87,8 @@ function parseArgs(args: string[], env: NodeJS.ProcessEnv): BridgeOptions {
   if (!Number.isSafeInteger(pollMs) || pollMs < 250 || pollMs > 15_000) throw new Error("--poll-ms must be between 250 and 15000.");
   const apiKey = env.ALTER_MCP_API_KEY;
   if (!apiKey || apiKey.length < 32) throw new Error("Set ALTER_MCP_API_KEY to the account API key; do not pass it on the command line.");
-  return { baseUrl: parsed.toString().replace(/\/$/, ""), apiKey, modelPaths, pythonCommand, pythonPrefix, engineSource: resolve(engineSource), pollMs };
+  const exportRoot = env.ALTER_MCP_EXPORT_ROOT ? resolve(env.ALTER_MCP_EXPORT_ROOT) : checkpointExportRoot();
+  return { baseUrl: parsed.toString().replace(/\/$/, ""), apiKey, modelPaths, pythonCommand, pythonPrefix, engineSource: resolve(engineSource), pollMs, exportRoot };
 }
 
 function printBridgeHelp(): void {
@@ -99,6 +106,7 @@ Options:
   --python-arg <arg>      Add one interpreter argument (repeatable)
   --engine-source <path>  alter_engine source directory (defaults to packages/engine/src)
   --poll-ms <250..15000>  Job poll interval (default 750)
+  ALTER_MCP_EXPORT_ROOT  Local export root (default ~/.alter/exports); paths are never accepted from MCP callers
 
 Authentication:
   Set ALTER_MCP_API_KEY in the environment. The key is not accepted on the command line or printed.
@@ -179,7 +187,15 @@ function runEngine(options: BridgeOptions, args: string[], signalHandlers?: { on
       if (outputLimitHit) rejectRun(new BridgeError("The local engine exceeded the 1 MiB output capture limit.", "MEMORY_BUDGET_EXCEEDED"));
       else if (timedOut) rejectRun(new BridgeError("The local engine command exceeded its deadline.", "EXPERIMENT_TIMEOUT", true));
       else if (code === 0 || signalHandlers?.allowFailure) resolveRun({ stdout, stderr });
-      else rejectRun(engineFailure(stderr, code, signal));
+      else {
+        if (process.env.ALTER_MCP_BRIDGE_DEBUG === "1" && stderr.trim()) {
+          const redactedStderr = options.modelPaths.reduce((value, modelPath) => redactPath(value, modelPath), stderr)
+            .replace(/[\r\n\t]+/g, " ")
+            .slice(0, 1_200);
+          if (redactedStderr) process.stderr.write(`[alter-mcp-bridge] Native CLI stderr: ${redactedStderr}\n`);
+        }
+        rejectRun(engineFailure(stderr, code, signal));
+      }
     });
   });
 }
@@ -278,24 +294,23 @@ async function inspectModels(options: BridgeOptions): Promise<ConnectedModel[]> 
       modelId,
       displayName: sanitizedDisplayName(localPath),
     };
-    connected.push({ id: modelId, localPath, manifest });
+    connected.push({ id: modelId, engineModelId: validation.value.modelId, localPath, manifest });
   }
   return connected;
 }
 
 async function registerModels(options: BridgeOptions, session: ConnectedSession, models: ConnectedModel[]): Promise<void> {
   for (const model of models) {
-    await requestJson(`${options.baseUrl}${session.bridgeBasePath}/models`, session.token, { method: "POST", body: JSON.stringify(model.manifest) });
+    await requestJson(`${options.baseUrl}${session.bridgeBasePath}/models`, session.token, { method: "POST", body: JSON.stringify({ ...model.manifest, nativeModelId: model.engineModelId }) });
   }
 }
 
-export function operationArgs(job: McpJob, modelPath: string, directory: string): string[] {
+export function operationArgs(job: McpJob, modelPath: string, directory: string, exportRoot = checkpointExportRoot()): string[] {
   const budget = job.request && typeof job.request === "object" && "resourceBudget" in job.request
     ? (job.request as unknown as { resourceBudget: Record<string, number> }).resourceBudget
     : undefined;
   const modelLimit = budget?.maxModelBytes ?? 10 * 1024 ** 3;
   const cpuLimit = budget?.maxCpuBytes ?? 8 * 1024 ** 3;
-  const gpuLimit = budget?.maxGpuBytes ?? 0;
   const contextLimit = budget?.maxContextTokens ?? 1024;
   const examplesLimit = budget?.maxEvaluationExamples ?? 8;
   const passesLimit = budget?.maxForwardPasses ?? 96;
@@ -310,7 +325,7 @@ export function operationArgs(job: McpJob, modelPath: string, directory: string)
     if (!intervention) throw new BridgeError("Experiment must contain exactly one intervention.", "INVALID_REQUEST");
     const evaluationPath = join(directory, "evaluation.json");
     const artifactPath = join(directory, "artifact.json");
-    const args = ["experiment", "run", modelPath, "--evaluation", evaluationPath, "--intervention", intervention.kind, "--output", artifactPath, "--device", "cpu", "--max-model-bytes", String(modelLimit), "--max-memory", String(cpuLimit), "--max-gpu-memory", String(gpuLimit), "--max-context", String(contextLimit), "--max-examples", String(examplesLimit), "--max-forward-passes", String(passesLimit), "--timeout", String(timeoutSeconds), "--json"];
+    const args = ["experiment", "run", modelPath, "--evaluation", evaluationPath, "--intervention", intervention.kind, "--output", artifactPath, "--device", "cpu", "--max-model-bytes", String(modelLimit), "--max-memory", String(cpuLimit), "--max-context", String(contextLimit), "--max-examples", String(examplesLimit), "--max-forward-passes", String(passesLimit), "--timeout", String(timeoutSeconds), "--json"];
     if (intervention.kind !== "weight-masking") {
       if (!Number.isSafeInteger(intervention.layer) || intervention.layer! < 0) throw new BridgeError("The experiment intervention requires a valid layer.", "INVALID_REQUEST");
       args.push("--layer", String(intervention.layer));
@@ -329,11 +344,75 @@ export function operationArgs(job: McpJob, modelPath: string, directory: string)
     if (intervention.tokenPositions?.length) args.push("--token-positions", ...intervention.tokenPositions.map(String));
     return args;
   }
+  if (job.operation === "optimize_model") {
+    const requestPath = join(directory, "optimization-request.json");
+    return ["experiment", "optimize", modelPath, "--request", requestPath, "--device", "cpu", "--json"];
+  }
+  if (job.operation === "export_checkpoint") {
+    const request = job.request as CheckpointExportRequestV1;
+    if (!job.checkpointExportContext) throw new BridgeError("Checkpoint export request is missing its validated optimization context.", "INVALID_REQUEST");
+    const destination = checkpointExportDestination(job.sessionId, request.destinationName, exportRoot);
+    return ["experiment", "export-checkpoint", modelPath,
+      "--request", join(directory, "optimization-request.json"),
+      "--result", join(directory, "optimization-result.json"),
+      "--destination", destination,
+      "--export-id", request.exportId,
+      "--json"];
+  }
   const request = job.request as ScanRequest;
   const evaluationPath = join(directory, "evaluation.json");
-  const args = ["experiment", "scan", modelPath, "--evaluation", evaluationPath, "--component", request.component, "--max-components", String(request.maxCandidates), "--device", "cpu", "--max-model-bytes", String(request.resourceBudget.maxModelBytes), "--max-memory", String(request.resourceBudget.maxCpuBytes), "--max-gpu-memory", String(request.resourceBudget.maxGpuBytes), "--max-context", String(request.resourceBudget.maxContextTokens), "--max-examples", String(request.resourceBudget.maxEvaluationExamples), "--max-forward-passes", String(request.resourceBudget.maxForwardPasses), "--timeout", String(timeoutSeconds), "--json"];
+  const args = ["experiment", "scan", modelPath, "--evaluation", evaluationPath, "--component", request.component, "--max-components", String(request.maxCandidates), "--device", "cpu", "--max-model-bytes", String(request.resourceBudget.maxModelBytes), "--max-memory", String(request.resourceBudget.maxCpuBytes), "--max-context", String(request.resourceBudget.maxContextTokens), "--max-examples", String(request.resourceBudget.maxEvaluationExamples), "--max-forward-passes", String(request.resourceBudget.maxForwardPasses), "--timeout", String(timeoutSeconds), "--json"];
   if (request.layer !== undefined) args.push("--layer", String(request.layer));
   return args;
+}
+
+export function checkpointExportRoot(home = homedir()): string {
+  return join(resolve(home), ".alter", "exports");
+}
+
+export function checkpointExportDestination(sessionId: string, destinationName: string, exportRoot = checkpointExportRoot()): string {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sessionId)) {
+    throw new BridgeError("Checkpoint export session identifier is invalid.", "INVALID_REQUEST");
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(destinationName) || destinationName.endsWith(".") || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i.test(destinationName)) {
+    throw new BridgeError("Checkpoint export destinationName must be a safe basename.", "INVALID_REQUEST");
+  }
+  const sessionRoot = resolve(exportRoot, sessionId);
+  const destination = resolve(sessionRoot, destinationName);
+  if (dirname(destination) !== sessionRoot) throw new BridgeError("Checkpoint export destination escaped the configured export root.", "INVALID_REQUEST");
+  return destination;
+}
+
+export async function ensureCheckpointExportTarget(sessionId: string, destinationName: string, home = homedir(), configuredExportRoot?: string): Promise<string> {
+  const userHome = resolve(home);
+  const alterRoot = join(userHome, ".alter");
+  const exportRoot = configuredExportRoot ? resolve(configuredExportRoot) : checkpointExportRoot(userHome);
+  const sessionRoot = join(exportRoot, sessionId);
+  const ensureOwnedDirectory = async (path: string): Promise<void> => {
+    try {
+      const info = await lstat(path);
+      if (!info.isDirectory() || info.isSymbolicLink()) throw new BridgeError("The local checkpoint export directory must be a real directory, not a symlink.", "INVALID_REQUEST");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      await mkdir(path, { mode: 0o700 });
+      const info = await lstat(path);
+      if (!info.isDirectory() || info.isSymbolicLink()) throw new BridgeError("The local checkpoint export directory must be a real directory.", "INVALID_REQUEST");
+    }
+  };
+  if (!configuredExportRoot) await ensureOwnedDirectory(alterRoot);
+  await ensureOwnedDirectory(exportRoot);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sessionId)) {
+    throw new BridgeError("Checkpoint export session identifier is invalid.", "INVALID_REQUEST");
+  }
+  await ensureOwnedDirectory(sessionRoot);
+  const destination = checkpointExportDestination(sessionId, destinationName, exportRoot);
+  try {
+    await lstat(destination);
+    throw new BridgeError("The checkpoint export destination already exists; choose a new destinationName.", "INVALID_REQUEST");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  return destination;
 }
 
 function redactObjectStrings(value: unknown, modelPath: string): unknown {
@@ -361,6 +440,35 @@ async function parseCliOutput(job: McpJob, output: string, model: ConnectedModel
     const artifact = bindArtifactToQueuedExperiment(artifactValidation.value, job.experimentId, model.id, result);
     return { output: redactObjectStrings({ kind: "experiment", result, artifact }, model.localPath) as { output: unknown } };
   }
+  if (job.operation === "optimize_model") {
+    const resultValidation = validateOptimizationResult(envelope.result);
+    if (!resultValidation.valid || !resultValidation.value) throw new BridgeError("The local engine returned an invalid optimization result.", "INTERNAL_ERROR");
+    const request = job.request as OptimizationRequest;
+    const result = resultValidation.value;
+    if (result.optimizationId !== job.experimentId || result.modelId !== model.engineModelId || request.modelId !== model.id) {
+      throw new BridgeError("The local engine returned an optimization result for a different model or request.", "INTERNAL_ERROR");
+    }
+    return { output: { kind: "optimization", result: { ...result, modelId: request.modelId } } };
+  }
+  if (job.operation === "export_checkpoint") {
+    const validation = validateCheckpointExportResultV1(envelope.result ?? envelope);
+    if (!validation.valid || !validation.value) throw new BridgeError("The local engine returned an invalid checkpoint export receipt or history.", "INTERNAL_ERROR");
+    const request = job.request as CheckpointExportRequestV1;
+    const result = validation.value;
+    if (result.exportId !== request.exportId || result.modelId !== model.engineModelId || result.optimizationId !== request.optimizationId) {
+      throw new BridgeError("The local engine returned an export receipt for a different queued request.", "INTERNAL_ERROR");
+    }
+    return {
+      output: {
+        kind: "checkpoint-export",
+        result: {
+          ...result,
+          modelId: request.modelId,
+          history: { ...result.history, modelId: request.modelId },
+        },
+      },
+    };
+  }
   const rawResult = envelope.result as Record<string, unknown>;
   if (!rawResult || typeof rawResult !== "object") throw new BridgeError("The local engine returned an invalid component scan result.", "INTERNAL_ERROR");
   return redactObjectStrings({ output: { kind: "component-scan", result: { ...rawResult, modelId: model.id } } }, model.localPath);
@@ -382,11 +490,20 @@ async function executeJob(options: BridgeOptions, session: ConnectedSession, job
   let cancelled = false;
   const workDirectory = await mkdtemp(join(tmpdir(), "alter-mcp-"));
   try {
-    if (job.operation !== "get_tensor_stats") {
+    if (job.operation === "optimize_model") {
+      const request = job.request as OptimizationRequest;
+      await writeFile(join(workDirectory, "optimization-request.json"), JSON.stringify({ ...request, modelId: model.engineModelId }), { encoding: "utf8", flag: "wx" });
+    } else if (job.operation === "export_checkpoint") {
+      const context = job.checkpointExportContext;
+      if (!context) throw new BridgeError("Checkpoint export job is missing its private optimization context.", "INVALID_REQUEST");
+      await writeFile(join(workDirectory, "optimization-request.json"), context.requestJson, { encoding: "utf8", flag: "wx", mode: 0o600 });
+      await writeFile(join(workDirectory, "optimization-result.json"), context.resultJson, { encoding: "utf8", flag: "wx", mode: 0o600 });
+      await ensureCheckpointExportTarget(job.sessionId, (job.request as CheckpointExportRequestV1).destinationName, homedir(), options.exportRoot);
+    } else if (job.operation !== "get_tensor_stats") {
       const request = job.request as ExperimentSpec | ScanRequest;
       await writeFile(join(workDirectory, "evaluation.json"), JSON.stringify(request.evaluation), { encoding: "utf8", flag: "wx" });
     }
-    const args = operationArgs(job, model.localPath, workDirectory);
+    const args = operationArgs(job, model.localPath, workDirectory, options.exportRoot);
     const artifactPath = job.operation === "run_experiment" ? join(workDirectory, "artifact.json") : undefined;
     const deadlineMs = (() => {
       const budget = (job.request as { resourceBudget?: { maxOperationMs?: number } }).resourceBudget;
@@ -414,6 +531,31 @@ async function executeJob(options: BridgeOptions, session: ConnectedSession, job
         progressBuffer = parsed.pending;
         const lines = parsed.lines;
         for (const line of lines) {
+          if (job.operation === "optimize_model") {
+            const match = /^alter optimize progress:\s*(\{.*\})$/.exec(line.trim());
+            if (!match) continue;
+            let event: Record<string, unknown>;
+            try {
+              const value: unknown = JSON.parse(match[1]);
+              if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+              event = value as Record<string, unknown>;
+            } catch {
+              continue;
+            }
+            const budget = (job.request as OptimizationRequest).resourceBudget;
+            if (!Number.isSafeInteger(event.forwardPasses) || (event.forwardPasses as number) < 0 || (event.forwardPasses as number) > budget.maxForwardPasses) continue;
+            const stage = typeof event.stage === "string" ? event.stage : "optimization";
+            const phase = stage === "development-candidate-completed"
+              ? `development ${event.iteration}/${(job.request as OptimizationRequest).maxIterations}, candidate ${event.candidateIndex}/${event.candidateCount}`
+              : stage === "held-out-gate-start"
+                ? "held-out gate"
+                : stage === "held-out-gate-completed"
+                  ? "held-out gate complete"
+                  : "development search";
+            const update = { completedSteps: event.forwardPasses as number, totalSteps: budget.maxForwardPasses, phase };
+            progressChain = progressChain.then(() => requestJson(`${options.baseUrl}${session.bridgeBasePath}/jobs/${job.jobId}/progress`, session.token, { method: "POST", body: JSON.stringify(update), signal: AbortSignal.timeout(5_000) }).then(() => undefined).catch(() => undefined));
+            continue;
+          }
           const match = /^(?:Experiment|Scan) progress:\s*(\d+)\/(\d+)/.exec(line.trim());
           if (!match) continue;
           const update = { completedSteps: Number(match[1]), totalSteps: Number(match[2]), phase: "forward passes" };

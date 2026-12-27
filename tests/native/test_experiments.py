@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import math
 import threading
 from pathlib import Path
@@ -56,6 +57,37 @@ def create_tiny_gpt2_with_tokenizer(model_path: Path) -> None:
         pad_token_id=0,
     )
     GPT2LMHeadModel(config).save_pretrained(model_path, safe_serialization=True)
+
+    tokenizer_data = Tokenizer(WordLevel({"[UNK]": 0, "hello": 1, "world": 2, "tiny": 3}, unk_token="[UNK]"))
+    tokenizer_data.pre_tokenizer = Whitespace()
+    PreTrainedTokenizerFast(tokenizer_object=tokenizer_data, unk_token="[UNK]").save_pretrained(model_path)
+
+
+def create_tiny_llama_with_tokenizer(model_path: Path) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    pytest.importorskip("safetensors")
+    pytest.importorskip("tokenizers")
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+    from tokenizers.pre_tokenizers import Whitespace
+    from transformers import LlamaConfig, LlamaForCausalLM, PreTrainedTokenizerFast
+
+    model_path.mkdir()
+    torch.manual_seed(29)
+    config = LlamaConfig(
+        vocab_size=4,
+        hidden_size=8,
+        intermediate_size=16,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        max_position_embeddings=16,
+        bos_token_id=0,
+        eos_token_id=0,
+        pad_token_id=0,
+    )
+    LlamaForCausalLM(config).save_pretrained(model_path, safe_serialization=True)
 
     tokenizer_data = Tokenizer(WordLevel({"[UNK]": 0, "hello": 1, "world": 2, "tiny": 3}, unk_token="[UNK]"))
     tokenizer_data.pre_tokenizer = Whitespace()
@@ -251,6 +283,10 @@ def test_activation_patch_enforces_deadline_without_optional_transformers_depend
 def test_scan_checks_deadline_after_each_experiment_run(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = {"now": 0.0}
     monkeypatch.setattr(experiments, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+    monkeypatch.setattr(experiments, "inspect_model", lambda *_args, **_kwargs: {
+        "architecture": "gpt2",
+        "architectureDetails": {"modelType": "gpt2"},
+    })
 
     def over_deadline_run(*_args: object, **_kwargs: object) -> dict[str, object]:
         clock["now"] = 0.101
@@ -278,6 +314,10 @@ def test_scan_checks_deadline_after_each_experiment_run(monkeypatch: pytest.Monk
 
 
 def test_scan_relative_change_uses_absolute_baseline_for_negative_objective(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(experiments, "inspect_model", lambda *_args, **_kwargs: {
+        "architecture": "gpt2",
+        "architectureDetails": {"modelType": "gpt2"},
+    })
     monkeypatch.setattr(experiments, "run_experiment", lambda *_args, **_kwargs: {
         "baseline": {"value": -2.0},
         "modified": {"value": -1.0},
@@ -683,6 +723,69 @@ def test_tiny_local_gpt2_runs_all_supported_interventions_and_captures(tmp_path:
             validate_artifact(artifact)
 
     assert all(abs(delta) > 1e-12 for delta in deltas)
+
+
+def test_tiny_local_llama_runs_a_real_intervention_and_removes_its_hook(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+    model_path = tmp_path / "tiny-llama"
+    create_tiny_llama_with_tokenizer(model_path)
+
+    loaded_models = []
+    original_load = transformers.AutoModelForCausalLM.from_pretrained
+
+    def observe_load(_cls: object, *args: object, **kwargs: object) -> object:
+        model = original_load(*args, **kwargs)
+        loaded_models.append(model)
+        return model
+
+    monkeypatch.setattr(transformers.AutoModelForCausalLM, "from_pretrained", classmethod(observe_load))
+    spec = basic_spec("tiny-llama")
+    spec["interventions"] = [{"kind": "activation-scaling", "layer": 0, "component": "mlp", "scale": 0}]
+
+    result = run_experiment(spec, model_path=str(model_path), device_name="cpu")
+
+    assert result["status"] == "completed"
+    assert result["baseline"]["value"] != result["modified"]["value"]
+    assert abs(result["metrics"]["deltaMean"]) > 1e-12
+    assert "pretrained-checkpoint parity and model-quality improvements are unverified" in result["limitations"][-1]
+    assert len(loaded_models) == 1
+    assert loaded_models[0].config.model_type == "llama"
+    assert not loaded_models[0].model.layers[0].mlp._forward_hooks
+
+
+def test_llama_rejects_unverified_operations_and_capture_before_loading(tmp_path: Path) -> None:
+    pytest.importorskip("torch")
+    model_path = tmp_path / "tiny-llama"
+    create_tiny_llama_with_tokenizer(model_path)
+
+    spec = basic_spec("tiny-llama")
+    spec["interventions"] = [{"kind": "attention-head-ablation", "layer": 0, "head": 0}]
+    with pytest.raises(EngineError) as error:
+        run_experiment(spec, model_path=str(model_path), device_name="cpu")
+    assert error.value.code == "OPERATION_UNSUPPORTED"
+
+    spec["interventions"] = [{"kind": "activation-scaling", "layer": 0, "component": "mlp", "scale": 1}]
+    spec["captures"] = [{"layer": 0, "component": "mlp"}]
+    with pytest.raises(EngineError) as error:
+        run_experiment(spec, model_path=str(model_path), device_name="cpu")
+    assert error.value.code == "OPERATION_UNSUPPORTED"
+
+
+def test_unverified_mistral_family_remains_rejected_before_execution(tmp_path: Path) -> None:
+    model_path = create_gpt2_model(tmp_path / "unverified-mistral")
+    config_path = model_path / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["model_type"] = "mistral"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    with pytest.raises(EngineError) as error:
+        run_experiment(basic_spec("unverified-mistral"), model_path=str(model_path))
+
+    assert error.value.code == "MODEL_ARCHITECTURE_UNSUPPORTED"
 
 
 def test_weight_mask_is_temporary_and_changes_the_forward_result() -> None:

@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alter.aulelabs.dev/schemas/checkpoint-export-result.v1.schema.json",
+  "title": "Alter CheckpointExportResult v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "exportId", "modelId", "optimizationId", "sourceCheckpointSha256", "outputCheckpoint", "executionVerified", "maxAbsLogitDifference", "absoluteTolerance", "history"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "exportId": { "$ref": "#/$defs/nonEmptyText" },
+    "modelId": { "$ref": "#/$defs/nonEmptyText" },
+    "optimizationId": { "$ref": "#/$defs/nonEmptyText" },
+    "sourceCheckpointSha256": { "$ref": "#/$defs/sha256" },
+    "outputCheckpoint": { "$ref": "#/$defs/checkpointContent" },
+    "executionVerified": { "const": true },
+    "maxAbsLogitDifference": { "type": "number", "minimum": 0 },
+    "absoluteTolerance": { "type": "number", "minimum": 0 },
+    "history": { "$ref": "https://alter.aulelabs.dev/schemas/checkpoint-history.v1.schema.json" }
+  },
+  "$defs": {
+    "nonEmptyText": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "\\S" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "safeInteger": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "checkpointContent": {
+      "type": "object", "additionalProperties": false,
+      "required": ["algorithm", "files", "sha256"],
+      "properties": {
+        "algorithm": { "const": "sha256" },
+        "files": {
+          "type": "array", "minItems": 1, "maxItems": 64,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["file", "sizeBytes", "sha256"],
+            "properties": {
+              "file": { "type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?/)[^\\\\]+$" },
+              "sizeBytes": { "$ref": "#/$defs/safeInteger" },
+              "sha256": { "$ref": "#/$defs/sha256" }
+            }
+          }
+        },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    }
+  }
+}
